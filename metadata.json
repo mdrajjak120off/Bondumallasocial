@@ -1,0 +1,6 @@
+{
+  "name": "বন্ধুমেলা",
+  "description": "বন্ধুমেলা — বাংলাভাষী বন্ধুদের নিরাপদ সামাজিক যোগাযোগ মাধ্যম",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

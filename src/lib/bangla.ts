@@ -1,0 +1,142 @@
+import { LIMITS, ReactionType } from '../types/social';
+
+const BANGLA_DIGITS = ['০', '১', '২', '৩', '৪', '৫', '৬', '৭', '৮', '৯'];
+
+export function toBanglaDigits(value: number | string): string {
+  return String(value).replace(/\d/g, (d) => BANGLA_DIGITS[Number(d)] ?? d);
+}
+
+export function formatBanglaTime(ms: number): string {
+  const diffSec = Math.max(0, Math.floor((Date.now() - ms) / 1000));
+  if (diffSec < 60) return 'এইমাত্র';
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `${toBanglaDigits(diffMin)} মিনিট আগে`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return `${toBanglaDigits(diffHr)} ঘণ্টা আগে`;
+  const diffDay = Math.floor(diffHr / 24);
+  if (diffDay === 1) return 'গতকাল';
+  if (diffDay < 7) return `${toBanglaDigits(diffDay)} দিন আগে`;
+  const date = new Date(ms);
+  return date.toLocaleDateString('bn-BD', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+  });
+}
+
+export const REACTION_CONFIG: Record<
+  ReactionType,
+  { label: string; emoji: string; textColor: string; bgTint: string }
+> = {
+  like: {
+    label: 'লাইক',
+    emoji: '👍',
+    textColor: 'text-blue-600',
+    bgTint: 'bg-blue-50',
+  },
+  love: {
+    label: 'লাভ',
+    emoji: '❤️',
+    textColor: 'text-rose-600',
+    bgTint: 'bg-rose-50',
+  },
+  haha: {
+    label: 'হাহা',
+    emoji: '😂',
+    textColor: 'text-amber-600',
+    bgTint: 'bg-amber-50',
+  },
+  wow: {
+    label: 'ওয়াও',
+    emoji: '😮',
+    textColor: 'text-indigo-600',
+    bgTint: 'bg-indigo-50',
+  },
+  sad: {
+    label: 'স্যাড',
+    emoji: '😢',
+    textColor: 'text-slate-600',
+    bgTint: 'bg-slate-100',
+  },
+};
+
+export const REACTION_ORDER: ReactionType[] = ['like', 'love', 'haha', 'wow', 'sad'];
+
+export function sanitizeText(value: string, maxLength: number): string {
+  return value.trim().slice(0, maxLength);
+}
+
+export function getPairId(uid1: string, uid2: string): string {
+  return [uid1, uid2].sort().join('_');
+}
+
+export function makeSafeId(prefix: string): string {
+  const rand = Math.random().toString(36).slice(2, 10);
+  const ts = Date.now().toString(36);
+  return `${prefix}_${ts}_${rand}`.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
+}
+
+export async function compressImageToDataUrl(
+  file: File,
+  maxWidth = 720,
+  quality = 0.68,
+): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('ছবি পড়া যায়নি'));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error('ছবি প্রসেস করা যায়নি'));
+      img.onload = () => {
+        const scale = Math.min(1, maxWidth / Math.max(img.width, 1));
+        const width = Math.max(1, Math.round(img.width * scale));
+        const height = Math.max(1, Math.round(img.height * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          reject(new Error('ক্যানভাস প্রস্তুত নয়'));
+          return;
+        }
+        ctx.drawImage(img, 0, 0, width, height);
+        let output = canvas.toDataURL('image/jpeg', quality);
+        if (output.length > LIMITS.PHOTO_MAX - 10000) {
+          output = canvas.toDataURL('image/jpeg', 0.45);
+        }
+        if (output.length > LIMITS.PHOTO_MAX) {
+          reject(new Error('ছবির আকার অনেক বড়, অনুগ্রহ করে ছোট ছবি নির্বাচন করুন'));
+          return;
+        }
+        resolve(output);
+      };
+      img.src = String(reader.result);
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+export function mapAuthErrorBangla(code: string): string {
+  switch (code) {
+    case 'auth/invalid-email':
+      return 'সঠিক ইমেইল ঠিকানা লিখুন।';
+    case 'auth/user-disabled':
+      return 'এই অ্যাকাউন্টটি সাময়িকভাবে বন্ধ করা হয়েছে।';
+    case 'auth/user-not-found':
+    case 'auth/wrong-password':
+    case 'auth/invalid-credential':
+      return 'ইমেইল বা পাসওয়ার্ড সঠিক নয়।';
+    case 'auth/email-already-in-use':
+      return 'এই ইমেইল দিয়ে আগেই অ্যাকাউন্ট তৈরি করা হয়েছে।';
+    case 'auth/weak-password':
+      return 'পাসওয়ার্ড কমপক্ষে ৬ অক্ষরের হতে হবে।';
+    case 'auth/operation-not-allowed':
+      return 'Firebase কনসোলে ইমেইল/পাসওয়ার্ড সাইন-ইন চালু করা নেই। অনুগ্রহ করে Google দিয়ে প্রবেশ করুন অথবা কনসোল থেকে Email/Password চালু করুন।';
+    case 'auth/popup-closed-by-user':
+      return 'লগইন উইন্ডোটি বন্ধ করা হয়েছে। আবার চেষ্টা করুন।';
+    case 'auth/requires-recent-login':
+      return 'নিরাপত্তার জন্য পুনরায় লগইন করে আবার চেষ্টা করুন।';
+    default:
+      return 'প্রবেশ করতে সমস্যা হয়েছে। অনুগ্রহ করে কিছুক্ষণ পর আবার চেষ্টা করুন।';
+  }
+}
