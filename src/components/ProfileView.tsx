@@ -61,6 +61,8 @@ interface ProfileViewProps {
   onAddComment: (post: Post, text: string, parentCommentId?: string) => Promise<void>;
   onEditComment: (postId: string, commentId: string, text: string) => Promise<void>;
   onDeleteComment: (post: Post, comment: CommentItem) => Promise<void>;
+  onShare: (post: Post) => void;
+  onOpenCommunity?: (communityId: string) => void;
 }
 
 export function ProfileView({
@@ -88,6 +90,8 @@ export function ProfileView({
   onAddComment,
   onEditComment,
   onDeleteComment,
+  onShare,
+  onOpenCommunity,
 }: ProfileViewProps) {
   const isMe = profile.uid === currentUser.uid;
   const [editing, setEditing] = useState(false);
@@ -445,6 +449,8 @@ export function ProfileView({
               onDeleteComment={onDeleteComment}
               onReport={onReport}
               onBlockUser={onBlockUser}
+              onShare={onShare}
+              onOpenCommunity={onOpenCommunity}
             />
           ))
         )}

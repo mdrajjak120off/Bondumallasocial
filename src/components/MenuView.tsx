@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import {
   Ban,
   ChevronRight,
+  Layers,
   LogOut,
   MessageCircle,
   Search,
@@ -18,6 +19,7 @@ interface MenuViewProps {
   isAdmin: boolean;
   blockedUsers: UserBlock[];
   onOpenProfile: () => void;
+  onOpenCommunities: () => void;
   onOpenChat: () => void;
   onOpenSearch: () => void;
   onOpenAdmin: () => void;
@@ -31,6 +33,7 @@ export function MenuView({
   isAdmin,
   blockedUsers,
   onOpenProfile,
+  onOpenCommunities,
   onOpenChat,
   onOpenSearch,
   onOpenAdmin,
@@ -90,6 +93,23 @@ export function MenuView({
               <UserIcon className="w-4 h-4" />
             </div>
             <span className="text-sm font-semibold text-slate-800">আমার প্রোফাইল</span>
+          </div>
+          <ChevronRight className="w-4 h-4 text-slate-400" />
+        </button>
+
+        <button
+          type="button"
+          onClick={onOpenCommunities}
+          className="w-full min-h-[56px] px-4 flex items-center justify-between gap-3 hover:bg-slate-50 text-left"
+        >
+          <div className="flex items-center gap-3">
+            <div className="w-9 h-9 rounded-full bg-blue-50 text-blue-600 flex items-center justify-center">
+              <Layers className="w-4 h-4" />
+            </div>
+            <div>
+              <span className="text-sm font-semibold text-slate-800 block">পেজ ও গ্রুপ</span>
+              <span className="text-[11px] text-slate-500">কমিউনিটি তৈরি করুন ও যোগ দিন</span>
+            </div>
           </div>
           <ChevronRight className="w-4 h-4 text-slate-400" />
         </button>

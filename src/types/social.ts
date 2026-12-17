@@ -1,6 +1,8 @@
 export type ReactionType = 'like' | 'love' | 'haha' | 'wow' | 'sad';
 
-export type NavTab = 'home' | 'friends' | 'compose' | 'notifications' | 'menu';
+export type LinkType = 'youtube' | 'video' | 'web' | '';
+
+export type NavTab = 'home' | 'friends' | 'shorts' | 'compose' | 'notifications' | 'menu';
 
 export type SubView =
   | { type: 'tab' }
@@ -8,6 +10,8 @@ export type SubView =
   | { type: 'chat-list' }
   | { type: 'chat-room'; otherUserId: string }
   | { type: 'search'; initialQuery?: string }
+  | { type: 'communities' }
+  | { type: 'community-detail'; communityId: string }
   | { type: 'admin' }
   | { type: 'blocked-users' };
 
@@ -24,6 +28,12 @@ export const LIMITS = {
   REPORT_REASON_MAX: 300,
   ANNOUNCEMENT_TITLE_MAX: 140,
   ANNOUNCEMENT_BODY_MAX: 1000,
+  LINK_URL_MAX: 600,
+  COMMUNITY_NAME_MAX: 80,
+  COMMUNITY_CATEGORY_MAX: 50,
+  COMMUNITY_DESC_MAX: 400,
+  SHORT_TITLE_MAX: 180,
+  SHORT_VIDEO_URL_MAX: 800,
 } as const;
 
 export interface UserProfile {
@@ -47,6 +57,13 @@ export interface UserBlock {
   createdAtMs: number;
 }
 
+export interface SharedPostRef {
+  originalPostId: string;
+  originalAuthor: string;
+  originalContent: string;
+  originalPhotoUrl?: string;
+}
+
 export interface Post {
   id: string;
   authorId: string;
@@ -61,9 +78,55 @@ export interface Post {
   wowCount: number;
   sadCount: number;
   commentCount: number;
+  shareCount?: number;
+  sharedPost?: SharedPostRef | null;
+  communityId?: string;
+  communityName?: string;
+  linkUrl?: string;
+  linkType?: LinkType;
   isSample: boolean;
   createdAtMs: number;
   updatedAtMs: number;
+}
+
+export interface Community {
+  id: string;
+  name: string;
+  type: 'page' | 'group';
+  category: string;
+  description: string;
+  coverUrl: string;
+  creatorId: string;
+  creatorName: string;
+  members: string[];
+  memberCount: number;
+  createdAtMs: number;
+  updatedAtMs: number;
+}
+
+export interface ShortVideo {
+  id: string;
+  authorId: string;
+  authorName: string;
+  authorPhoto: string;
+  title: string;
+  videoUrl: string;
+  sourceType: 'upload' | 'youtube' | 'direct';
+  likeCount: number;
+  commentCount: number;
+  shareCount: number;
+  createdAtMs: number;
+  updatedAtMs: number;
+}
+
+export interface ShortComment {
+  id: string;
+  shortId: string;
+  authorId: string;
+  authorName: string;
+  authorPhoto: string;
+  text: string;
+  createdAtMs: number;
 }
 
 export interface CommentItem {

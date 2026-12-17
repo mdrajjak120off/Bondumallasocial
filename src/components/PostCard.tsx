@@ -3,20 +3,26 @@ import {
   Ban,
   Check,
   CornerDownRight,
+  ExternalLink,
   Flag,
+  Globe,
   MessageCircle,
   MoreHorizontal,
   Pencil,
+  Repeat2,
+  Share2,
   ThumbsUp,
   Trash2,
   X,
 } from 'lucide-react';
 import { CommentItem, LIMITS, Post, ReactionType, UserProfile } from '../types/social';
 import {
+  detectLinkInfo,
   formatBanglaTime,
   REACTION_CONFIG,
   REACTION_ORDER,
   toBanglaDigits,
+  toSafeHttpUrl,
 } from '../lib/bangla';
 import { UserAvatar } from './Avatar';
 
@@ -43,6 +49,9 @@ interface PostCardProps {
     targetPreview: string;
   }) => void;
   onBlockUser: (targetUid: string, targetName: string) => Promise<void>;
+  onShare: (post: Post) => void;
+  onOpenCommunity?: (communityId: string) => void;
+  highlighted?: boolean;
 }
 
 export function PostCard({
@@ -62,6 +71,9 @@ export function PostCard({
   onDeleteComment,
   onReport,
   onBlockUser,
+  onShare,
+  onOpenCommunity,
+  highlighted = false,
 }: PostCardProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -114,7 +126,7 @@ export function PostCard({
 
   const handleSavePostEdit = async () => {
     const clean = editPostText.trim().slice(0, LIMITS.POST_TEXT_MAX);
-    if (!clean && !post.photoUrl) return;
+    if (!clean && !post.photoUrl && !post.linkUrl && !post.sharedPost) return;
     setBusy(true);
     try {
       await onEditPost(post, clean);
@@ -161,9 +173,17 @@ export function PostCard({
   }, {});
 
   const currentReactMeta = myReaction ? REACTION_CONFIG[myReaction] : null;
+  const linkMeta = post.linkUrl ? detectLinkInfo(post.linkUrl) : null;
+  const safeExternalUrl = linkMeta?.safeUrl || (post.linkUrl ? toSafeHttpUrl(post.linkUrl) : '');
+  const shareCount = Number(post.shareCount || 0);
 
   return (
-    <article className="bg-white rounded-2xl border border-slate-200/80 p-4 sm:p-5 space-y-3.5">
+    <article
+      id={`post-${post.id}`}
+      className={`bg-white rounded-2xl border p-4 sm:p-5 space-y-3.5 transition-shadow ${
+        highlighted ? 'border-blue-500 ring-2 ring-blue-500/20' : 'border-slate-200/80'
+      }`}
+    >
       {/* Header */}
       <div className="flex items-start justify-between gap-3">
         <div className="flex items-center gap-3 min-w-0">
@@ -175,19 +195,39 @@ export function PostCard({
             <UserAvatar name={authorName} photoUrl={authorPhoto} size="md" />
           </button>
           <div className="min-w-0">
-            <button
-              type="button"
-              onClick={() => onOpenProfile(post.authorId)}
-              className="text-sm font-semibold text-slate-900 hover:text-blue-700 transition-colors truncate block text-left"
-            >
-              {authorName}
-            </button>
-            <div className="flex items-center gap-1.5 text-xs text-slate-500">
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <button
+                type="button"
+                onClick={() => onOpenProfile(post.authorId)}
+                className="text-sm font-semibold text-slate-900 hover:text-blue-700 transition-colors truncate block text-left"
+              >
+                {authorName}
+              </button>
+              {post.sharedPost && (
+                <span className="text-xs text-slate-500 inline-flex items-center gap-1">
+                  <Repeat2 className="w-3.5 h-3.5 text-blue-600" />
+                  <span>একটি পোস্ট শেয়ার করেছেন</span>
+                </span>
+              )}
+            </div>
+            <div className="flex items-center gap-1.5 text-xs text-slate-500 flex-wrap">
               <span>{formatBanglaTime(post.createdAtMs)}</span>
               {authorProfile?.city && (
                 <>
                   <span aria-hidden="true">·</span>
                   <span className="truncate">{authorProfile.city}</span>
+                </>
+              )}
+              {post.communityName && post.communityId && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <button
+                    type="button"
+                    onClick={() => onOpenCommunity?.(post.communityId!)}
+                    className="font-semibold text-blue-700 hover:underline truncate"
+                  >
+                    {post.communityName}
+                  </button>
                 </>
               )}
             </div>
@@ -323,9 +363,81 @@ export function PostCard({
         </div>
       )}
 
+      {/* Optional Link / YouTube / Direct Video Embed */}
+      {safeExternalUrl && (
+        linkMeta?.linkType === 'youtube' && linkMeta.youtubeId ? (
+          <div className="rounded-xl overflow-hidden border border-slate-200 bg-black aspect-video">
+            <iframe
+              src={`https://www.youtube.com/embed/${linkMeta.youtubeId}`}
+              title={`${authorName}-এর শেয়ার করা YouTube ভিডিও`}
+              className="w-full h-full"
+              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+              allowFullScreen
+            />
+          </div>
+        ) : linkMeta?.linkType === 'video' ? (
+          <div className="rounded-xl overflow-hidden border border-slate-200 bg-black">
+            <video
+              src={safeExternalUrl}
+              controls
+              playsInline
+              preload="metadata"
+              className="w-full max-h-[420px]"
+            />
+          </div>
+        ) : (
+          <a
+            href={safeExternalUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="block rounded-xl border border-slate-200 bg-slate-50/70 hover:bg-blue-50/50 hover:border-blue-200 p-3.5 transition-colors"
+          >
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-10 h-10 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center shrink-0">
+                  <Globe className="w-5 h-5" />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-xs font-bold text-blue-700 uppercase tracking-wide truncate">
+                    {linkMeta?.domain || 'ওয়েব লিঙ্ক'}
+                  </p>
+                  <p className="text-xs text-slate-600 truncate mt-0.5">{safeExternalUrl}</p>
+                </div>
+              </div>
+              <ExternalLink className="w-4 h-4 text-slate-400 shrink-0" />
+            </div>
+          </a>
+        )
+      )}
+
+      {/* Optional Reposted / Shared Post Quote */}
+      {post.sharedPost && (
+        <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-2">
+          <div className="flex items-center gap-1.5 text-xs font-bold text-slate-900">
+            <Repeat2 className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+            <span>{post.sharedPost.originalAuthor}</span>
+          </div>
+          {post.sharedPost.originalContent && (
+            <p className="text-sm text-slate-700 leading-relaxed whitespace-pre-line">
+              {post.sharedPost.originalContent}
+            </p>
+          )}
+          {post.sharedPost.originalPhotoUrl && (
+            <div className="rounded-lg overflow-hidden border border-slate-200/70 bg-slate-100">
+              <img
+                src={post.sharedPost.originalPhotoUrl}
+                alt={`${post.sharedPost.originalAuthor}-এর মূল পোস্টের ছবি`}
+                referrerPolicy="no-referrer"
+                className="w-full max-h-72 object-cover"
+              />
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Counts strip (unboxed zero-pill metadata) */}
-      {(totalReactions > 0 || post.commentCount > 0) && (
-        <div className="flex items-center justify-between text-xs text-slate-500 pt-1 tabular-nums">
+      {(totalReactions > 0 || post.commentCount > 0 || shareCount > 0) && (
+        <div className="flex items-center justify-between gap-2 text-xs text-slate-500 pt-1 tabular-nums">
           <div className="flex items-center gap-1.5">
             {activeReactionTypes.length > 0 && (
               <span className="flex items-center -space-x-0.5">
@@ -340,24 +452,31 @@ export function PostCard({
               {totalReactions > 0 ? `${toBanglaDigits(totalReactions)}টি প্রতিক্রিয়া` : ''}
             </span>
           </div>
-          <button
-            type="button"
-            onClick={toggleComments}
-            className="hover:text-blue-700 transition-colors"
-          >
-            {post.commentCount > 0 ? `${toBanglaDigits(post.commentCount)}টি মন্তব্য` : ''}
-          </button>
+          <div className="flex items-center gap-3">
+            {post.commentCount > 0 && (
+              <button
+                type="button"
+                onClick={toggleComments}
+                className="hover:text-blue-700 transition-colors"
+              >
+                {toBanglaDigits(post.commentCount)}টি মন্তব্য
+              </button>
+            )}
+            {shareCount > 0 && (
+              <span>{toBanglaDigits(shareCount)}টি শেয়ার</span>
+            )}
+          </div>
         </div>
       )}
 
       {/* Action Bar */}
-      <div className="relative pt-1.5 border-t border-slate-100 flex items-center gap-2">
+      <div className="relative pt-1.5 border-t border-slate-100 flex items-center gap-1 sm:gap-2">
         <div className="relative flex-1">
           <button
             type="button"
             disabled={currentUser.isBlocked}
             onClick={() => setPickerOpen((prev) => !prev)}
-            className={`w-full min-h-[44px] rounded-xl text-sm font-medium flex items-center justify-center gap-2 transition-colors ${
+            className={`w-full min-h-[44px] rounded-xl text-xs sm:text-sm font-medium flex items-center justify-center gap-1.5 sm:gap-2 transition-colors whitespace-nowrap ${
               currentReactMeta
                 ? `${currentReactMeta.bgTint} ${currentReactMeta.textColor}`
                 : 'text-slate-600 hover:bg-slate-100'
@@ -407,10 +526,19 @@ export function PostCard({
         <button
           type="button"
           onClick={toggleComments}
-          className="flex-1 min-h-[44px] rounded-xl text-sm font-medium text-slate-600 hover:bg-slate-100 flex items-center justify-center gap-2 transition-colors"
+          className="flex-1 min-h-[44px] rounded-xl text-xs sm:text-sm font-medium text-slate-600 hover:bg-slate-100 flex items-center justify-center gap-1.5 sm:gap-2 transition-colors whitespace-nowrap"
         >
           <MessageCircle className="w-4 h-4" />
           <span>মন্তব্য</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onShare(post)}
+          className="flex-1 min-h-[44px] rounded-xl text-xs sm:text-sm font-medium text-slate-600 hover:bg-slate-100 flex items-center justify-center gap-1.5 sm:gap-2 transition-colors whitespace-nowrap"
+        >
+          <Share2 className="w-4 h-4" />
+          <span>শেয়ার করুন</span>
         </button>
       </div>
 

@@ -107,6 +107,16 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidSharedPost(sp) {
+      return sp is map
+        && sp.keys().hasAll(['originalPostId', 'originalAuthor', 'originalContent'])
+        && sp.keys().hasOnly(['originalPostId', 'originalAuthor', 'originalContent', 'originalPhotoUrl'])
+        && isValidId(sp.originalPostId)
+        && sp.originalAuthor is string && sp.originalAuthor.size() >= 1 && sp.originalAuthor.size() <= 80
+        && sp.originalContent is string && sp.originalContent.size() <= 2000
+        && (!('originalPhotoUrl' in sp) || (sp.originalPhotoUrl is string && sp.originalPhotoUrl.size() <= 220000));
+    }
+
     function isValidPost(data) {
       return data.keys().hasAll([
           'authorId', 'authorName', 'authorPhoto', 'text', 'photoUrl', 'visibility',
@@ -116,6 +126,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'authorId', 'authorName', 'authorPhoto', 'text', 'photoUrl', 'visibility',
           'likeCount', 'loveCount', 'hahaCount', 'wowCount', 'sadCount', 'commentCount',
+          'shareCount', 'sharedPost', 'communityId', 'communityName', 'linkUrl', 'linkType',
           'isSample', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.authorId)
@@ -123,7 +134,18 @@ service cloud.firestore {
         && data.authorPhoto is string && data.authorPhoto.size() <= 220000
         && data.text is string && data.text.size() <= 2000
         && data.photoUrl is string && data.photoUrl.size() <= 220000
-        && (data.text.size() >= 1 || data.photoUrl.size() >= 1)
+        && (!('shareCount' in data) || (data.shareCount is int && data.shareCount >= 0))
+        && (!('sharedPost' in data) || data.sharedPost == null || isValidSharedPost(data.sharedPost))
+        && (!('communityId' in data) || (data.communityId is string && data.communityId.size() <= 128))
+        && (!('communityName' in data) || (data.communityName is string && data.communityName.size() <= 80))
+        && (!('linkUrl' in data) || (data.linkUrl is string && data.linkUrl.size() <= 600))
+        && (!('linkType' in data) || data.linkType in ['', 'youtube', 'video', 'web'])
+        && (
+          data.text.size() >= 1 ||
+          data.photoUrl.size() >= 1 ||
+          ('linkUrl' in data && data.linkUrl.size() >= 1) ||
+          ('sharedPost' in data && data.sharedPost != null)
+        )
         && data.visibility == 'public'
         && data.likeCount is int && data.likeCount >= 0
         && data.loveCount is int && data.loveCount >= 0
@@ -134,6 +156,74 @@ service cloud.firestore {
         && data.isSample is bool
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
+    }
+
+    function isValidCommunity(data) {
+      return data.keys().hasAll([
+          'name', 'type', 'category', 'description', 'coverUrl',
+          'creatorId', 'creatorName', 'members', 'memberCount',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'name', 'type', 'category', 'description', 'coverUrl',
+          'creatorId', 'creatorName', 'members', 'memberCount',
+          'createdAt', 'updatedAt'
+        ])
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
+        && data.type in ['page', 'group']
+        && data.category is string && data.category.size() >= 1 && data.category.size() <= 50
+        && data.description is string && data.description.size() <= 400
+        && data.coverUrl is string && data.coverUrl.size() <= 220000
+        && isValidId(data.creatorId)
+        && data.creatorName is string && data.creatorName.size() >= 1 && data.creatorName.size() <= 80
+        && data.members is list && data.members.size() >= 1 && data.members.size() <= 500
+        && isValidId(data.members[0])
+        && data.memberCount is int && data.memberCount >= 0
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidShortVideo(data) {
+      return data.keys().hasAll([
+          'authorId', 'authorName', 'authorPhoto', 'title',
+          'videoUrl', 'sourceType', 'likeCount', 'commentCount', 'shareCount',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'authorId', 'authorName', 'authorPhoto', 'title',
+          'videoUrl', 'sourceType', 'likeCount', 'commentCount', 'shareCount',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.authorId)
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80
+        && data.authorPhoto is string && data.authorPhoto.size() <= 220000
+        && data.title is string && data.title.size() <= 180
+        && data.videoUrl is string && data.videoUrl.size() >= 1 && data.videoUrl.size() <= 800
+        && data.sourceType in ['upload', 'youtube', 'direct']
+        && data.likeCount is int && data.likeCount >= 0
+        && data.commentCount is int && data.commentCount >= 0
+        && data.shareCount is int && data.shareCount >= 0
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidShortLike(data, shortId, userId) {
+      return data.keys().hasAll(['shortId', 'userId', 'createdAt'])
+        && data.keys().hasOnly(['shortId', 'userId', 'createdAt'])
+        && data.shortId == shortId
+        && data.userId == userId
+        && data.createdAt is timestamp;
+    }
+
+    function isValidShortComment(data, shortId) {
+      return data.keys().hasAll(['shortId', 'authorId', 'authorName', 'authorPhoto', 'text', 'createdAt'])
+        && data.keys().hasOnly(['shortId', 'authorId', 'authorName', 'authorPhoto', 'text', 'createdAt'])
+        && data.shortId == shortId
+        && isValidId(data.authorId)
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80
+        && data.authorPhoto is string && data.authorPhoto.size() <= 220000
+        && data.text is string && data.text.size() >= 1 && data.text.size() <= 800
+        && data.createdAt is timestamp;
     }
 
     function isValidReaction(data, postId, userId) {
@@ -405,6 +495,10 @@ service cloud.firestore {
           (isCallerNotBlocked()
             && incoming().diff(existing()).affectedKeys().hasOnly(['commentCount', 'updatedAt'])
             && (incoming().commentCount - existing().commentCount == 1 || incoming().commentCount - existing().commentCount == -1)) ||
+          (isCallerNotBlocked()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['shareCount', 'updatedAt'])
+            && incoming().shareCount >= 1
+            && ((!('shareCount' in existing()) && incoming().shareCount == 1) || ('shareCount' in existing() && incoming().shareCount == existing().shareCount + 1))) ||
           isAdmin()
         );
       allow delete: if isSignedIn() && isValidId(postId) && (existing().authorId == request.auth.uid || isAdmin());
@@ -613,6 +707,108 @@ service cloud.firestore {
         && isValidMetaSentinel(incoming())
         && incoming().createdAt == request.time;
       allow update, delete: if isAdmin() && isValidId(docId);
+    }
+
+    // 10. Pages & Groups (Communities)
+    match /communities/{communityId} {
+      allow get: if isSignedIn() && isValidId(communityId) && (
+        resource == null || resource.data.type in ['page', 'group']
+      );
+      allow list: if isSignedIn() && resource.data.type in ['page', 'group'];
+      allow create: if isSignedIn() && isValidId(communityId)
+        && isCallerNotBlocked()
+        && isValidCommunity(incoming())
+        && incoming().creatorId == request.auth.uid
+        && request.auth.uid in incoming().members
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn() && isValidId(communityId)
+        && isCallerNotBlocked()
+        && isValidCommunity(incoming())
+        && incoming().creatorId == existing().creatorId
+        && incoming().type == existing().type
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (existing().creatorId == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'category', 'description', 'coverUrl', 'updatedAt'
+            ])) ||
+          (incoming().diff(existing()).affectedKeys().hasOnly([
+              'members', 'memberCount', 'updatedAt'
+            ])
+            && (incoming().memberCount - existing().memberCount == 1 || incoming().memberCount - existing().memberCount == -1)) ||
+          isAdmin()
+        );
+      allow delete: if isSignedIn() && isValidId(communityId) && (
+        existing().creatorId == request.auth.uid || isAdmin()
+      );
+    }
+
+    // 11. Shorts Videos, Likes, Comments
+    match /shorts/{shortId} {
+      allow get: if isSignedIn() && isValidId(shortId) && (
+        resource == null || resource.data.sourceType in ['upload', 'youtube', 'direct']
+      );
+      allow list: if isSignedIn() && resource.data.sourceType in ['upload', 'youtube', 'direct'];
+      allow create: if isSignedIn() && isValidId(shortId)
+        && isCallerNotBlocked()
+        && isValidShortVideo(incoming())
+        && incoming().authorId == request.auth.uid
+        && incoming().likeCount == 0
+        && incoming().commentCount == 0
+        && incoming().shareCount == 0
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn() && isValidId(shortId)
+        && isCallerNotBlocked()
+        && isValidShortVideo(incoming())
+        && incoming().authorId == existing().authorId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (existing().authorId == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'updatedAt'])) ||
+          (incoming().diff(existing()).affectedKeys().hasOnly(['likeCount', 'updatedAt'])
+            && (incoming().likeCount - existing().likeCount == 1 || incoming().likeCount - existing().likeCount == -1)) ||
+          (incoming().diff(existing()).affectedKeys().hasOnly(['commentCount', 'updatedAt'])
+            && (incoming().commentCount - existing().commentCount == 1 || incoming().commentCount - existing().commentCount == -1)) ||
+          (incoming().diff(existing()).affectedKeys().hasOnly(['shareCount', 'updatedAt'])
+            && incoming().shareCount == existing().shareCount + 1) ||
+          isAdmin()
+        );
+      allow delete: if isSignedIn() && isValidId(shortId) && (
+        existing().authorId == request.auth.uid || isAdmin()
+      );
+
+      match /likes/{userId} {
+        allow get: if isSignedIn() && isValidId(shortId) && isValidId(userId)
+          && (isOwner(userId) || exists(/databases/$(database)/documents/shorts/$(shortId)));
+        allow list: if isSignedIn() && exists(/databases/$(database)/documents/shorts/$(shortId));
+        allow create: if isSignedIn() && isValidId(shortId) && isValidId(userId)
+          && isOwner(userId) && isCallerNotBlocked()
+          && isValidShortLike(incoming(), shortId, userId)
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/shorts/$(shortId));
+        allow delete: if isSignedIn() && isValidId(shortId) && isValidId(userId)
+          && (isOwner(userId) || isAdmin())
+          && exists(/databases/$(database)/documents/shorts/$(shortId));
+      }
+
+      match /comments/{commentId} {
+        allow get: if isSignedIn() && isValidId(shortId) && isValidId(commentId)
+          && exists(/databases/$(database)/documents/shorts/$(shortId));
+        allow list: if isSignedIn() && exists(/databases/$(database)/documents/shorts/$(shortId));
+        allow create: if isSignedIn() && isValidId(shortId) && isValidId(commentId)
+          && isCallerNotBlocked()
+          && isValidShortComment(incoming(), shortId)
+          && incoming().authorId == request.auth.uid
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/shorts/$(shortId));
+        allow delete: if isSignedIn() && isValidId(shortId) && isValidId(commentId)
+          && (existing().authorId == request.auth.uid || isAdmin())
+          && exists(/databases/$(database)/documents/shorts/$(shortId));
+      }
     }
   }
 }

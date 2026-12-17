@@ -25,7 +25,9 @@ import {
 } from 'firebase/firestore';
 import {
   Bell,
+  Film,
   Home,
+  Layers,
   Megaphone,
   Menu,
   MessageCircle,
@@ -53,6 +55,7 @@ import {
 import {
   Announcement,
   CommentItem,
+  Community,
   Friendship,
   LIMITS,
   NavTab,
@@ -60,6 +63,8 @@ import {
   Post,
   ReactionType,
   ReportItem,
+  ShortComment,
+  ShortVideo,
   SubView,
   UserBlock,
   UserProfile,
@@ -67,7 +72,7 @@ import {
 import { BrandMark, UserAvatar } from './components/Avatar';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { AuthView } from './components/AuthView';
-import { ComposeView } from './components/ComposeView';
+import { ComposePostPayload, ComposeView } from './components/ComposeView';
 import { PostCard } from './components/PostCard';
 import { FriendsView } from './components/FriendsView';
 import { ChatView } from './components/ChatView';
@@ -77,6 +82,9 @@ import { SearchView } from './components/SearchView';
 import { AdminPanel } from './components/AdminPanel';
 import { MenuView } from './components/MenuView';
 import { ReportModal } from './components/ReportModal';
+import { ShareModal } from './components/ShareModal';
+import { CommunitiesView } from './components/CommunitiesView';
+import { ShortsView } from './components/ShortsView';
 
 function BondhumelaApp() {
   const [authReady, setAuthReady] = useState(false);
@@ -96,11 +104,24 @@ function BondhumelaApp() {
   const [blockedUsers, setBlockedUsers] = useState<UserBlock[]>([]);
   const [reports, setReports] = useState<ReportItem[]>([]);
 
+  const [communities, setCommunities] = useState<Community[]>([]);
+  const [communitiesLoading, setCommunitiesLoading] = useState(true);
+  const [shorts, setShorts] = useState<ShortVideo[]>([]);
+  const [shortsLoading, setShortsLoading] = useState(true);
+  const [likedShortIds, setLikedShortIds] = useState<Record<string, boolean>>({});
+  const [commentsByShort, setCommentsByShort] = useState<Record<string, ShortComment[]>>({});
+
   const [myReactions, setMyReactions] = useState<Record<string, ReactionType>>({});
   const [commentsByPost, setCommentsByPost] = useState<Record<string, CommentItem[]>>({});
   const [localSamplePosts, setLocalSamplePosts] = useState<Post[]>(SAMPLE_POSTS);
   const [localSampleComments, setLocalSampleComments] =
     useState<Record<string, CommentItem[]>>(SAMPLE_COMMENTS);
+
+  const [shareTarget, setShareTarget] = useState<Post | null>(null);
+  const [highlightedPostId, setHighlightedPostId] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    return new URLSearchParams(window.location.search).get('post');
+  });
 
   const [reportTarget, setReportTarget] = useState<{
     targetType: 'post' | 'comment' | 'user';
@@ -311,6 +332,12 @@ function BondhumelaApp() {
               wowCount: Number(data.wowCount || 0),
               sadCount: Number(data.sadCount || 0),
               commentCount: Number(data.commentCount || 0),
+              shareCount: Number(data.shareCount || 0),
+              sharedPost: data.sharedPost || null,
+              communityId: String(data.communityId || ''),
+              communityName: String(data.communityName || ''),
+              linkUrl: String(data.linkUrl || ''),
+              linkType: (data.linkType || '') as Post['linkType'],
               isSample: Boolean(data.isSample),
               createdAtMs: tsToMs(data.createdAt),
               updatedAtMs: tsToMs(data.updatedAt),
@@ -443,6 +470,130 @@ function BondhumelaApp() {
       unsubBlocks();
     };
   }, [verifiedUid, isAdmin]);
+
+  // Communities & Shorts listeners
+  useEffect(() => {
+    if (!verifiedUid) return;
+
+    setCommunitiesLoading(true);
+    const commQ = query(
+      collection(db, 'communities'),
+      where('type', 'in', ['page', 'group']),
+      limit(60),
+    );
+    const unsubComm = onSnapshot(
+      commQ,
+      (snap) => {
+        const list: Community[] = snap.docs
+          .map((d) => {
+            const data = d.data();
+            return {
+              id: d.id,
+              name: String(data.name || ''),
+              type: (data.type === 'group' ? 'group' : 'page') as 'page' | 'group',
+              category: String(data.category || 'অন্যান্য'),
+              description: String(data.description || ''),
+              coverUrl: String(data.coverUrl || ''),
+              creatorId: String(data.creatorId || ''),
+              creatorName: String(data.creatorName || ''),
+              members: Array.isArray(data.members) ? (data.members as string[]) : [],
+              memberCount: Number(data.memberCount || 0),
+              createdAtMs: tsToMs(data.createdAt),
+              updatedAtMs: tsToMs(data.updatedAt),
+            };
+          })
+          .sort((a, b) => b.createdAtMs - a.createdAtMs);
+        setCommunities(list);
+        setCommunitiesLoading(false);
+      },
+      (err) => {
+        setCommunitiesLoading(false);
+        handleFirestoreError(err, OperationType.LIST, 'communities');
+      },
+    );
+
+    setShortsLoading(true);
+    const shortsQ = query(
+      collection(db, 'shorts'),
+      where('sourceType', 'in', ['upload', 'youtube', 'direct']),
+      limit(40),
+    );
+    const unsubShorts = onSnapshot(
+      shortsQ,
+      (snap) => {
+        const list: ShortVideo[] = snap.docs
+          .map((d) => {
+            const data = d.data();
+            return {
+              id: d.id,
+              authorId: String(data.authorId || ''),
+              authorName: String(data.authorName || ''),
+              authorPhoto: String(data.authorPhoto || ''),
+              title: String(data.title || ''),
+              videoUrl: String(data.videoUrl || ''),
+              sourceType: (data.sourceType === 'upload'
+                ? 'upload'
+                : data.sourceType === 'youtube'
+                  ? 'youtube'
+                  : 'direct') as ShortVideo['sourceType'],
+              likeCount: Number(data.likeCount || 0),
+              commentCount: Number(data.commentCount || 0),
+              shareCount: Number(data.shareCount || 0),
+              createdAtMs: tsToMs(data.createdAt),
+              updatedAtMs: tsToMs(data.updatedAt),
+            };
+          })
+          .sort((a, b) => b.createdAtMs - a.createdAtMs);
+        setShorts(list);
+        setShortsLoading(false);
+      },
+      (err) => {
+        setShortsLoading(false);
+        handleFirestoreError(err, OperationType.LIST, 'shorts');
+      },
+    );
+
+    return () => {
+      unsubComm();
+      unsubShorts();
+    };
+  }, [verifiedUid]);
+
+  // Load current user's likes on Shorts
+  useEffect(() => {
+    if (!verifiedUid || shorts.length === 0) return;
+    let active = true;
+    async function loadShortLikes() {
+      const updates: Record<string, boolean> = {};
+      await Promise.all(
+        shorts.slice(0, 25).map(async (s) => {
+          try {
+            const snap = await getDoc(doc(db, `shorts/${s.id}/likes`, verifiedUid!));
+            if (snap.exists()) updates[s.id] = true;
+          } catch {
+            // ignore
+          }
+        }),
+      );
+      if (active) setLikedShortIds((prev) => ({ ...prev, ...updates }));
+    }
+    loadShortLikes();
+    return () => {
+      active = false;
+    };
+  }, [verifiedUid, shorts]);
+
+  // Deep-link ?post={postId} highlight scroll
+  useEffect(() => {
+    if (!highlightedPostId || !currentUser) return;
+    const timer = setTimeout(() => {
+      const el = document.getElementById(`post-${highlightedPostId}`);
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+    }, 400);
+    return () => clearTimeout(timer);
+  }, [highlightedPostId, currentUser, dbPosts.length]);
 
   // Admin-only reports listener
   useEffect(() => {
@@ -587,16 +738,19 @@ function BondhumelaApp() {
     }
   };
 
-  const handleCreatePost = async (text: string, photoUrl: string) => {
+  const handleCreatePost = async (
+    payload: ComposePostPayload,
+    community?: { id: string; name: string },
+  ) => {
     if (!currentUser || currentUser.isBlocked) return;
     const postId = makeSafeId('post');
     try {
-      await setDoc(doc(db, 'posts', postId), {
+      const docBody: Record<string, unknown> = {
         authorId: currentUser.uid,
         authorName: currentUser.displayName,
         authorPhoto: currentUser.photoUrl,
-        text: text.slice(0, LIMITS.POST_TEXT_MAX),
-        photoUrl: photoUrl.slice(0, LIMITS.PHOTO_MAX),
+        text: payload.text.slice(0, LIMITS.POST_TEXT_MAX),
+        photoUrl: payload.photoUrl.slice(0, LIMITS.PHOTO_MAX),
         visibility: 'public',
         likeCount: 0,
         loveCount: 0,
@@ -604,13 +758,328 @@ function BondhumelaApp() {
         wowCount: 0,
         sadCount: 0,
         commentCount: 0,
+        shareCount: 0,
+        isSample: false,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      };
+      if (payload.linkUrl) {
+        docBody.linkUrl = payload.linkUrl.slice(0, LIMITS.LINK_URL_MAX);
+        docBody.linkType = payload.linkType || 'web';
+      }
+      if (community) {
+        docBody.communityId = community.id.slice(0, LIMITS.ID_MAX);
+        docBody.communityName = community.name.slice(0, LIMITS.COMMUNITY_NAME_MAX);
+      }
+
+      await setDoc(doc(db, 'posts', postId), docBody);
+      showToast('আপনার পোস্টটি প্রকাশিত হয়েছে।');
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, `posts/${postId}`);
+    }
+  };
+
+  const copyTextWithFallback = async (value: string) => {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(value);
+      return;
+    }
+    const ta = document.createElement('textarea');
+    ta.value = value;
+    ta.style.position = 'fixed';
+    ta.style.left = '-9999px';
+    document.body.appendChild(ta);
+    ta.focus();
+    ta.select();
+    const ok = document.execCommand('copy');
+    document.body.removeChild(ta);
+    if (!ok) throw new Error('কপি করা যায়নি');
+  };
+
+  const handleCopyPostLink = async (post: Post) => {
+    const shareUrl = `${window.location.origin}/?post=${post.id}`;
+    await copyTextWithFallback(shareUrl);
+    showToast('পোস্টের লিঙ্ক কপি করা হয়েছে!');
+  };
+
+  const handleShareToFeed = async (post: Post, caption: string) => {
+    if (!currentUser || currentUser.isBlocked) return;
+    const newPostId = makeSafeId('post');
+    const origId = (post.sharedPost?.originalPostId || post.id).slice(0, LIMITS.ID_MAX);
+    const origAuthor = (
+      post.sharedPost?.originalAuthor ||
+      usersMap[post.authorId]?.displayName ||
+      post.authorName ||
+      'সদস্য'
+    ).slice(0, LIMITS.DISPLAY_NAME_MAX);
+    const origContent = (post.sharedPost?.originalContent ?? post.text ?? '').slice(
+      0,
+      LIMITS.POST_TEXT_MAX,
+    );
+    const origPhoto = (post.sharedPost?.originalPhotoUrl ?? post.photoUrl ?? '').slice(
+      0,
+      LIMITS.PHOTO_MAX,
+    );
+
+    const sharedPostPayload: Record<string, string> = {
+      originalPostId: origId,
+      originalAuthor: origAuthor,
+      originalContent: origContent,
+    };
+    if (origPhoto) {
+      sharedPostPayload.originalPhotoUrl = origPhoto;
+    }
+
+    const inFirestore = dbPosts.some((p) => p.id === post.id);
+    try {
+      const batch = writeBatch(db);
+      batch.set(doc(db, 'posts', newPostId), {
+        authorId: currentUser.uid,
+        authorName: currentUser.displayName,
+        authorPhoto: currentUser.photoUrl,
+        text: caption.slice(0, LIMITS.POST_TEXT_MAX),
+        photoUrl: '',
+        visibility: 'public',
+        likeCount: 0,
+        loveCount: 0,
+        hahaCount: 0,
+        wowCount: 0,
+        sadCount: 0,
+        commentCount: 0,
+        shareCount: 0,
+        sharedPost: sharedPostPayload,
         isSample: false,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
-      showToast('আপনার পোস্টটি প্রকাশিত হয়েছে।');
+
+      if (inFirestore) {
+        batch.update(doc(db, 'posts', post.id), {
+          shareCount: increment(1),
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      await batch.commit();
+
+      if (!inFirestore) {
+        setLocalSamplePosts((prev) =>
+          prev.map((p) =>
+            p.id === post.id ? { ...p, shareCount: Number(p.shareCount || 0) + 1 } : p,
+          ),
+        );
+      }
+
+      showToast('পোস্টটি আপনার ফিডে শেয়ার করা হয়েছে।');
     } catch (err) {
-      handleFirestoreError(err, OperationType.CREATE, `posts/${postId}`);
+      handleFirestoreError(err, OperationType.CREATE, `posts/${newPostId}`);
+    }
+  };
+
+  // Pages & Groups Handlers
+  const handleCreateCommunity = async (payload: {
+    name: string;
+    type: 'page' | 'group';
+    category: string;
+    description: string;
+    coverUrl: string;
+  }) => {
+    if (!currentUser || currentUser.isBlocked) return;
+    const communityId = makeSafeId('comm');
+    try {
+      await setDoc(doc(db, 'communities', communityId), {
+        name: payload.name.slice(0, LIMITS.COMMUNITY_NAME_MAX),
+        type: payload.type,
+        category: payload.category.slice(0, LIMITS.COMMUNITY_CATEGORY_MAX),
+        description: payload.description.slice(0, LIMITS.COMMUNITY_DESC_MAX),
+        coverUrl: payload.coverUrl.slice(0, LIMITS.PHOTO_MAX),
+        creatorId: currentUser.uid,
+        creatorName: currentUser.displayName.slice(0, LIMITS.DISPLAY_NAME_MAX),
+        members: [currentUser.uid],
+        memberCount: 1,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      showToast(
+        payload.type === 'page'
+          ? 'নতুন পেজ সফলভাবে তৈরি হয়েছে!'
+          : 'নতুন গ্রুপ সফলভাবে তৈরি হয়েছে!',
+      );
+      setSubView({ type: 'community-detail', communityId });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, `communities/${communityId}`);
+    }
+  };
+
+  const handleToggleJoinCommunity = async (community: Community) => {
+    if (!currentUser || currentUser.isBlocked) return;
+    if (community.creatorId === currentUser.uid) return;
+    const isMember = community.members.includes(currentUser.uid);
+    const nextMembers = isMember
+      ? community.members.filter((id) => id !== currentUser.uid)
+      : Array.from(new Set([...community.members, currentUser.uid]));
+    if (nextMembers.length === 0) return;
+
+    try {
+      await updateDoc(doc(db, 'communities', community.id), {
+        members: nextMembers,
+        memberCount: increment(isMember ? -1 : 1),
+        updatedAt: serverTimestamp(),
+      });
+      showToast(
+        community.type === 'page'
+          ? isMember
+            ? 'পেজ আনফলো করা হয়েছে।'
+            : 'পেজ ফলো করা হয়েছে!'
+          : isMember
+            ? 'গ্রুপ থেকে প্রস্থান করেছেন।'
+            : 'গ্রুপে যোগ দিয়েছেন!',
+      );
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `communities/${community.id}`);
+    }
+  };
+
+  const handleDeleteCommunity = async (community: Community) => {
+    if (!currentUser) return;
+    if (community.creatorId !== currentUser.uid && !isAdmin) return;
+    try {
+      await deleteDoc(doc(db, 'communities', community.id));
+      showToast('পেজ বা গ্রুপ মুছে ফেলা হয়েছে।');
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, `communities/${community.id}`);
+    }
+  };
+
+  // Shorts Handlers
+  const handleCreateShort = async (payload: {
+    title: string;
+    videoUrl: string;
+    sourceType: 'upload' | 'youtube' | 'direct';
+  }) => {
+    if (!currentUser || currentUser.isBlocked) return;
+    const shortId = makeSafeId('short');
+    try {
+      await setDoc(doc(db, 'shorts', shortId), {
+        authorId: currentUser.uid,
+        authorName: currentUser.displayName,
+        authorPhoto: currentUser.photoUrl,
+        title: payload.title.slice(0, LIMITS.SHORT_TITLE_MAX),
+        videoUrl: payload.videoUrl.slice(0, LIMITS.SHORT_VIDEO_URL_MAX),
+        sourceType: payload.sourceType,
+        likeCount: 0,
+        commentCount: 0,
+        shareCount: 0,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      showToast('আপনার শর্টস ভিডিওটি প্রকাশিত হয়েছে!');
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, `shorts/${shortId}`);
+    }
+  };
+
+  const handleToggleShortLike = async (short: ShortVideo) => {
+    if (!currentUser || currentUser.isBlocked) return;
+    const liked = Boolean(likedShortIds[short.id]);
+    setLikedShortIds((prev) => ({ ...prev, [short.id]: !liked }));
+    try {
+      const batch = writeBatch(db);
+      const likeRef = doc(db, `shorts/${short.id}/likes`, currentUser.uid);
+      const shortRef = doc(db, 'shorts', short.id);
+      if (liked) {
+        batch.delete(likeRef);
+        batch.update(shortRef, {
+          likeCount: increment(-1),
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        batch.set(likeRef, {
+          shortId: short.id,
+          userId: currentUser.uid,
+          createdAt: serverTimestamp(),
+        });
+        batch.update(shortRef, {
+          likeCount: increment(1),
+          updatedAt: serverTimestamp(),
+        });
+      }
+      await batch.commit();
+    } catch (err) {
+      setLikedShortIds((prev) => ({ ...prev, [short.id]: liked }));
+      handleFirestoreError(err, OperationType.WRITE, `shorts/${short.id}/likes`);
+    }
+  };
+
+  const handleLoadShortComments = async (shortId: string) => {
+    const path = `shorts/${shortId}/comments`;
+    try {
+      const q = query(collection(db, path), orderBy('createdAt', 'asc'), limit(60));
+      const snap = await getDocs(q);
+      const list: ShortComment[] = snap.docs.map((d) => {
+        const data = d.data();
+        return {
+          id: d.id,
+          shortId: String(data.shortId || shortId),
+          authorId: String(data.authorId || ''),
+          authorName: String(data.authorName || ''),
+          authorPhoto: String(data.authorPhoto || ''),
+          text: String(data.text || ''),
+          createdAtMs: tsToMs(data.createdAt),
+        };
+      });
+      setCommentsByShort((prev) => ({ ...prev, [shortId]: list }));
+    } catch (err) {
+      handleFirestoreError(err, OperationType.LIST, path);
+    }
+  };
+
+  const handleAddShortComment = async (short: ShortVideo, text: string) => {
+    if (!currentUser || currentUser.isBlocked) return;
+    const commentId = makeSafeId('scmt');
+    const path = `shorts/${short.id}/comments/${commentId}`;
+    try {
+      const batch = writeBatch(db);
+      batch.set(doc(db, `shorts/${short.id}/comments`, commentId), {
+        shortId: short.id,
+        authorId: currentUser.uid,
+        authorName: currentUser.displayName,
+        authorPhoto: currentUser.photoUrl,
+        text: text.slice(0, LIMITS.COMMENT_TEXT_MAX),
+        createdAt: serverTimestamp(),
+      });
+      batch.update(doc(db, 'shorts', short.id), {
+        commentCount: increment(1),
+        updatedAt: serverTimestamp(),
+      });
+      await batch.commit();
+      await handleLoadShortComments(short.id);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, path);
+    }
+  };
+
+  const handleDeleteShort = async (short: ShortVideo) => {
+    if (!currentUser) return;
+    if (short.authorId !== currentUser.uid && !isAdmin) return;
+    try {
+      await deleteDoc(doc(db, 'shorts', short.id));
+      showToast('শর্টস ভিডিওটি মুছে ফেলা হয়েছে।');
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, `shorts/${short.id}`);
+    }
+  };
+
+  const handleShareShort = async (short: ShortVideo) => {
+    try {
+      await copyTextWithFallback(short.videoUrl);
+      await updateDoc(doc(db, 'shorts', short.id), {
+        shareCount: increment(1),
+        updatedAt: serverTimestamp(),
+      });
+      showToast('শর্টস ভিডিওর লিঙ্ক কপি করা হয়েছে!');
+    } catch {
+      showToast('লিঙ্ক কপি করা যায়নি।');
     }
   };
 
@@ -1279,6 +1748,52 @@ function BondhumelaApp() {
           onAddComment={handleAddComment}
           onEditComment={handleEditComment}
           onDeleteComment={handleDeleteComment}
+          onShare={setShareTarget}
+          onOpenCommunity={(communityId) =>
+            setSubView({ type: 'community-detail', communityId })
+          }
+        />
+      );
+    }
+
+    if (subView.type === 'communities' || subView.type === 'community-detail') {
+      return (
+        <CommunitiesView
+          communities={communities}
+          loading={communitiesLoading}
+          selectedCommunityId={
+            subView.type === 'community-detail' ? subView.communityId : null
+          }
+          currentUser={currentUser}
+          isAdmin={isAdmin}
+          posts={posts}
+          usersMap={usersMap}
+          myReactions={myReactions}
+          commentsByPost={mergedCommentsByPost}
+          onSelectCommunity={(communityId) =>
+            setSubView(
+              communityId
+                ? { type: 'community-detail', communityId }
+                : { type: 'communities' },
+            )
+          }
+          onCreateCommunity={handleCreateCommunity}
+          onToggleJoinCommunity={handleToggleJoinCommunity}
+          onDeleteCommunity={handleDeleteCommunity}
+          onCreateCommunityPost={(community, payload) =>
+            handleCreatePost(payload, { id: community.id, name: community.name })
+          }
+          onOpenProfile={(uid) => setSubView({ type: 'profile', userId: uid })}
+          onReact={handleReact}
+          onEditPost={handleEditPost}
+          onDeletePost={handleDeletePost}
+          onLoadComments={handleLoadComments}
+          onAddComment={handleAddComment}
+          onEditComment={handleEditComment}
+          onDeleteComment={handleDeleteComment}
+          onReport={setReportTarget}
+          onBlockUser={handleBlockUser}
+          onShare={setShareTarget}
         />
       );
     }
@@ -1324,6 +1839,10 @@ function BondhumelaApp() {
           onDeleteComment={handleDeleteComment}
           onReport={setReportTarget}
           onBlockUser={handleBlockUser}
+          onShare={setShareTarget}
+          onOpenCommunity={(communityId) =>
+            setSubView({ type: 'community-detail', communityId })
+          }
         />
       );
     }
@@ -1370,32 +1889,39 @@ function BondhumelaApp() {
             {/* Quick Composer */}
             <ComposeView
               currentUser={currentUser}
-              onCreatePost={handleCreatePost}
+              onCreatePost={(payload) => handleCreatePost(payload)}
               compact
             />
 
             {/* News Feed */}
-            {posts.map((post) => (
-              <PostCard
-                key={post.id}
-                post={post}
-                authorProfile={usersMap[post.authorId]}
-                currentUser={currentUser}
-                isAdmin={isAdmin}
-                myReaction={myReactions[post.id] || null}
-                comments={mergedCommentsByPost[post.id] || []}
-                onOpenProfile={(uid) => setSubView({ type: 'profile', userId: uid })}
-                onReact={handleReact}
-                onEditPost={handleEditPost}
-                onDeletePost={handleDeletePost}
-                onLoadComments={handleLoadComments}
-                onAddComment={handleAddComment}
-                onEditComment={handleEditComment}
-                onDeleteComment={handleDeleteComment}
-                onReport={setReportTarget}
-                onBlockUser={handleBlockUser}
-              />
-            ))}
+            {posts
+              .filter((p) => !p.communityId)
+              .map((post) => (
+                <PostCard
+                  key={post.id}
+                  post={post}
+                  authorProfile={usersMap[post.authorId]}
+                  currentUser={currentUser}
+                  isAdmin={isAdmin}
+                  myReaction={myReactions[post.id] || null}
+                  comments={mergedCommentsByPost[post.id] || []}
+                  onOpenProfile={(uid) => setSubView({ type: 'profile', userId: uid })}
+                  onReact={handleReact}
+                  onEditPost={handleEditPost}
+                  onDeletePost={handleDeletePost}
+                  onLoadComments={handleLoadComments}
+                  onAddComment={handleAddComment}
+                  onEditComment={handleEditComment}
+                  onDeleteComment={handleDeleteComment}
+                  onReport={setReportTarget}
+                  onBlockUser={handleBlockUser}
+                  onShare={setShareTarget}
+                  onOpenCommunity={(communityId) =>
+                    setSubView({ type: 'community-detail', communityId })
+                  }
+                  highlighted={highlightedPostId === post.id}
+                />
+              ))}
           </div>
         );
 
@@ -1414,18 +1940,37 @@ function BondhumelaApp() {
           />
         );
 
+      case 'shorts':
+        return (
+          <ShortsView
+            shorts={shorts}
+            loading={shortsLoading}
+            likedShortIds={likedShortIds}
+            commentsByShort={commentsByShort}
+            currentUser={currentUser}
+            isAdmin={isAdmin}
+            onCreateShort={handleCreateShort}
+            onToggleLike={handleToggleShortLike}
+            onLoadComments={handleLoadShortComments}
+            onAddComment={handleAddShortComment}
+            onDeleteShort={handleDeleteShort}
+            onShareShort={handleShareShort}
+            onOpenProfile={(uid) => setSubView({ type: 'profile', userId: uid })}
+          />
+        );
+
       case 'compose':
         return (
           <div className="space-y-4">
             <div className="bg-white rounded-2xl border border-slate-200/80 p-4">
               <h2 className="text-lg font-bold text-slate-900">নতুন পোস্ট তৈরি করুন</h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                আপনার লেখা বা পছন্দের ছবি বন্ধুদের সাথে শেয়ার করুন
+                আপনার লেখা, পছন্দের ছবি বা ওয়েব লিঙ্ক বন্ধুদের সাথে শেয়ার করুন
               </p>
             </div>
             <ComposeView
               currentUser={currentUser}
-              onCreatePost={handleCreatePost}
+              onCreatePost={(payload) => handleCreatePost(payload)}
               onDone={() => navigateTab('home')}
             />
           </div>
@@ -1447,6 +1992,7 @@ function BondhumelaApp() {
             isAdmin={isAdmin}
             blockedUsers={blockedUsers}
             onOpenProfile={() => setSubView({ type: 'profile', userId: currentUser.uid })}
+            onOpenCommunities={() => setSubView({ type: 'communities' })}
             onOpenChat={() => setSubView({ type: 'chat-list' })}
             onOpenSearch={() => setSubView({ type: 'search' })}
             onOpenAdmin={() => setSubView({ type: 'admin' })}
@@ -1466,7 +2012,8 @@ function BondhumelaApp() {
   }[] = [
     { id: 'home', label: 'হোম', icon: Home },
     { id: 'friends', label: 'বন্ধুরা', icon: Users, badge: pendingRequestCount },
-    { id: 'compose', label: 'পোস্ট করুন', icon: PlusSquare },
+    { id: 'shorts', label: 'শর্টস', icon: Film },
+    { id: 'compose', label: 'পোস্ট', icon: PlusSquare },
     { id: 'notifications', label: 'নোটিফিকেশন', icon: Bell, badge: unreadNotifCount },
     { id: 'menu', label: 'মেনু', icon: Menu },
   ];
@@ -1495,6 +2042,19 @@ function BondhumelaApp() {
               className="min-w-[44px] min-h-[44px] rounded-xl text-slate-600 hover:bg-blue-50 hover:text-blue-700 flex items-center justify-center transition-colors"
             >
               <Search className="w-5 h-5" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setSubView({ type: 'communities' })}
+              aria-label="পেজ ও গ্রুপ"
+              className={`min-w-[44px] min-h-[44px] rounded-xl flex items-center justify-center transition-colors ${
+                subView.type === 'communities' || subView.type === 'community-detail'
+                  ? 'bg-blue-50 text-blue-700'
+                  : 'text-slate-600 hover:bg-blue-50 hover:text-blue-700'
+              }`}
+            >
+              <Layers className="w-5 h-5" />
             </button>
 
             <button
@@ -1568,6 +2128,19 @@ function BondhumelaApp() {
                 </button>
               );
             })}
+
+            <button
+              type="button"
+              onClick={() => setSubView({ type: 'communities' })}
+              className={`w-full min-h-[44px] px-3.5 rounded-xl flex items-center gap-3 text-sm font-semibold transition-colors ${
+                subView.type === 'communities' || subView.type === 'community-detail'
+                  ? 'bg-blue-50 text-blue-700'
+                  : 'text-slate-700 hover:bg-slate-50'
+              }`}
+            >
+              <Layers className="w-4 h-4" />
+              <span>পেজ ও গ্রুপ</span>
+            </button>
 
             <button
               type="button"
@@ -1659,7 +2232,7 @@ function BondhumelaApp() {
         aria-label="প্রধান নেভিগেশন"
         className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-200/90 pb-safe"
       >
-        <div className="grid grid-cols-5 items-center h-14 max-w-xl mx-auto">
+        <div className="grid grid-cols-6 items-center h-14 max-w-xl mx-auto">
           {bottomItems.map((item) => {
             const Icon = item.icon;
             const active = subView.type === 'tab' && activeTab === item.id;
@@ -1688,6 +2261,16 @@ function BondhumelaApp() {
           })}
         </div>
       </nav>
+
+      {/* Share Modal */}
+      <ShareModal
+        post={shareTarget}
+        authorProfile={shareTarget ? usersMap[shareTarget.authorId] : undefined}
+        currentUser={currentUser}
+        onClose={() => setShareTarget(null)}
+        onCopyLink={handleCopyPostLink}
+        onShareToFeed={handleShareToFeed}
+      />
 
       {/* Report Modal */}
       <ReportModal

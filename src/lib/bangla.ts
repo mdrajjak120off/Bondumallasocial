@@ -151,3 +151,69 @@ export function mapAuthErrorBangla(code: string): string {
       return 'প্রবেশ করতে সমস্যা হয়েছে। অনুগ্রহ করে কিছুক্ষণ পর আবার চেষ্টা করুন।';
   }
 }
+
+export function toSafeHttpUrl(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  const withProto = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  try {
+    const parsed = new URL(withProto);
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      return parsed.toString();
+    }
+    return '';
+  } catch {
+    return '';
+  }
+}
+
+export function extractYouTubeId(rawUrl: string): string {
+  const safe = toSafeHttpUrl(rawUrl);
+  if (!safe) return '';
+  try {
+    const u = new URL(safe);
+    const host = u.hostname.replace(/^www\./, '').toLowerCase();
+    if (host === 'youtu.be') {
+      return u.pathname.split('/').filter(Boolean)[0] || '';
+    }
+    if (host === 'youtube.com' || host === 'm.youtube.com') {
+      if (u.pathname.startsWith('/shorts/')) {
+        return u.pathname.split('/')[2] || '';
+      }
+      if (u.pathname.startsWith('/embed/')) {
+        return u.pathname.split('/')[2] || '';
+      }
+      return u.searchParams.get('v') || '';
+    }
+    return '';
+  } catch {
+    return '';
+  }
+}
+
+export function detectLinkInfo(rawUrl: string): {
+  safeUrl: string;
+  linkType: 'youtube' | 'video' | 'web' | '';
+  domain: string;
+  youtubeId: string;
+} {
+  const safeUrl = toSafeHttpUrl(rawUrl);
+  if (!safeUrl) {
+    return { safeUrl: '', linkType: '', domain: '', youtubeId: '' };
+  }
+  try {
+    const u = new URL(safeUrl);
+    const domain = u.hostname.replace(/^www\./, '');
+    const ytId = extractYouTubeId(safeUrl);
+    if (ytId) {
+      return { safeUrl, linkType: 'youtube', domain, youtubeId: ytId };
+    }
+    if (/\.(mp4|webm|mov|m4v)(\?.*)?$/i.test(u.pathname)) {
+      return { safeUrl, linkType: 'video', domain, youtubeId: '' };
+    }
+    return { safeUrl, linkType: 'web', domain, youtubeId: '' };
+  } catch {
+    return { safeUrl: '', linkType: '', domain: '', youtubeId: '' };
+  }
+}
+

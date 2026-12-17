@@ -35,6 +35,8 @@ interface SearchViewProps {
     targetPreview: string;
   }) => void;
   onBlockUser: (uid: string, name: string) => Promise<void>;
+  onShare: (post: Post) => void;
+  onOpenCommunity?: (communityId: string) => void;
 }
 
 function normalizeText(value: string): string {
@@ -63,6 +65,8 @@ export function SearchView({
   onDeleteComment,
   onReport,
   onBlockUser,
+  onShare,
+  onOpenCommunity,
 }: SearchViewProps) {
   const [queryText, setQueryText] = useState(initialQuery);
   const [remoteUsers, setRemoteUsers] = useState<UserProfile[]>([]);
@@ -129,6 +133,12 @@ export function SearchView({
             wowCount: Number(data.wowCount || 0),
             sadCount: Number(data.sadCount || 0),
             commentCount: Number(data.commentCount || 0),
+            shareCount: Number(data.shareCount || 0),
+            sharedPost: data.sharedPost || null,
+            communityId: String(data.communityId || ''),
+            communityName: String(data.communityName || ''),
+            linkUrl: String(data.linkUrl || ''),
+            linkType: (data.linkType || '') as Post['linkType'],
             isSample: Boolean(data.isSample),
             createdAtMs: tsToMs(data.createdAt),
             updatedAtMs: tsToMs(data.updatedAt),
@@ -332,6 +342,8 @@ export function SearchView({
               onDeleteComment={onDeleteComment}
               onReport={onReport}
               onBlockUser={onBlockUser}
+              onShare={onShare}
+              onOpenCommunity={onOpenCommunity}
             />
           ))
         )}

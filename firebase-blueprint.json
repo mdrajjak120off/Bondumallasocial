@@ -179,6 +179,12 @@
         "wowCount": { "type": "integer" },
         "sadCount": { "type": "integer" },
         "commentCount": { "type": "integer" },
+        "shareCount": { "type": "integer" },
+        "sharedPost": { "type": "object" },
+        "communityId": { "type": "string", "maxLength": 128 },
+        "communityName": { "type": "string", "maxLength": 80 },
+        "linkUrl": { "type": "string", "maxLength": 600 },
+        "linkType": { "type": "string", "enum": ["", "youtube", "video", "web"] },
         "isSample": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -493,6 +499,93 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["seeded", "seededBy", "createdAt"]
+    },
+    "Community": {
+      "title": "Community",
+      "description": "User-created Page or Group community.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "type": { "type": "string", "enum": ["page", "group"] },
+        "category": { "type": "string", "minLength": 1, "maxLength": 50 },
+        "description": { "type": "string", "maxLength": 400 },
+        "coverUrl": { "type": "string", "maxLength": 220000 },
+        "creatorId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "creatorName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "members": { "type": "array" },
+        "memberCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "name",
+        "type",
+        "category",
+        "description",
+        "coverUrl",
+        "creatorId",
+        "creatorName",
+        "members",
+        "memberCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ShortVideo": {
+      "title": "ShortVideo",
+      "description": "Vertical 9:16 short video entry.",
+      "type": "object",
+      "properties": {
+        "authorId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "authorPhoto": { "type": "string", "maxLength": 220000 },
+        "title": { "type": "string", "maxLength": 180 },
+        "videoUrl": { "type": "string", "minLength": 1, "maxLength": 800 },
+        "sourceType": { "type": "string", "enum": ["upload", "youtube", "direct"] },
+        "likeCount": { "type": "integer" },
+        "commentCount": { "type": "integer" },
+        "shareCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "authorId",
+        "authorName",
+        "authorPhoto",
+        "title",
+        "videoUrl",
+        "sourceType",
+        "likeCount",
+        "commentCount",
+        "shareCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ShortLike": {
+      "title": "ShortLike",
+      "description": "User like on a ShortVideo.",
+      "type": "object",
+      "properties": {
+        "shortId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["shortId", "userId", "createdAt"]
+    },
+    "ShortComment": {
+      "title": "ShortComment",
+      "description": "Comment on a ShortVideo.",
+      "type": "object",
+      "properties": {
+        "shortId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "authorId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "authorPhoto": { "type": "string", "maxLength": 220000 },
+        "text": { "type": "string", "minLength": 1, "maxLength": 800 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["shortId", "authorId", "authorName", "authorPhoto", "text", "createdAt"]
     }
   },
   "firestore": {
@@ -551,6 +644,22 @@
     "/meta/{docId}": {
       "schema": { "$ref": "#/entities/MetaSentinel" },
       "description": "App seed sentinel metadata."
+    },
+    "/communities/{communityId}": {
+      "schema": { "$ref": "#/entities/Community" },
+      "description": "User-created Pages and Groups."
+    },
+    "/shorts/{shortId}": {
+      "schema": { "$ref": "#/entities/ShortVideo" },
+      "description": "Vertical 9:16 Shorts videos."
+    },
+    "/shorts/{shortId}/likes/{userId}": {
+      "schema": { "$ref": "#/entities/ShortLike" },
+      "description": "Likes on Shorts."
+    },
+    "/shorts/{shortId}/comments/{commentId}": {
+      "schema": { "$ref": "#/entities/ShortComment" },
+      "description": "Comments on Shorts."
     }
   }
 }
