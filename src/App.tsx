@@ -134,9 +134,9 @@ function BondhumelaApp() {
     return unsub;
   }, [authRefreshTick]);
 
-  // Bootstrap profile + admin check once verified
+  // Bootstrap profile + admin check once signed in
   useEffect(() => {
-    if (!authReady || !firebaseUser || !firebaseUser.emailVerified) {
+    if (!authReady || !firebaseUser) {
       setCurrentUser(null);
       setIsAdmin(false);
       return;
@@ -150,38 +150,64 @@ function BondhumelaApp() {
         const userRef = doc(db, 'users', uid);
         const snap = await getDoc(userRef);
 
+        const fallbackName = (
+          firebaseUser!.displayName ||
+          firebaseUser!.email?.split('@')[0] ||
+          'নতুন বন্ধু'
+        )
+          .trim()
+          .slice(0, LIMITS.DISPLAY_NAME_MAX);
+
+        const emailPrefix = (firebaseUser!.email || '').split('@')[0] || '';
+        const computedNameLower = `${fallbackName} ${emailPrefix}`
+          .trim()
+          .toLowerCase()
+          .slice(0, LIMITS.NAME_LOWER_MAX);
+
         if (!snap.exists()) {
-          const fallbackName = (
-            firebaseUser!.displayName ||
-            firebaseUser!.email?.split('@')[0] ||
-            'নতুন বন্ধু'
-          ).slice(0, LIMITS.DISPLAY_NAME_MAX);
+          await setDoc(
+            userRef,
+            {
+              uid,
+              displayName: fallbackName,
+              nameLower: computedNameLower,
+              bio: '',
+              city: '',
+              photoUrl: (firebaseUser!.photoURL || '').slice(0, LIMITS.PHOTO_MAX),
+              coverUrl: '',
+              isBlocked: false,
+              isSample: false,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            },
+            { merge: true },
+          );
 
-          await setDoc(userRef, {
-            uid,
-            displayName: fallbackName,
-            bio: '',
-            city: '',
-            photoUrl: (firebaseUser!.photoURL || '').slice(0, LIMITS.PHOTO_MAX),
-            coverUrl: '',
-            isBlocked: false,
-            isSample: false,
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
-          });
-
-          await setDoc(doc(db, `users/${uid}/private`, 'info'), {
-            uid,
-            email: (firebaseUser!.email || '').slice(0, 160),
-            createdAt: serverTimestamp(),
+          await setDoc(
+            doc(db, `users/${uid}/private`, 'info'),
+            {
+              uid,
+              email: (firebaseUser!.email || '').slice(0, 160),
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            },
+            { merge: true },
+          );
+        } else if (!snap.data()?.nameLower) {
+          const existingName = String(snap.data()?.displayName || fallbackName);
+          await updateDoc(userRef, {
+            nameLower: `${existingName} ${emailPrefix}`
+              .trim()
+              .toLowerCase()
+              .slice(0, LIMITS.NAME_LOWER_MAX),
             updatedAt: serverTimestamp(),
           });
         }
 
         const adminSnap = await getDoc(doc(db, 'admins', uid));
         const adminCheck =
-          (firebaseUser!.email === ADMIN_EMAIL && firebaseUser!.emailVerified) ||
-          adminSnap.exists();
+          Boolean(firebaseUser!.emailVerified) &&
+          (firebaseUser!.email === ADMIN_EMAIL || adminSnap.exists());
 
         const seedSnap = await getDoc(doc(db, 'meta', 'seedStatus'));
 
@@ -205,6 +231,7 @@ function BondhumelaApp() {
           setCurrentUser({
             uid: docSnap.id,
             displayName: String(d.displayName || 'বন্ধু'),
+            nameLower: String(d.nameLower || d.displayName || '').toLowerCase(),
             bio: String(d.bio || ''),
             city: String(d.city || ''),
             photoUrl: String(d.photoUrl || ''),
@@ -225,9 +252,8 @@ function BondhumelaApp() {
     };
   }, [authReady, firebaseUser, authRefreshTick]);
 
-  // Core Firestore listeners (only when signed in & verified)
-  const verifiedUid =
-    authReady && firebaseUser && firebaseUser.emailVerified ? firebaseUser.uid : null;
+  // Core Firestore listeners (only when signed in)
+  const verifiedUid = authReady && firebaseUser ? firebaseUser.uid : null;
 
   useEffect(() => {
     if (!verifiedUid) return;
@@ -244,6 +270,7 @@ function BondhumelaApp() {
           return {
             uid: d.id,
             displayName: String(data.displayName || 'সদস্য'),
+            nameLower: String(data.nameLower || data.displayName || '').toLowerCase(),
             bio: String(data.bio || ''),
             city: String(data.city || ''),
             photoUrl: String(data.photoUrl || ''),
@@ -905,8 +932,10 @@ function BondhumelaApp() {
   }) => {
     if (!currentUser) return;
     try {
+      const cleanName = updates.displayName.slice(0, LIMITS.DISPLAY_NAME_MAX);
       await updateDoc(doc(db, 'users', currentUser.uid), {
-        displayName: updates.displayName.slice(0, LIMITS.DISPLAY_NAME_MAX),
+        displayName: cleanName,
+        nameLower: cleanName.toLowerCase().slice(0, LIMITS.NAME_LOWER_MAX),
         bio: updates.bio.slice(0, LIMITS.BIO_MAX),
         city: updates.city.slice(0, LIMITS.CITY_MAX),
         photoUrl: updates.photoUrl.slice(0, LIMITS.PHOTO_MAX),
@@ -982,6 +1011,7 @@ function BondhumelaApp() {
         batch.set(doc(db, 'users', u.uid), {
           uid: u.uid,
           displayName: u.displayName,
+          nameLower: u.nameLower || u.displayName.toLowerCase(),
           bio: u.bio,
           city: u.city,
           photoUrl: u.photoUrl,
@@ -1193,14 +1223,9 @@ function BondhumelaApp() {
     );
   }
 
-  // Render Gate 2: Unauthenticated or unverified email
-  if (!firebaseUser || !firebaseUser.emailVerified) {
-    return (
-      <AuthView
-        unverifiedUser={firebaseUser && !firebaseUser.emailVerified ? firebaseUser : null}
-        onVerificationChecked={() => setAuthRefreshTick((t) => t + 1)}
-      />
-    );
+  // Render Gate 2: Unauthenticated
+  if (!firebaseUser) {
+    return <AuthView />;
   }
 
   // Render Gate 3: Profile loading
@@ -1289,6 +1314,7 @@ function BondhumelaApp() {
           commentsByPost={mergedCommentsByPost}
           onBack={() => setSubView({ type: 'tab' })}
           onOpenProfile={(uid) => setSubView({ type: 'profile', userId: uid })}
+          onOpenChat={(uid) => setSubView({ type: 'chat-room', otherUserId: uid })}
           onReact={handleReact}
           onEditPost={handleEditPost}
           onDeletePost={handleDeletePost}

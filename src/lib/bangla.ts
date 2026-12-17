@@ -127,13 +127,24 @@ export function mapAuthErrorBangla(code: string): string {
     case 'auth/invalid-credential':
       return 'ইমেইল বা পাসওয়ার্ড সঠিক নয়।';
     case 'auth/email-already-in-use':
-      return 'এই ইমেইল দিয়ে আগেই অ্যাকাউন্ট তৈরি করা হয়েছে।';
+      return 'এই ইমেইল দিয়ে আগেই অ্যাকাউন্ট তৈরি করা হয়েছে। লগইন করুন।';
     case 'auth/weak-password':
       return 'পাসওয়ার্ড কমপক্ষে ৬ অক্ষরের হতে হবে।';
     case 'auth/operation-not-allowed':
       return 'Firebase কনসোলে ইমেইল/পাসওয়ার্ড সাইন-ইন চালু করা নেই। অনুগ্রহ করে Google দিয়ে প্রবেশ করুন অথবা কনসোল থেকে Email/Password চালু করুন।';
+    case 'auth/popup-blocked':
+      return 'ব্রাউজারে পপ-আপ ব্লক করা আছে। রিডাইরেক্টের মাধ্যমে লগইন চালু করা হচ্ছে...';
     case 'auth/popup-closed-by-user':
+    case 'auth/cancelled-popup-request':
       return 'লগইন উইন্ডোটি বন্ধ করা হয়েছে। আবার চেষ্টা করুন।';
+    case 'auth/unauthorized-domain':
+      return 'এই ডোমেইনটি Firebase Authentication-এ অনুমোদিত নয়। Firebase Console > Authentication > Settings > Authorized domains-এ ডোমেইনটি যুক্ত করুন।';
+    case 'auth/account-exists-with-different-credential':
+      return 'এই ইমেইলটি অন্য একটি লগইন পদ্ধতির সাথে যুক্ত আছে। সেই পদ্ধতি ব্যবহার করে প্রবেশ করুন।';
+    case 'auth/too-many-requests':
+      return 'অতিরিক্ত চেষ্টার কারণে সাময়িকভাবে অনুরোধ স্থগিত হয়েছে। কিছুক্ষণ পর আবার চেষ্টা করুন।';
+    case 'auth/network-request-failed':
+      return 'ইন্টারনেট সংযোগে সমস্যা হচ্ছে। নেটওয়ার্ক যাচাই করে আবার চেষ্টা করুন।';
     case 'auth/requires-recent-login':
       return 'নিরাপত্তার জন্য পুনরায় লগইন করে আবার চেষ্টা করুন।';
     default:

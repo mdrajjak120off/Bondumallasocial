@@ -3,6 +3,7 @@ import {
   addDoc,
   collection,
   doc,
+  getDoc,
   limit,
   onSnapshot,
   orderBy,
@@ -13,7 +14,7 @@ import {
   where,
 } from 'firebase/firestore';
 import { ArrowLeft, Lock, MessageCircle, Send } from 'lucide-react';
-import { db, handleFirestoreError, OperationType, tsToMs } from '../lib/firebase';
+import { db, tsToMs } from '../lib/firebase';
 import { formatBanglaTime, getPairId } from '../lib/bangla';
 import { ChatMessage, ChatThread, LIMITS, UserProfile } from '../types/social';
 import { UserAvatar } from './Avatar';
@@ -37,11 +38,15 @@ export function ChatView({
 }: ChatViewProps) {
   const [threads, setThreads] = useState<ChatThread[]>([]);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [fetchedOtherUser, setFetchedOtherUser] = useState<UserProfile | null>(null);
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
+  const [sendError, setSendError] = useState('');
+  const [loadingMessages, setLoadingMessages] = useState(false);
+  const sendingLockRef = useRef(false);
   const bottomRef = useRef<HTMLDivElement>(null);
 
-  // Listen only to chat threads where currentUser is a participant
+  // Real-time inbox listener for conversations involving currentUser
   useEffect(() => {
     const q = query(
       collection(db, 'chats'),
@@ -72,8 +77,8 @@ export function ChatView({
           .sort((a, b) => b.lastMessageAtMs - a.lastMessageAtMs);
         setThreads(list);
       },
-      (err) => {
-        handleFirestoreError(err, OperationType.LIST, 'chats');
+      () => {
+        setSendError('কথোপকথনের তালিকা লোড করতে সমস্যা হয়েছে।');
       },
     );
     return unsub;
@@ -83,64 +88,149 @@ export function ChatView({
     ? getPairId(currentUser.uid, selectedOtherUserId)
     : null;
 
+  const [threadConfirmedInDb, setThreadConfirmedInDb] = useState(false);
+
+  // Check if selected other user exists in prop or fetch from Firestore
+  useEffect(() => {
+    setFetchedOtherUser(null);
+    setSendError('');
+    if (!selectedOtherUserId) return;
+    const found = users.find((u) => u.uid === selectedOtherUserId);
+    if (found) return;
+
+    let active = true;
+    getDoc(doc(db, 'users', selectedOtherUserId))
+      .then((snap) => {
+        if (!active || !snap.exists()) return;
+        const data = snap.data();
+        setFetchedOtherUser({
+          uid: snap.id,
+          displayName: String(data.displayName || 'সদস্য'),
+          nameLower: String(data.nameLower || ''),
+          bio: String(data.bio || ''),
+          city: String(data.city || ''),
+          photoUrl: String(data.photoUrl || ''),
+          coverUrl: String(data.coverUrl || ''),
+          isBlocked: Boolean(data.isBlocked),
+          isSample: Boolean(data.isSample),
+          createdAtMs: tsToMs(data.createdAt),
+          updatedAtMs: tsToMs(data.updatedAt),
+        });
+      })
+      .catch(() => {
+        // fallback handled by thread metadata
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [selectedOtherUserId, users]);
+
   const activeThreadExists = activeChatId
-    ? threads.some((t) => t.id === activeChatId)
+    ? threads.some((t) => t.id === activeChatId) || threadConfirmedInDb
     : false;
 
-  // Listen to messages only if the chat document exists in Firestore for these two users
+  // Verify thread existence directly on reload when deep-linking into a room
+  useEffect(() => {
+    setThreadConfirmedInDb(false);
+    if (!activeChatId) return;
+    let active = true;
+    getDoc(doc(db, 'chats', activeChatId))
+      .then((snap) => {
+        if (active && snap.exists()) {
+          setThreadConfirmedInDb(true);
+        }
+      })
+      .catch(() => {
+        // Ignore if not yet created
+      });
+    return () => {
+      active = false;
+    };
+  }, [activeChatId]);
+
+  // Real-time messages listener ordered desc & sorted asc client-side so newest 80 messages are always shown
   useEffect(() => {
     if (!activeChatId || !activeThreadExists) {
       setMessages([]);
+      setLoadingMessages(false);
       return;
     }
+
+    setLoadingMessages(true);
     const path = `chats/${activeChatId}/messages`;
-    const q = query(collection(db, path), orderBy('createdAt', 'asc'), limit(80));
+    const q = query(collection(db, path), orderBy('createdAt', 'desc'), limit(80));
     const unsub = onSnapshot(
       q,
       (snap) => {
-        const items: ChatMessage[] = snap.docs.map((d) => {
-          const data = d.data();
-          return {
-            id: d.id,
-            chatId: String(data.chatId || activeChatId),
-            senderId: String(data.senderId || ''),
-            text: String(data.text || ''),
-            createdAtMs: tsToMs(data.createdAt),
-          };
-        });
+        const items: ChatMessage[] = snap.docs
+          .map((d) => {
+            const data = d.data();
+            return {
+              id: d.id,
+              chatId: String(data.chatId || activeChatId),
+              senderId: String(data.senderId || ''),
+              text: String(data.text || ''),
+              createdAtMs: tsToMs(data.createdAt),
+            };
+          })
+          .sort((a, b) => a.createdAtMs - b.createdAtMs);
         setMessages(items);
+        setLoadingMessages(false);
+        setSendError('');
         setTimeout(() => bottomRef.current?.scrollIntoView({ behavior: 'smooth' }), 60);
       },
-      (err) => {
-        handleFirestoreError(err, OperationType.LIST, path);
+      () => {
+        setLoadingMessages(false);
+        setSendError('বার্তা লোড করতে সমস্যা হয়েছে। অনুগ্রহ করে আবার চেষ্টা করুন।');
       },
     );
     return unsub;
   }, [activeChatId, activeThreadExists]);
 
   const otherUser = selectedOtherUserId
-    ? users.find((u) => u.uid === selectedOtherUserId) || null
+    ? users.find((u) => u.uid === selectedOtherUserId) || fetchedOtherUser
     : null;
 
   const handleSendMessage = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (sendingLockRef.current) return;
+
     const clean = text.trim().slice(0, LIMITS.MESSAGE_TEXT_MAX);
     if (!clean || !selectedOtherUserId || !activeChatId || currentUser.isBlocked) return;
-    if (blockedIds.has(selectedOtherUserId)) return;
+    if (blockedIds.has(selectedOtherUserId)) {
+      setSendError('ব্লক করা ব্যবহারকারীকে বার্তা পাঠানো যাবে না।');
+      return;
+    }
 
+    const threadMeta = threads.find((t) => t.id === activeChatId);
     const targetName =
       otherUser?.displayName ||
-      threads.find((t) => t.id === activeChatId)?.userAName ||
-      'সদস্য';
-    const targetPhoto = otherUser?.photoUrl || '';
+      (threadMeta
+        ? threadMeta.userAId === currentUser.uid
+          ? threadMeta.userBName
+          : threadMeta.userAName
+        : 'সদস্য');
+    const targetPhoto =
+      otherUser?.photoUrl ||
+      (threadMeta
+        ? threadMeta.userAId === currentUser.uid
+          ? threadMeta.userBPhoto
+          : threadMeta.userAPhoto
+        : '');
 
     const [firstId, secondId] = [currentUser.uid, selectedOtherUserId].sort();
     const isCurrentFirst = firstId === currentUser.uid;
 
+    sendingLockRef.current = true;
     setSending(true);
+    setSendError('');
+
     try {
       const chatRef = doc(db, 'chats', activeChatId);
-      if (!activeThreadExists) {
+      const chatSnap = await getDoc(chatRef);
+
+      if (!chatSnap.exists()) {
         await setDoc(chatRef, {
           participants: [firstId, secondId],
           userAId: firstId,
@@ -154,6 +244,7 @@ export function ChatView({
           lastMessageAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
+        setThreadConfirmedInDb(true);
       } else {
         await updateDoc(chatRef, {
           lastMessage: clean,
@@ -170,10 +261,12 @@ export function ChatView({
         text: clean,
         createdAt: serverTimestamp(),
       });
+
       setText('');
-    } catch (err) {
-      handleFirestoreError(err, OperationType.WRITE, `chats/${activeChatId}/messages`);
+    } catch {
+      setSendError('বার্তা পাঠানো যায়নি। অনুগ্রহ করে সংযোগ ও অনুমতি যাচাই করে আবার চেষ্টা করুন।');
     } finally {
+      sendingLockRef.current = false;
       setSending(false);
     }
   };
@@ -220,7 +313,11 @@ export function ChatView({
         </div>
 
         <div className="flex-1 overflow-y-auto p-4 space-y-2.5 bg-slate-50/60">
-          {messages.length === 0 ? (
+          {loadingMessages ? (
+            <div className="h-full flex items-center justify-center text-sm text-slate-500">
+              বার্তা লোড হচ্ছে...
+            </div>
+          ) : messages.length === 0 ? (
             <div className="h-full flex flex-col items-center justify-center text-center px-6 space-y-2">
               <MessageCircle className="w-8 h-8 text-blue-300" />
               <p className="text-sm font-medium text-slate-700">
@@ -257,6 +354,12 @@ export function ChatView({
           )}
           <div ref={bottomRef} />
         </div>
+
+        {sendError && (
+          <div className="px-4 py-2 bg-rose-50 border-t border-rose-200 text-xs text-rose-700 font-medium">
+            {sendError}
+          </div>
+        )}
 
         {isBlockedOther || currentUser.isBlocked ? (
           <div className="p-3.5 border-t border-slate-100 text-center text-xs text-rose-600">
@@ -312,6 +415,12 @@ export function ChatView({
         </div>
       </div>
 
+      {sendError && (
+        <div className="bg-rose-50 border border-rose-200 rounded-2xl px-4 py-3 text-xs text-rose-700 font-medium">
+          {sendError}
+        </div>
+      )}
+
       {threads.length > 0 && (
         <section className="bg-white rounded-2xl border border-slate-200/80 p-4 space-y-2">
           <h3 className="text-xs font-bold text-slate-500">সাম্প্রতিক কথোপকথন</h3>
@@ -320,8 +429,11 @@ export function ChatView({
               const otherId = t.userAId === currentUser.uid ? t.userBId : t.userAId;
               if (blockedIds.has(otherId)) return null;
               const u = users.find((x) => x.uid === otherId);
-              const name = u?.displayName || (t.userAId === currentUser.uid ? t.userBName : t.userAName);
-              const photo = u?.photoUrl || (t.userAId === currentUser.uid ? t.userBPhoto : t.userAPhoto);
+              const name =
+                u?.displayName || (t.userAId === currentUser.uid ? t.userBName : t.userAName);
+              const photo =
+                u?.photoUrl || (t.userAId === currentUser.uid ? t.userBPhoto : t.userAPhoto);
+              const lastPrefix = t.lastSenderId === currentUser.uid ? 'আপনি: ' : '';
               return (
                 <button
                   key={t.id}
@@ -333,7 +445,10 @@ export function ChatView({
                     <UserAvatar name={name} photoUrl={photo} size="md" />
                     <div className="min-w-0">
                       <p className="text-sm font-semibold text-slate-900 truncate">{name}</p>
-                      <p className="text-xs text-slate-500 truncate">{t.lastMessage}</p>
+                      <p className="text-xs text-slate-500 truncate">
+                        {lastPrefix}
+                        {t.lastMessage}
+                      </p>
                     </div>
                   </div>
                   <span className="text-[11px] text-slate-400 shrink-0">

@@ -1,25 +1,70 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   createUserWithEmailAndPassword,
-  reload,
+  getRedirectResult,
   sendEmailVerification,
   signInWithEmailAndPassword,
   signInWithPopup,
-  signOut,
+  signInWithRedirect,
   updateProfile,
-  User,
 } from 'firebase/auth';
-import { CheckCircle2, Mail, RefreshCw, ShieldCheck } from 'lucide-react';
-import { auth, googleProvider } from '../lib/firebase';
+import { doc, getDoc, serverTimestamp, setDoc } from 'firebase/firestore';
+import { CheckCircle2, ShieldCheck } from 'lucide-react';
+import { auth, db, googleProvider } from '../lib/firebase';
 import { mapAuthErrorBangla, toBanglaDigits } from '../lib/bangla';
+import { LIMITS } from '../types/social';
 import { BrandMark } from './Avatar';
 
-interface AuthViewProps {
-  unverifiedUser: User | null;
-  onVerificationChecked: () => void;
+async function syncUserDocAfterAuth(
+  uid: string,
+  displayName: string,
+  email: string,
+  photoUrl: string,
+) {
+  const cleanName = (displayName || email.split('@')[0] || 'নতুন বন্ধু')
+    .trim()
+    .slice(0, LIMITS.DISPLAY_NAME_MAX);
+  const nameLower = `${cleanName} ${email.split('@')[0] || ''}`
+    .trim()
+    .toLowerCase()
+    .slice(0, LIMITS.NAME_LOWER_MAX);
+
+  const userRef = doc(db, 'users', uid);
+  const snap = await getDoc(userRef);
+
+  if (!snap.exists()) {
+    await setDoc(
+      userRef,
+      {
+        uid,
+        displayName: cleanName,
+        nameLower,
+        bio: '',
+        city: '',
+        photoUrl: (photoUrl || '').slice(0, LIMITS.PHOTO_MAX),
+        coverUrl: '',
+        isBlocked: false,
+        isSample: false,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true },
+    );
+
+    await setDoc(
+      doc(db, `users/${uid}/private`, 'info'),
+      {
+        uid,
+        email: (email || '').slice(0, 160),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true },
+    );
+  }
 }
 
-export function AuthView({ unverifiedUser, onVerificationChecked }: AuthViewProps) {
+export function AuthView() {
   const [mode, setMode] = useState<'login' | 'signup'>('login');
   const [displayName, setDisplayName] = useState('');
   const [email, setEmail] = useState('');
@@ -28,15 +73,58 @@ export function AuthView({ unverifiedUser, onVerificationChecked }: AuthViewProp
   const [errorMsg, setErrorMsg] = useState('');
   const [infoMsg, setInfoMsg] = useState('');
 
+  useEffect(() => {
+    let mounted = true;
+    getRedirectResult(auth)
+      .then(async (result) => {
+        if (result?.user) {
+          await syncUserDocAfterAuth(
+            result.user.uid,
+            result.user.displayName || '',
+            result.user.email || '',
+            result.user.photoURL || '',
+          );
+        }
+      })
+      .catch((err: unknown) => {
+        if (!mounted) return;
+        const code = (err as { code?: string })?.code || '';
+        if (code) setErrorMsg(mapAuthErrorBangla(code));
+      });
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
   const handleGoogleSignIn = async () => {
     setErrorMsg('');
     setInfoMsg('');
     setLoading(true);
     try {
-      await signInWithPopup(auth, googleProvider);
+      const cred = await signInWithPopup(auth, googleProvider);
+      await syncUserDocAfterAuth(
+        cred.user.uid,
+        cred.user.displayName || '',
+        cred.user.email || '',
+        cred.user.photoURL || '',
+      );
     } catch (err: unknown) {
       const code = (err as { code?: string })?.code || '';
-      setErrorMsg(mapAuthErrorBangla(code));
+      if (
+        code === 'auth/popup-blocked' ||
+        code === 'auth/operation-not-supported-in-this-environment'
+      ) {
+        setInfoMsg(mapAuthErrorBangla('auth/popup-blocked'));
+        try {
+          await signInWithRedirect(auth, googleProvider);
+          return;
+        } catch (redirErr: unknown) {
+          const redirCode = (redirErr as { code?: string })?.code || '';
+          setErrorMsg(mapAuthErrorBangla(redirCode));
+        }
+      } else {
+        setErrorMsg(mapAuthErrorBangla(code));
+      }
     } finally {
       setLoading(false);
     }
@@ -60,12 +148,21 @@ export function AuthView({ unverifiedUser, onVerificationChecked }: AuthViewProp
     setLoading(true);
     try {
       if (mode === 'signup') {
+        const cleanName = displayName.trim().slice(0, LIMITS.DISPLAY_NAME_MAX);
         const cred = await createUserWithEmailAndPassword(auth, cleanEmail, password);
-        await updateProfile(cred.user, { displayName: displayName.trim().slice(0, 80) });
-        await sendEmailVerification(cred.user);
-        setInfoMsg('আপনার ইমেইলে একটি ভেরিফিকেশন লিংক পাঠানো হয়েছে।');
+        await updateProfile(cred.user, { displayName: cleanName });
+        await syncUserDocAfterAuth(cred.user.uid, cleanName, cleanEmail, '');
+        sendEmailVerification(cred.user).catch(() => {
+          // Non-blocking verification email dispatch
+        });
       } else {
-        await signInWithEmailAndPassword(auth, cleanEmail, password);
+        const cred = await signInWithEmailAndPassword(auth, cleanEmail, password);
+        await syncUserDocAfterAuth(
+          cred.user.uid,
+          cred.user.displayName || '',
+          cred.user.email || cleanEmail,
+          cred.user.photoURL || '',
+        );
       }
     } catch (err: unknown) {
       const code = (err as { code?: string })?.code || '';
@@ -74,102 +171,6 @@ export function AuthView({ unverifiedUser, onVerificationChecked }: AuthViewProp
       setLoading(false);
     }
   };
-
-  const handleResendVerification = async () => {
-    if (!unverifiedUser) return;
-    setErrorMsg('');
-    setInfoMsg('');
-    setLoading(true);
-    try {
-      await sendEmailVerification(unverifiedUser);
-      setInfoMsg('ভেরিফিকেশন ইমেইল আবার পাঠানো হয়েছে। অনুগ্রহ করে ইনবক্স বা স্প্যাম ফোল্ডার দেখুন।');
-    } catch {
-      setErrorMsg('এই মুহূর্তে ইমেইল পাঠানো যায়নি। কিছুক্ষণ পর চেষ্টা করুন।');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleRefreshVerification = async () => {
-    if (!unverifiedUser) return;
-    setErrorMsg('');
-    setLoading(true);
-    try {
-      await reload(unverifiedUser);
-      if (auth.currentUser?.emailVerified) {
-        onVerificationChecked();
-      } else {
-        setErrorMsg('আপনার ইমেইল এখনো যাচাই হয়নি। ইমেইলের লিংকে ক্লিক করে আবার চেষ্টা করুন।');
-      }
-    } catch {
-      setErrorMsg('তথ্য রিফ্রেশ করতে সমস্যা হয়েছে।');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  if (unverifiedUser) {
-    return (
-      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4">
-        <div className="max-w-md w-full bg-white rounded-3xl border border-slate-200 p-6 sm:p-8 space-y-5">
-          <div className="flex items-center gap-3">
-            <div className="w-12 h-12 rounded-2xl bg-blue-50 text-blue-600 flex items-center justify-center shrink-0">
-              <Mail className="w-6 h-6" />
-            </div>
-            <div>
-              <h1 className="text-xl font-bold text-slate-900">ইমেইল যাচাই করুন</h1>
-              <p className="text-sm text-slate-500">{unverifiedUser.email}</p>
-            </div>
-          </div>
-
-          <p className="text-sm text-slate-600 leading-relaxed">
-            নিরাপদ কমিউনিটির জন্য বন্ধুমেলায় প্রবেশের আগে আপনার ইমেইল ঠিকানা যাচাই করা প্রয়োজন।
-            আপনার ইনবক্সে পাঠানো লিংকে ক্লিক করে নিচের বাটনে চাপ দিন।
-          </p>
-
-          {errorMsg && (
-            <div className="rounded-xl bg-rose-50 border border-rose-200 px-4 py-3 text-sm text-rose-700">
-              {errorMsg}
-            </div>
-          )}
-          {infoMsg && (
-            <div className="rounded-xl bg-blue-50 border border-blue-200 px-4 py-3 text-sm text-blue-700">
-              {infoMsg}
-            </div>
-          )}
-
-          <div className="space-y-3">
-            <button
-              type="button"
-              disabled={loading}
-              onClick={handleRefreshVerification}
-              className="w-full min-h-[44px] rounded-xl bg-blue-600 text-white text-sm font-semibold hover:bg-blue-700 transition-colors flex items-center justify-center gap-2 disabled:opacity-60"
-            >
-              <RefreshCw className="w-4 h-4" />
-              <span>ইমেইল যাচাই করেছি, প্রবেশ করুন</span>
-            </button>
-
-            <button
-              type="button"
-              disabled={loading}
-              onClick={handleResendVerification}
-              className="w-full min-h-[44px] rounded-xl bg-slate-100 text-slate-700 text-sm font-medium hover:bg-slate-200 transition-colors"
-            >
-              ভেরিফিকেশন ইমেইল আবার পাঠান
-            </button>
-
-            <button
-              type="button"
-              onClick={() => signOut(auth)}
-              className="w-full min-h-[44px] rounded-xl text-slate-500 text-sm font-medium hover:text-slate-700 transition-colors"
-            >
-              অন্য অ্যাকাউন্ট দিয়ে প্রবেশ করুন
-            </button>
-          </div>
-        </div>
-      </div>
-    );
-  }
 
   return (
     <div className="min-h-screen bg-slate-50 flex items-center justify-center px-4 py-8">

@@ -16,6 +16,10 @@
           "minLength": 1,
           "maxLength": 80
         },
+        "nameLower": {
+          "type": "string",
+          "maxLength": 100
+        },
         "bio": {
           "type": "string",
           "maxLength": 300

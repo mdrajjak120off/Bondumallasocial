@@ -14,6 +14,7 @@ export type SubView =
 export const LIMITS = {
   ID_MAX: 128,
   DISPLAY_NAME_MAX: 80,
+  NAME_LOWER_MAX: 100,
   BIO_MAX: 300,
   CITY_MAX: 60,
   PHOTO_MAX: 220000,
@@ -28,6 +29,7 @@ export const LIMITS = {
 export interface UserProfile {
   uid: string;
   displayName: string;
+  nameLower?: string;
   bio: string;
   city: string;
   photoUrl: string;

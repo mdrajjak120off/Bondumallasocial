@@ -9,6 +9,7 @@ export const SAMPLE_USERS: UserProfile[] = [
   {
     uid: 'sample_user_1',
     displayName: 'আরিফুল ইসলাম',
+    nameLower: 'আরিফুল ইসলাম ariful islam',
     bio: 'সফটওয়্যার প্রকৌশলী ও ফটোগ্রাফি প্রেমী। বর্ষার ঢাকা আর চায়ের কাপ আমার প্রিয় বিষয়।',
     city: 'ঢাকা',
     photoUrl: '',
@@ -21,6 +22,7 @@ export const SAMPLE_USERS: UserProfile[] = [
   {
     uid: 'sample_user_2',
     displayName: 'সুমাইয়া আক্তার',
+    nameLower: 'সুমাইয়া আক্তার sumaiya akter',
     bio: 'বাংলা সাহিত্য, বই পড়া আর সকালের কফি নিয়ে লিখতে ভালোবাসি।',
     city: 'সিলেট',
     photoUrl: '',
@@ -33,6 +35,7 @@ export const SAMPLE_USERS: UserProfile[] = [
   {
     uid: 'sample_user_3',
     displayName: 'তানভীর আহমেদ',
+    nameLower: 'তানভীর আহমেদ tanvir ahmed',
     bio: 'ভ্রমণ, নদী আর বাংলার গ্রামীণ জীবনের গল্প খুঁজি ক্যামেরার চোখে।',
     city: 'চট্টগ্রাম',
     photoUrl: '',
@@ -45,6 +48,7 @@ export const SAMPLE_USERS: UserProfile[] = [
   {
     uid: 'sample_user_4',
     displayName: 'নুসরাত জাহান',
+    nameLower: 'নুসরাত জাহান nusrat jahan',
     bio: 'স্থাপত্য ও মিনিমাল ডিজাইন নিয়ে কাজ করছি। প্রিয় শহর রাজশাহী।',
     city: 'রাজশাহী',
     photoUrl: '',
@@ -57,6 +61,7 @@ export const SAMPLE_USERS: UserProfile[] = [
   {
     uid: 'sample_user_5',
     displayName: 'মাহমুদুল হাসান',
+    nameLower: 'মাহমুদুল হাসান mahmudul hasan',
     bio: 'খাদ্যরসিক, কাচ্চি ও পুরান ঢাকার ঐতিহ্যের ভক্ত। মাঝে মাঝে রান্নার রেসিপি লিখি।',
     city: 'পুরান ঢাকা',
     photoUrl: '',
@@ -69,6 +74,7 @@ export const SAMPLE_USERS: UserProfile[] = [
   {
     uid: 'sample_user_6',
     displayName: 'ফারহানা রহমান',
+    nameLower: 'ফারহানা রহমান farhana rahman',
     bio: 'উদ্ভিদবিদ্যা ও ছাদবাগান প্রেমী। সবুজের মাঝে শান্তি খুঁজে পাই।',
     city: 'খুলনা',
     photoUrl: '',
@@ -81,6 +87,7 @@ export const SAMPLE_USERS: UserProfile[] = [
   {
     uid: 'sample_user_7',
     displayName: 'রাকিবুল করিম',
+    nameLower: 'রাকিবুল করিম rakibul karim',
     bio: 'ক্রিকেট বিশ্লেষক ও বিশ্ববিদ্যালয় শিক্ষক। তরুণদের সাথে জ্ঞান ভাগাভাগি করি।',
     city: 'ময়মনসিংহ',
     photoUrl: '',
@@ -93,6 +100,7 @@ export const SAMPLE_USERS: UserProfile[] = [
   {
     uid: 'sample_user_8',
     displayName: 'তাসনিম তাবাসসুম',
+    nameLower: 'তাসনিম তাবাসসুম tasnim tabassum',
     bio: 'পডকাস্ট ও অডিওবুক নির্মাতা। রবীন্দ্রসংগীত আর বৃষ্টির বিকেল খুব প্রিয়।',
     city: 'বরিশাল',
     photoUrl: '',
@@ -105,6 +113,7 @@ export const SAMPLE_USERS: UserProfile[] = [
   {
     uid: 'sample_user_9',
     displayName: 'সাজিদ হোসেন',
+    nameLower: 'সাজিদ হোসেন sajid hossain',
     bio: 'স্টার্টআপ উদ্যোক্তা ও প্রযুক্তি পরামর্শদাতা। বাংলায় টেক কনটেন্ট লিখি।',
     city: 'ঢাকা',
     photoUrl: '',
@@ -117,6 +126,7 @@ export const SAMPLE_USERS: UserProfile[] = [
   {
     uid: 'sample_user_10',
     displayName: 'মেহজাবিন চৌধুরী',
+    nameLower: 'মেহজাবিন চৌধুরী mehjabin chowdhury',
     bio: 'চিত্রশিল্পী ও ক্যালিগ্রাফি ডিজাইনার। রঙ আর তুলির জগতে বসবাস।',
     city: 'কুমিল্লা',
     photoUrl: '',
