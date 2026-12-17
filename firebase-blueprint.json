@@ -171,7 +171,7 @@
         },
         "visibility": {
           "type": "string",
-          "enum": ["public"]
+          "enum": ["public", "draft"]
         },
         "likeCount": { "type": "integer" },
         "loveCount": { "type": "integer" },
@@ -185,6 +185,8 @@
         "communityName": { "type": "string", "maxLength": 80 },
         "linkUrl": { "type": "string", "maxLength": 600 },
         "linkType": { "type": "string", "enum": ["", "youtube", "video", "web"] },
+        "isBranded": { "type": "boolean" },
+        "brandPartnerName": { "type": "string", "maxLength": 80 },
         "isSample": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -409,7 +411,16 @@
         "actorPhoto": { "type": "string", "maxLength": 220000 },
         "type": {
           "type": "string",
-          "enum": ["friend_request", "friend_accept", "reaction", "comment", "reply", "announcement"]
+          "enum": [
+            "friend_request",
+            "friend_accept",
+            "reaction",
+            "comment",
+            "reply",
+            "announcement",
+            "page_invite",
+            "support_reply"
+          ]
         },
         "title": { "type": "string", "minLength": 1, "maxLength": 160 },
         "postId": { "type": "string", "maxLength": 128 },
@@ -515,6 +526,8 @@
         "creatorName": { "type": "string", "minLength": 1, "maxLength": 80 },
         "members": { "type": "array" },
         "memberCount": { "type": "integer" },
+        "admins": { "type": "array" },
+        "editors": { "type": "array" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -741,6 +754,100 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "CreatorSettings": {
+      "title": "CreatorSettings",
+      "description": "Creator dashboard configuration for monetization, moderation, linked accounts, fan tools, and recommendation policy status.",
+      "type": "object",
+      "properties": {
+        "scopeId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "scopeType": { "type": "string", "enum": ["profile", "page"] },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "monetization": { "type": "object" },
+        "moderation": { "type": "object" },
+        "linkedAccounts": { "type": "object" },
+        "fanTools": { "type": "object" },
+        "policyStatus": { "type": "string", "enum": ["clean", "warning", "restricted"] },
+        "policyNote": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "scopeId",
+        "scopeType",
+        "ownerId",
+        "monetization",
+        "moderation",
+        "linkedAccounts",
+        "fanTools",
+        "policyStatus",
+        "policyNote",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PageInvite": {
+      "title": "PageInvite",
+      "description": "Invite sent by a user to follow a Page or join a Group.",
+      "type": "object",
+      "properties": {
+        "inviterId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "inviterName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "inviterPhoto": { "type": "string", "maxLength": 220000 },
+        "recipientId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "recipientName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "targetType": { "type": "string", "enum": ["page", "group"] },
+        "targetId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "targetName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "status": { "type": "string", "enum": ["pending", "accepted", "declined"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "inviterId",
+        "inviterName",
+        "inviterPhoto",
+        "recipientId",
+        "recipientName",
+        "targetType",
+        "targetId",
+        "targetName",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SupportTicket": {
+      "title": "SupportTicket",
+      "description": "Creator support and help ticket submitted to Admins.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "userName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "userPhoto": { "type": "string", "maxLength": 220000 },
+        "category": {
+          "type": "string",
+          "enum": ["monetization", "account", "page", "ads", "policy", "technical", "other"]
+        },
+        "subject": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "message": { "type": "string", "minLength": 1, "maxLength": 1500 },
+        "status": { "type": "string", "enum": ["open", "in_review", "resolved"] },
+        "adminReply": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId",
+        "userName",
+        "userPhoto",
+        "category",
+        "subject",
+        "message",
+        "status",
+        "adminReply",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -762,7 +869,7 @@
     },
     "/posts/{postId}": {
       "schema": { "$ref": "#/entities/Post" },
-      "description": "Community feed posts."
+      "description": "Community feed posts and creator drafts."
     },
     "/posts/{postId}/reactions/{userId}": {
       "schema": { "$ref": "#/entities/Reaction" },
@@ -806,7 +913,7 @@
     },
     "/pages/{pageId}": {
       "schema": { "$ref": "#/entities/Community" },
-      "description": "User-created Pages."
+      "description": "User-created Pages with roles."
     },
     "/groups/{groupId}": {
       "schema": { "$ref": "#/entities/Community" },
@@ -839,6 +946,18 @@
     "/settings/{docId}": {
       "schema": { "$ref": "#/entities/PaymentConfig" },
       "description": "Platform settings such as paymentConfig."
+    },
+    "/creatorSettings/{scopeId}": {
+      "schema": { "$ref": "#/entities/CreatorSettings" },
+      "description": "Creator and Page dashboard settings (monetization, moderation, linked accounts, fan tools, recommendation policy)."
+    },
+    "/pageInvites/{inviteId}": {
+      "schema": { "$ref": "#/entities/PageInvite" },
+      "description": "Invitations to follow a Page or join a Group."
+    },
+    "/supportTickets/{ticketId}": {
+      "schema": { "$ref": "#/entities/SupportTicket" },
+      "description": "Creator support tickets and Admin replies."
     }
   }
 }

@@ -2,8 +2,10 @@ import React, { useRef, useState } from 'react';
 import {
   ArrowLeft,
   Ban,
+  BarChart3,
   Camera,
   Check,
+  ExternalLink,
   Flag,
   MapPin,
   MessageCircle,
@@ -16,11 +18,13 @@ import {
   CommentItem,
   Friendship,
   LIMITS,
+  LinkedAccounts,
+  ModerationRuleSettings,
   Post,
   ReactionType,
   UserProfile,
 } from '../types/social';
-import { compressImageToDataUrl, toBanglaDigits } from '../lib/bangla';
+import { compressImageToDataUrl, toBanglaDigits, toSafeHttpUrl } from '../lib/bangla';
 import { CoverBanner, UserAvatar } from './Avatar';
 import { PostCard } from './PostCard';
 
@@ -63,6 +67,10 @@ interface ProfileViewProps {
   onDeleteComment: (post: Post, comment: CommentItem) => Promise<void>;
   onShare: (post: Post) => void;
   onOpenCommunity?: (communityId: string, communityType?: 'page' | 'group') => void;
+  onOpenCreatorDashboard?: () => void;
+  linkedAccounts?: LinkedAccounts;
+  moderationRules?: ModerationRuleSettings;
+  topFanIds?: string[];
 }
 
 export function ProfileView({
@@ -92,6 +100,10 @@ export function ProfileView({
   onDeleteComment,
   onShare,
   onOpenCommunity,
+  onOpenCreatorDashboard,
+  linkedAccounts,
+  moderationRules,
+  topFanIds,
 }: ProfileViewProps) {
   const isMe = profile.uid === currentUser.uid;
   const [editing, setEditing] = useState(false);
@@ -185,14 +197,26 @@ export function ProfileView({
             </div>
 
             {isMe ? (
-              <button
-                type="button"
-                onClick={startEdit}
-                className="min-h-[42px] px-4 rounded-xl bg-blue-600 text-white text-xs sm:text-sm font-semibold hover:bg-blue-700 flex items-center gap-1.5"
-              >
-                <Pencil className="w-4 h-4" />
-                <span>প্রোফাইল সম্পাদনা</span>
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                {onOpenCreatorDashboard && (
+                  <button
+                    type="button"
+                    onClick={onOpenCreatorDashboard}
+                    className="min-h-[42px] px-3.5 rounded-xl bg-blue-50 text-blue-700 text-xs sm:text-sm font-semibold hover:bg-blue-100 flex items-center gap-1.5"
+                  >
+                    <BarChart3 className="w-4 h-4" />
+                    <span>ক্রিয়েটর ড্যাশবোর্ড</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={startEdit}
+                  className="min-h-[42px] px-4 rounded-xl bg-blue-600 text-white text-xs sm:text-sm font-semibold hover:bg-blue-700 flex items-center gap-1.5"
+                >
+                  <Pencil className="w-4 h-4" />
+                  <span>প্রোফাইল সম্পাদনা</span>
+                </button>
+              </div>
             ) : (
               <div className="flex flex-wrap items-center gap-2">
                 {!friendship && (
@@ -274,6 +298,42 @@ export function ProfileView({
               )}
               <span>{toBanglaDigits(userPosts.length)}টি পোস্ট</span>
             </div>
+
+            {isMe && linkedAccounts && (
+              <div className="flex flex-wrap items-center gap-2 pt-2">
+                {linkedAccounts.instagram && (
+                  <span className="text-xs bg-slate-100 text-slate-700 px-2.5 py-1 rounded-lg">
+                    Instagram: {linkedAccounts.instagram}
+                  </span>
+                )}
+                {linkedAccounts.youtube && (
+                  <span className="text-xs bg-slate-100 text-slate-700 px-2.5 py-1 rounded-lg">
+                    YouTube: {linkedAccounts.youtube}
+                  </span>
+                )}
+                {linkedAccounts.whatsapp && (
+                  <span className="text-xs bg-slate-100 text-slate-700 px-2.5 py-1 rounded-lg">
+                    WhatsApp: {linkedAccounts.whatsapp}
+                  </span>
+                )}
+                {linkedAccounts.tiktok && (
+                  <span className="text-xs bg-slate-100 text-slate-700 px-2.5 py-1 rounded-lg">
+                    TikTok: {linkedAccounts.tiktok}
+                  </span>
+                )}
+                {linkedAccounts.website && toSafeHttpUrl(linkedAccounts.website) && (
+                  <a
+                    href={toSafeHttpUrl(linkedAccounts.website)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 text-xs bg-blue-50 text-blue-700 px-2.5 py-1 rounded-lg hover:underline"
+                  >
+                    <span>ওয়েবসাইট</span>
+                    <ExternalLink className="w-3 h-3" />
+                  </a>
+                )}
+              </div>
+            )}
 
             {!isMe && (
               <div className="flex items-center gap-4 pt-2 border-t border-slate-100 text-xs font-medium">
@@ -451,6 +511,8 @@ export function ProfileView({
               onBlockUser={onBlockUser}
               onShare={onShare}
               onOpenCommunity={onOpenCommunity}
+              moderationRules={isMe ? moderationRules : undefined}
+              topFanIds={isMe ? topFanIds : undefined}
             />
           ))
         )}

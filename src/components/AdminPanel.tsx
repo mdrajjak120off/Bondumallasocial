@@ -7,11 +7,13 @@ import {
   Database,
   Eye,
   EyeOff,
+  Headphones,
   Megaphone,
   Pencil,
   Plus,
   Search,
   ShieldAlert,
+  ShieldCheck,
   Sparkles,
   Tag,
   Trash2,
@@ -24,17 +26,23 @@ import {
   AdPackage,
   Announcement,
   Community,
+  CreatorSettings,
   LIMITS,
   MarketplaceItem,
+  MonetizationProgramStatus,
+  MonetizationSettings,
   PaymentConfig,
+  PolicyStatus,
   Post,
   ReportItem,
   ShortVideo,
+  SupportTicket,
   UserProfile,
 } from '../types/social';
 import { formatBanglaTime, toBanglaDigits } from '../lib/bangla';
 import { UserAvatar } from './Avatar';
 import { PAYMENT_METHOD_LABELS } from './AdsManagerView';
+import { createDefaultCreatorSettings } from './CreatorDashboardView';
 
 export interface AdPackageFormPayload {
   name: string;
@@ -87,6 +95,23 @@ interface AdminPanelProps {
   onDeleteAdPackage: (pkg: AdPackage) => Promise<void>;
   onSeedStarterPackages: () => Promise<void>;
   onToggleAllowCustomBudget: (allow: boolean) => Promise<void>;
+  supportTickets: SupportTicket[];
+  creatorSettingsMap: Record<string, CreatorSettings>;
+  onReplySupportTicket: (
+    ticket: SupportTicket,
+    status: SupportTicket['status'],
+    adminReply: string,
+  ) => Promise<void>;
+  onUpdateCreatorStatus: (
+    scopeId: string,
+    scopeType: 'profile' | 'page',
+    ownerId: string,
+    updates: {
+      monetization: MonetizationSettings;
+      policyStatus: PolicyStatus;
+      policyNote: string;
+    },
+  ) => Promise<void>;
 }
 
 type AdminTab =
@@ -96,7 +121,8 @@ type AdminTab =
   | 'marketplace'
   | 'ads'
   | 'ad-pricing'
-  | 'payment-settings';
+  | 'payment-settings'
+  | 'support';
 
 export function AdminPanel({
   currentUser,
@@ -135,6 +161,10 @@ export function AdminPanel({
   onDeleteAdPackage,
   onSeedStarterPackages,
   onToggleAllowCustomBudget,
+  supportTickets,
+  creatorSettingsMap,
+  onReplySupportTicket,
+  onUpdateCreatorStatus,
 }: AdminPanelProps) {
   const [tab, setTab] = useState<AdminTab>('overview');
   const [contentSubTab, setContentSubTab] = useState<
@@ -149,6 +179,19 @@ export function AdminPanel({
   const [busy, setBusy] = useState(false);
   const [statusMsg, setStatusMsg] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
+
+  // Support tickets & creator policy override state
+  const [ticketFilter, setTicketFilter] = useState<'all' | 'open' | 'in_review' | 'resolved'>('all');
+  const [ticketReplyDrafts, setTicketReplyDrafts] = useState<Record<string, string>>({});
+  const [ticketStatusDrafts, setTicketStatusDrafts] = useState<
+    Record<string, SupportTicket['status']>
+  >({});
+  const [selectedCreatorScope, setSelectedCreatorScope] = useState<string>(currentUser.uid);
+  const [overrideMonetization, setOverrideMonetization] = useState<MonetizationSettings>(
+    createDefaultCreatorSettings(currentUser.uid, 'profile', currentUser.uid).monetization,
+  );
+  const [overridePolicyStatus, setOverridePolicyStatus] = useState<PolicyStatus>('clean');
+  const [overridePolicyNote, setOverridePolicyNote] = useState('');
 
   // Ad package pricing form state
   const [editingPkg, setEditingPkg] = useState<AdPackage | null>(null);
@@ -187,7 +230,52 @@ export function AdminPanel({
     setInstructions(paymentConfig.instructions);
   }, [paymentConfig]);
 
+  const creatorScopeOptions = [
+    ...users
+      .filter((u) => !u.isSample)
+      .map((u) => ({
+        scopeId: u.uid,
+        scopeType: 'profile' as const,
+        ownerId: u.uid,
+        label: `প্রোফাইল: ${u.displayName}`,
+      })),
+    ...pages.map((p) => ({
+      scopeId: p.id,
+      scopeType: 'page' as const,
+      ownerId: p.creatorId,
+      label: `পেজ: ${p.name} (${p.creatorName})`,
+    })),
+  ];
+
+  const activeCreatorOption =
+    creatorScopeOptions.find((o) => o.scopeId === selectedCreatorScope) ||
+    creatorScopeOptions[0] || {
+      scopeId: currentUser.uid,
+      scopeType: 'profile' as const,
+      ownerId: currentUser.uid,
+      label: `প্রোফাইল: ${currentUser.displayName}`,
+    };
+
+  useEffect(() => {
+    const existing =
+      creatorSettingsMap[activeCreatorOption.scopeId] ||
+      createDefaultCreatorSettings(
+        activeCreatorOption.scopeId,
+        activeCreatorOption.scopeType,
+        activeCreatorOption.ownerId,
+      );
+    setOverrideMonetization(existing.monetization);
+    setOverridePolicyStatus(existing.policyStatus);
+    setOverridePolicyNote(existing.policyNote);
+  }, [
+    activeCreatorOption.scopeId,
+    activeCreatorOption.scopeType,
+    activeCreatorOption.ownerId,
+    creatorSettingsMap,
+  ]);
+
   const openReports = reports.filter((r) => r.status === 'open');
+  const openTickets = supportTickets.filter((t) => t.status !== 'resolved');
   const pendingAds = ads.filter((a) => a.status === 'pending');
   const activeAds = ads.filter((a) => a.status === 'approved');
 
@@ -409,6 +497,7 @@ export function AdminPanel({
               { id: 'ads', label: `বিজ্ঞাপন (${toBanglaDigits(pendingAds.length)})` },
               { id: 'ad-pricing', label: `অ্যাড প্রাইস লিস্ট (${toBanglaDigits(adPackages.length)})` },
               { id: 'payment-settings', label: 'পেমেন্ট সেটিংস' },
+              { id: 'support', label: `সাপোর্ট ও ক্রিয়েটর (${toBanglaDigits(openTickets.length)})` },
             ] as const
           ).map((item) => (
             <button
@@ -1512,6 +1601,308 @@ export function AdminPanel({
             </button>
           </div>
         </form>
+      )}
+
+      {/* TAB 8: Creator Support Tickets & Monetization / Policy Controls */}
+      {tab === 'support' && (
+        <div className="space-y-4">
+          {/* Creator Monetization & Recommendation Policy Override */}
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              setBusy(true);
+              setStatusMsg('');
+              setErrorMsg('');
+              try {
+                await onUpdateCreatorStatus(
+                  activeCreatorOption.scopeId,
+                  activeCreatorOption.scopeType,
+                  activeCreatorOption.ownerId,
+                  {
+                    monetization: {
+                      ...overrideMonetization,
+                      adminOverrideNote: (overrideMonetization.adminOverrideNote || '')
+                        .trim()
+                        .slice(0, 240),
+                    },
+                    policyStatus: overridePolicyStatus,
+                    policyNote: overridePolicyNote.trim().slice(0, 240),
+                  },
+                );
+                setStatusMsg(
+                  `${activeCreatorOption.label}-এর মনিটাইজেশন ও নীতিমালা স্ট্যাটাস আপডেট হয়েছে।`,
+                );
+              } catch (err: unknown) {
+                setErrorMsg(
+                  err instanceof Error ? err.message : 'ক্রিয়েটর স্ট্যাটাস সংরক্ষণ করা যায়নি।',
+                );
+              } finally {
+                setBusy(false);
+              }
+            }}
+            className="bg-white rounded-2xl border border-slate-200/80 p-4 sm:p-5 space-y-4"
+          >
+            <div className="flex items-center gap-2 text-blue-700">
+              <ShieldCheck className="w-4 h-4" />
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">
+                  ক্রিয়েটর মনিটাইজেশন ও রেকমেন্ডেশন নিয়ন্ত্রণ
+                </h3>
+                <p className="text-xs text-slate-500">
+                  যেকোনো ক্রিয়েটর প্রোফাইল বা পেজের মনিটাইজেশন প্রোগ্রাম এবং নীতিমালা স্ট্যাটাস নির্ধারণ করুন
+                </p>
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                প্রোফাইল বা পেজ নির্বাচন করুন
+              </label>
+              <select
+                value={activeCreatorOption.scopeId}
+                onChange={(e) => setSelectedCreatorScope(e.target.value)}
+                className="w-full min-h-[42px] rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900"
+              >
+                {creatorScopeOptions.map((opt) => (
+                  <option key={opt.scopeId} value={opt.scopeId}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+              {(
+                [
+                  { key: 'stars', label: 'স্টারস (Stars)' },
+                  { key: 'reelsAds', label: 'শর্টস ও রিলস অ্যাডস' },
+                  { key: 'inStream', label: 'ইন-স্ট্রিম অ্যাডস' },
+                  { key: 'subscriptions', label: 'সাবস্ক্রিপশন' },
+                  { key: 'bonuses', label: 'বোনাস প্রোগ্রাম' },
+                ] as const
+              ).map((prog) => (
+                <div key={prog.key}>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    {prog.label}
+                  </label>
+                  <select
+                    value={overrideMonetization[prog.key]}
+                    onChange={(e) =>
+                      setOverrideMonetization((prev) => ({
+                        ...prev,
+                        [prog.key]: e.target.value as MonetizationProgramStatus,
+                      }))
+                    }
+                    className="w-full min-h-[40px] rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-semibold text-slate-900"
+                  >
+                    <option value="in_progress">অগ্রগতি চলমান (In Progress)</option>
+                    <option value="eligible">আবেদনযোগ্য (Eligible)</option>
+                    <option value="pending_review">পর্যালোচনাধীন (Pending Review)</option>
+                    <option value="enabled">চালু আছে (Enabled)</option>
+                  </select>
+                </div>
+              ))}
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  রেকমেন্ডেশন / নীতিমালা স্ট্যাটাস
+                </label>
+                <select
+                  value={overridePolicyStatus}
+                  onChange={(e) => setOverridePolicyStatus(e.target.value as PolicyStatus)}
+                  className="w-full min-h-[40px] rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-semibold text-slate-900"
+                >
+                  <option value="clean">পরিচ্ছন্ন / রেকমেন্ডেবল (Clean)</option>
+                  <option value="warning">সতর্কতা আছে (Warning)</option>
+                  <option value="restricted">সীমাবদ্ধ (Restricted)</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  মনিটাইজেশন অ্যাডমিন নোট (ঐচ্ছিক)
+                </label>
+                <input
+                  type="text"
+                  value={overrideMonetization.adminOverrideNote}
+                  onChange={(e) =>
+                    setOverrideMonetization((prev) => ({
+                      ...prev,
+                      adminOverrideNote: e.target.value,
+                    }))
+                  }
+                  maxLength={240}
+                  placeholder="যেমন: স্টারস অনুমোদিত হয়েছে"
+                  className="w-full min-h-[40px] rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs text-slate-900"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  নীতিমালা / রেকমেন্ডেশন নোট (ঐচ্ছিক)
+                </label>
+                <input
+                  type="text"
+                  value={overridePolicyNote}
+                  onChange={(e) => setOverridePolicyNote(e.target.value)}
+                  maxLength={240}
+                  placeholder="যেমন: কোনো ভায়োলেশন নেই / সতর্কতা কারণ..."
+                  className="w-full min-h-[40px] rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs text-slate-900"
+                />
+              </div>
+            </div>
+
+            <div className="flex justify-end">
+              <button
+                type="submit"
+                disabled={busy}
+                className="min-h-[42px] px-4 rounded-xl bg-blue-600 text-white text-xs sm:text-sm font-semibold hover:bg-blue-700 disabled:opacity-50"
+              >
+                {busy ? 'সংরক্ষণ হচ্ছে...' : 'ক্রিয়েটর স্ট্যাটাস সংরক্ষণ করুন'}
+              </button>
+            </div>
+          </form>
+
+          {/* Support Tickets Management */}
+          <div className="bg-white rounded-2xl border border-slate-200/80 p-4 sm:p-5 space-y-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-blue-700">
+                <Headphones className="w-4 h-4" />
+                <h3 className="text-sm font-bold text-slate-900">
+                  ক্রিয়েটর সাপোর্ট টিকেট ({toBanglaDigits(supportTickets.length)})
+                </h3>
+              </div>
+
+              <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl">
+                {(
+                  [
+                    { id: 'all', label: 'সব' },
+                    { id: 'open', label: 'নতুন' },
+                    { id: 'in_review', label: 'পর্যালোচনাধীন' },
+                    { id: 'resolved', label: 'সমাধানকৃত' },
+                  ] as const
+                ).map((f) => (
+                  <button
+                    key={f.id}
+                    type="button"
+                    onClick={() => setTicketFilter(f.id)}
+                    className={`min-h-[34px] px-2.5 rounded-lg text-xs font-semibold ${
+                      ticketFilter === f.id ? 'bg-white text-blue-700 shadow-xs' : 'text-slate-600'
+                    }`}
+                  >
+                    {f.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {supportTickets.filter((t) =>
+              ticketFilter === 'all' ? true : t.status === ticketFilter,
+            ).length === 0 ? (
+              <p className="text-sm text-slate-500 py-6 text-center">
+                এই বিভাগে কোনো সাপোর্ট টিকেট নেই।
+              </p>
+            ) : (
+              <div className="divide-y divide-slate-100">
+                {supportTickets
+                  .filter((t) => (ticketFilter === 'all' ? true : t.status === ticketFilter))
+                  .map((ticket) => {
+                    const draftStatus = ticketStatusDrafts[ticket.id] || ticket.status;
+                    const draftReply = ticketReplyDrafts[ticket.id] ?? ticket.adminReply;
+                    return (
+                      <div key={ticket.id} className="py-4 first:pt-0 last:pb-0 space-y-2.5">
+                        <div className="flex flex-wrap items-start justify-between gap-2">
+                          <div>
+                            <p className="text-xs font-semibold text-slate-500">
+                              {ticket.userName} · {ticket.category} ·{' '}
+                              {formatBanglaTime(ticket.createdAtMs)}
+                            </p>
+                            <h4 className="text-sm font-bold text-slate-900 mt-0.5">
+                              {ticket.subject}
+                            </h4>
+                          </div>
+                          <span
+                            className={`text-xs font-bold ${
+                              ticket.status === 'resolved'
+                                ? 'text-emerald-700'
+                                : ticket.status === 'in_review'
+                                  ? 'text-blue-700'
+                                  : 'text-amber-700'
+                            }`}
+                          >
+                            {ticket.status === 'resolved'
+                              ? 'সমাধানকৃত'
+                              : ticket.status === 'in_review'
+                                ? 'পর্যালোচনাধীন'
+                                : 'খোলা'}
+                          </span>
+                        </div>
+
+                        <p className="text-xs sm:text-sm text-slate-700 bg-slate-50 rounded-xl p-3">
+                          {ticket.message}
+                        </p>
+
+                        <div className="flex flex-col sm:flex-row gap-2">
+                          <select
+                            value={draftStatus}
+                            onChange={(e) =>
+                              setTicketStatusDrafts((prev) => ({
+                                ...prev,
+                                [ticket.id]: e.target.value as SupportTicket['status'],
+                              }))
+                            }
+                            className="min-h-[38px] rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-semibold text-slate-900"
+                          >
+                            <option value="open">খোলা (Open)</option>
+                            <option value="in_review">পর্যালোচনাধীন (In Review)</option>
+                            <option value="resolved">সমাধানকৃত (Resolved)</option>
+                          </select>
+                          <input
+                            type="text"
+                            value={draftReply}
+                            onChange={(e) =>
+                              setTicketReplyDrafts((prev) => ({
+                                ...prev,
+                                [ticket.id]: e.target.value,
+                              }))
+                            }
+                            maxLength={LIMITS.TICKET_REPLY_MAX}
+                            placeholder="অ্যাডমিনের উত্তর / সমাধান লিখুন..."
+                            className="flex-1 min-h-[38px] rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs text-slate-900"
+                          />
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={async () => {
+                              setBusy(true);
+                              setStatusMsg('');
+                              setErrorMsg('');
+                              try {
+                                await onReplySupportTicket(ticket, draftStatus, draftReply.trim());
+                                setStatusMsg('সাপোর্ট টিকেটের উত্তর ও স্ট্যাটাস সংরক্ষিত হয়েছে।');
+                              } catch (err: unknown) {
+                                setErrorMsg(
+                                  err instanceof Error
+                                    ? err.message
+                                    : 'উত্তর সংরক্ষণ করা যায়নি।',
+                                );
+                              } finally {
+                                setBusy(false);
+                              }
+                            }}
+                            className="min-h-[38px] px-4 rounded-xl bg-blue-600 text-white text-xs font-semibold hover:bg-blue-700 disabled:opacity-50 shrink-0"
+                          >
+                            উত্তর পাঠান
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+              </div>
+            )}
+          </div>
+        </div>
       )}
     </div>
   );

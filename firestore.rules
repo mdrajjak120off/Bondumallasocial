@@ -127,6 +127,7 @@ service cloud.firestore {
           'authorId', 'authorName', 'authorPhoto', 'text', 'photoUrl', 'visibility',
           'likeCount', 'loveCount', 'hahaCount', 'wowCount', 'sadCount', 'commentCount',
           'shareCount', 'sharedPost', 'communityId', 'communityName', 'communityType', 'linkUrl', 'linkType',
+          'isBranded', 'brandPartnerName',
           'isSample', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.authorId)
@@ -141,13 +142,15 @@ service cloud.firestore {
         && (!('communityType' in data) || data.communityType in ['', 'page', 'group'])
         && (!('linkUrl' in data) || (data.linkUrl is string && data.linkUrl.size() <= 600))
         && (!('linkType' in data) || data.linkType in ['', 'youtube', 'video', 'web'])
+        && (!('isBranded' in data) || data.isBranded is bool)
+        && (!('brandPartnerName' in data) || (data.brandPartnerName is string && data.brandPartnerName.size() <= 80))
         && (
           data.text.size() >= 1 ||
           data.photoUrl.size() >= 1 ||
           ('linkUrl' in data && data.linkUrl.size() >= 1) ||
           ('sharedPost' in data && data.sharedPost != null)
         )
-        && data.visibility == 'public'
+        && data.visibility in ['public', 'draft']
         && data.likeCount is int && data.likeCount >= 0
         && data.loveCount is int && data.loveCount >= 0
         && data.hahaCount is int && data.hahaCount >= 0
@@ -167,7 +170,7 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'name', 'type', 'category', 'description', 'coverUrl', 'profileUrl',
-          'creatorId', 'creatorName', 'members', 'memberCount',
+          'creatorId', 'creatorName', 'members', 'memberCount', 'admins', 'editors',
           'createdAt', 'updatedAt'
         ])
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
@@ -181,6 +184,8 @@ service cloud.firestore {
         && data.members is list && data.members.size() >= 1 && data.members.size() <= 500
         && isValidId(data.members[0])
         && data.memberCount is int && data.memberCount >= 0
+        && (!('admins' in data) || (data.admins is list && data.admins.size() <= 50 && (data.admins.size() == 0 || isValidId(data.admins[0]))))
+        && (!('editors' in data) || (data.editors is list && data.editors.size() <= 50 && (data.editors.size() == 0 || isValidId(data.editors[0]))))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -447,7 +452,10 @@ service cloud.firestore {
         && isValidId(data.actorId)
         && data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 80
         && data.actorPhoto is string && data.actorPhoto.size() <= 220000
-        && data.type in ['friend_request', 'friend_accept', 'reaction', 'comment', 'reply', 'announcement']
+        && data.type in [
+          'friend_request', 'friend_accept', 'reaction', 'comment',
+          'reply', 'announcement', 'page_invite', 'support_reply'
+        ]
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
         && data.postId is string && data.postId.size() <= 128
         && data.read is bool
@@ -500,6 +508,117 @@ service cloud.firestore {
         && data.seeded is bool
         && data.seededBy is string && data.seededBy.size() >= 1 && data.seededBy.size() <= 128
         && data.createdAt is timestamp;
+    }
+
+    function isValidMonetizationMap(m) {
+      return m is map
+        && m.keys().hasAll(['stars', 'reelsAds', 'inStream', 'subscriptions', 'bonuses'])
+        && m.keys().hasOnly(['stars', 'reelsAds', 'inStream', 'subscriptions', 'bonuses', 'adminOverrideNote'])
+        && m.stars in ['in_progress', 'eligible', 'pending_review', 'enabled']
+        && m.reelsAds in ['in_progress', 'eligible', 'pending_review', 'enabled']
+        && m.inStream in ['in_progress', 'eligible', 'pending_review', 'enabled']
+        && m.subscriptions in ['in_progress', 'eligible', 'pending_review', 'enabled']
+        && m.bonuses in ['in_progress', 'eligible', 'pending_review', 'enabled']
+        && (!('adminOverrideNote' in m) || (m.adminOverrideNote is string && m.adminOverrideNote.size() <= 300));
+    }
+
+    function isValidModerationMap(m) {
+      return m is map
+        && m.keys().hasAll(['enabled', 'blockLinks', 'hideSpam', 'blockedWords'])
+        && m.keys().hasOnly(['enabled', 'blockLinks', 'hideSpam', 'blockedWords'])
+        && m.enabled is bool
+        && m.blockLinks is bool
+        && m.hideSpam is bool
+        && m.blockedWords is list && m.blockedWords.size() <= 50
+        && (m.blockedWords.size() == 0 || (m.blockedWords[0] is string && m.blockedWords[0].size() <= 60));
+    }
+
+    function isValidLinkedAccountsMap(m) {
+      return m is map
+        && m.keys().hasAll(['instagram', 'whatsapp', 'youtube', 'tiktok', 'website'])
+        && m.keys().hasOnly(['instagram', 'whatsapp', 'youtube', 'tiktok', 'website'])
+        && m.instagram is string && m.instagram.size() <= 160
+        && m.whatsapp is string && m.whatsapp.size() <= 80
+        && m.youtube is string && m.youtube.size() <= 200
+        && m.tiktok is string && m.tiktok.size() <= 160
+        && m.website is string && m.website.size() <= 250;
+    }
+
+    function isValidFanToolsMap(m) {
+      return m is map
+        && m.keys().hasAll(['topFanBadgeEnabled', 'topFanIds', 'welcomeMessage'])
+        && m.keys().hasOnly(['topFanBadgeEnabled', 'topFanIds', 'welcomeMessage'])
+        && m.topFanBadgeEnabled is bool
+        && m.topFanIds is list && m.topFanIds.size() <= 20
+        && (m.topFanIds.size() == 0 || isValidId(m.topFanIds[0]))
+        && m.welcomeMessage is string && m.welcomeMessage.size() <= 300;
+    }
+
+    function isValidCreatorSettings(data, scopeId) {
+      return data.keys().hasAll([
+          'scopeId', 'scopeType', 'ownerId', 'monetization', 'moderation',
+          'linkedAccounts', 'fanTools', 'policyStatus', 'policyNote', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'scopeId', 'scopeType', 'ownerId', 'monetization', 'moderation',
+          'linkedAccounts', 'fanTools', 'policyStatus', 'policyNote', 'createdAt', 'updatedAt'
+        ])
+        && data.scopeId == scopeId
+        && isValidId(data.scopeId)
+        && data.scopeType in ['profile', 'page']
+        && isValidId(data.ownerId)
+        && isValidMonetizationMap(data.monetization)
+        && isValidModerationMap(data.moderation)
+        && isValidLinkedAccountsMap(data.linkedAccounts)
+        && isValidFanToolsMap(data.fanTools)
+        && data.policyStatus in ['clean', 'warning', 'restricted']
+        && data.policyNote is string && data.policyNote.size() <= 300
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPageInvite(data) {
+      return data.keys().hasAll([
+          'inviterId', 'inviterName', 'inviterPhoto', 'recipientId', 'recipientName',
+          'targetType', 'targetId', 'targetName', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'inviterId', 'inviterName', 'inviterPhoto', 'recipientId', 'recipientName',
+          'targetType', 'targetId', 'targetName', 'status', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.inviterId)
+        && data.inviterName is string && data.inviterName.size() >= 1 && data.inviterName.size() <= 80
+        && data.inviterPhoto is string && data.inviterPhoto.size() <= 220000
+        && isValidId(data.recipientId)
+        && data.recipientId != data.inviterId
+        && data.recipientName is string && data.recipientName.size() >= 1 && data.recipientName.size() <= 80
+        && data.targetType in ['page', 'group']
+        && isValidId(data.targetId)
+        && data.targetName is string && data.targetName.size() >= 1 && data.targetName.size() <= 80
+        && data.status in ['pending', 'accepted', 'declined']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSupportTicket(data) {
+      return data.keys().hasAll([
+          'userId', 'userName', 'userPhoto', 'category', 'subject', 'message',
+          'status', 'adminReply', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'userId', 'userName', 'userPhoto', 'category', 'subject', 'message',
+          'status', 'adminReply', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.userId)
+        && data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 80
+        && data.userPhoto is string && data.userPhoto.size() <= 220000
+        && data.category in ['monetization', 'account', 'page', 'ads', 'policy', 'technical', 'other']
+        && data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 140
+        && data.message is string && data.message.size() >= 1 && data.message.size() <= 1500
+        && data.status in ['open', 'in_review', 'resolved']
+        && data.adminReply is string && data.adminReply.size() <= 1000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
     }
 
     // -------------------------------------------------------------------------
@@ -601,7 +720,9 @@ service cloud.firestore {
         && incoming().isSample == existing().isSample
         && (
           (existing().authorId == request.auth.uid && isCallerNotBlocked()
-            && incoming().diff(existing()).affectedKeys().hasOnly(['text', 'photoUrl', 'updatedAt'])) ||
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'text', 'photoUrl', 'visibility', 'isBranded', 'brandPartnerName', 'updatedAt'
+            ])) ||
           (isCallerNotBlocked()
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'likeCount', 'loveCount', 'hahaCount', 'wowCount', 'sadCount', 'updatedAt'
@@ -888,6 +1009,10 @@ service cloud.firestore {
         && (
           (existing().creatorId == request.auth.uid
             && incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'category', 'description', 'coverUrl', 'profileUrl', 'admins', 'editors', 'updatedAt'
+            ])) ||
+          ('admins' in existing() && request.auth.uid in existing().admins
+            && incoming().diff(existing()).affectedKeys().hasOnly([
               'name', 'category', 'description', 'coverUrl', 'profileUrl', 'updatedAt'
             ])) ||
           (incoming().diff(existing()).affectedKeys().hasOnly([
@@ -1119,6 +1244,121 @@ service cloud.firestore {
       allow delete: if isSignedIn() && isValidId(adId) && (
         (existing().advertiserId == request.auth.uid && existing().status != 'approved') ||
         isAdmin()
+      );
+    }
+
+    // 15. Creator Dashboard Settings (Monetization, Moderation, Linked Accounts, Fan Tools, Policy Status)
+    match /creatorSettings/{scopeId} {
+      allow get: if isSignedIn() && isValidId(scopeId) && (
+        resource == null || resource.data.ownerId == request.auth.uid || isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        resource.data.ownerId == request.auth.uid || isAdmin()
+      );
+      allow create: if isSignedIn() && isValidId(scopeId)
+        && isValidCreatorSettings(incoming(), scopeId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          (isCallerNotBlocked()
+            && incoming().ownerId == request.auth.uid
+            && incoming().policyStatus == 'clean'
+            && incoming().policyNote == ''
+            && (
+              (incoming().scopeType == 'profile' && scopeId == request.auth.uid) ||
+              (incoming().scopeType == 'page'
+                && exists(/databases/$(database)/documents/pages/$(scopeId))
+                && get(/databases/$(database)/documents/pages/$(scopeId)).data.creatorId == request.auth.uid)
+            )) ||
+          isAdmin()
+        );
+      allow update: if isSignedIn() && isValidId(scopeId)
+        && isValidCreatorSettings(incoming(), scopeId)
+        && incoming().scopeId == existing().scopeId
+        && incoming().scopeType == existing().scopeType
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (existing().ownerId == request.auth.uid && isCallerNotBlocked()
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'monetization', 'moderation', 'linkedAccounts', 'fanTools', 'updatedAt'
+            ])) ||
+          (isAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'monetization', 'policyStatus', 'policyNote', 'updatedAt'
+            ]))
+        );
+      allow delete: if isSignedIn() && isValidId(scopeId) && (
+        existing().ownerId == request.auth.uid || isAdmin()
+      );
+    }
+
+    // 16. Page & Group Invites
+    match /pageInvites/{inviteId} {
+      allow get: if isSignedIn() && isValidId(inviteId) && (
+        resource == null ||
+        resource.data.inviterId == request.auth.uid ||
+        resource.data.recipientId == request.auth.uid ||
+        isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        resource.data.inviterId == request.auth.uid ||
+        resource.data.recipientId == request.auth.uid ||
+        isAdmin()
+      );
+      allow create: if isSignedIn() && isValidId(inviteId)
+        && isCallerNotBlocked()
+        && isValidPageInvite(incoming())
+        && incoming().inviterId == request.auth.uid
+        && incoming().status == 'pending'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn() && isValidId(inviteId)
+        && isValidPageInvite(incoming())
+        && incoming().inviterId == existing().inviterId
+        && incoming().recipientId == existing().recipientId
+        && incoming().targetId == existing().targetId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (existing().recipientId == request.auth.uid && isCallerNotBlocked()
+            && existing().status == 'pending'
+            && incoming().status in ['accepted', 'declined']
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
+          isAdmin()
+        );
+      allow delete: if isSignedIn() && isValidId(inviteId) && (
+        existing().inviterId == request.auth.uid ||
+        existing().recipientId == request.auth.uid ||
+        isAdmin()
+      );
+    }
+
+    // 17. Creator Support Tickets
+    match /supportTickets/{ticketId} {
+      allow get: if isSignedIn() && isValidId(ticketId) && (
+        resource == null || resource.data.userId == request.auth.uid || isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        resource.data.userId == request.auth.uid || isAdmin()
+      );
+      allow create: if isSignedIn() && isValidId(ticketId)
+        && isCallerNotBlocked()
+        && isValidSupportTicket(incoming())
+        && incoming().userId == request.auth.uid
+        && incoming().status == 'open'
+        && incoming().adminReply == ''
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin() && isValidId(ticketId)
+        && isValidSupportTicket(incoming())
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminReply', 'updatedAt']);
+      allow delete: if isSignedIn() && isValidId(ticketId) && (
+        existing().userId == request.auth.uid || isAdmin()
       );
     }
   }

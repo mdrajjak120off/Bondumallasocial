@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import {
   Ban,
+  BarChart3,
   ChevronRight,
   FileText,
   Film,
@@ -23,6 +24,7 @@ interface MenuViewProps {
   isAdmin: boolean;
   blockedUsers: UserBlock[];
   onOpenProfile: () => void;
+  onOpenCreatorDashboard: () => void;
   onOpenPages: () => void;
   onOpenGroups: () => void;
   onOpenMarketplace: () => void;
@@ -41,6 +43,7 @@ export function MenuView({
   isAdmin,
   blockedUsers,
   onOpenProfile,
+  onOpenCreatorDashboard,
   onOpenPages,
   onOpenGroups,
   onOpenMarketplace,
@@ -107,6 +110,27 @@ export function MenuView({
             <span className="text-sm font-semibold text-slate-800">আমার প্রোফাইল</span>
           </div>
           <ChevronRight className="w-4 h-4 text-slate-400" />
+        </button>
+
+        <button
+          type="button"
+          onClick={onOpenCreatorDashboard}
+          className="w-full min-h-[56px] px-4 flex items-center justify-between gap-3 hover:bg-blue-50/60 text-left"
+        >
+          <div className="flex items-center gap-3">
+            <div className="w-9 h-9 rounded-full bg-blue-600 text-white flex items-center justify-center">
+              <BarChart3 className="w-4 h-4" />
+            </div>
+            <div>
+              <span className="text-sm font-bold text-blue-700 block">
+                ক্রিয়েটর ও পেজ ড্যাশবোর্ড
+              </span>
+              <span className="text-[11px] text-slate-500">
+                ইনসাইটস, মনিটাইজেশন, টুলস ও গাইডলাইন
+              </span>
+            </div>
+          </div>
+          <ChevronRight className="w-4 h-4 text-blue-600" />
         </button>
 
         <button

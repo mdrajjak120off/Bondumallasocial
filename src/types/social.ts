@@ -10,6 +10,7 @@ export type NavTab =
   | 'pages'
   | 'groups'
   | 'ads'
+  | 'creator-dashboard'
   | 'compose'
   | 'notifications'
   | 'menu';
@@ -57,6 +58,11 @@ export const LIMITS = {
   AD_FEATURE_MAX: 120,
   TRX_ID_MAX: 80,
   PAYMENT_NUMBER_MAX: 120,
+  BRAND_PARTNER_MAX: 80,
+  TICKET_SUBJECT_MAX: 140,
+  TICKET_MESSAGE_MAX: 1500,
+  TICKET_REPLY_MAX: 1000,
+  MOD_WORD_MAX: 60,
 } as const;
 
 export interface UserProfile {
@@ -94,7 +100,7 @@ export interface Post {
   authorPhoto: string;
   text: string;
   photoUrl: string;
-  visibility: 'public';
+  visibility: 'public' | 'draft';
   likeCount: number;
   loveCount: number;
   hahaCount: number;
@@ -108,6 +114,8 @@ export interface Post {
   communityType?: 'page' | 'group' | '';
   linkUrl?: string;
   linkType?: LinkType;
+  isBranded?: boolean;
+  brandPartnerName?: string;
   isSample: boolean;
   createdAtMs: number;
   updatedAtMs: number;
@@ -125,6 +133,8 @@ export interface Community {
   creatorName: string;
   members: string[];
   memberCount: number;
+  admins?: string[];
+  editors?: string[];
   createdAtMs: number;
   updatedAtMs: number;
 }
@@ -348,11 +358,109 @@ export interface NotificationItem {
   actorId: string;
   actorName: string;
   actorPhoto: string;
-  type: 'friend_request' | 'friend_accept' | 'reaction' | 'comment' | 'reply' | 'announcement';
+  type:
+    | 'friend_request'
+    | 'friend_accept'
+    | 'reaction'
+    | 'comment'
+    | 'reply'
+    | 'announcement'
+    | 'page_invite'
+    | 'support_reply';
   title: string;
   postId: string;
   read: boolean;
   createdAtMs: number;
+}
+
+export type MonetizationProgramStatus =
+  | 'in_progress'
+  | 'eligible'
+  | 'pending_review'
+  | 'enabled';
+
+export interface MonetizationSettings {
+  stars: MonetizationProgramStatus;
+  reelsAds: MonetizationProgramStatus;
+  inStream: MonetizationProgramStatus;
+  subscriptions: MonetizationProgramStatus;
+  bonuses: MonetizationProgramStatus;
+  adminOverrideNote?: string;
+}
+
+export interface ModerationRuleSettings {
+  enabled: boolean;
+  blockLinks: boolean;
+  hideSpam: boolean;
+  blockedWords: string[];
+}
+
+export interface LinkedAccounts {
+  instagram: string;
+  whatsapp: string;
+  youtube: string;
+  tiktok: string;
+  website: string;
+}
+
+export interface FanEngagementTools {
+  topFanBadgeEnabled: boolean;
+  topFanIds: string[];
+  welcomeMessage: string;
+}
+
+export type PolicyStatus = 'clean' | 'warning' | 'restricted';
+
+export interface CreatorSettings {
+  scopeId: string;
+  scopeType: 'profile' | 'page';
+  ownerId: string;
+  monetization: MonetizationSettings;
+  moderation: ModerationRuleSettings;
+  linkedAccounts: LinkedAccounts;
+  fanTools: FanEngagementTools;
+  policyStatus: PolicyStatus;
+  policyNote: string;
+  createdAtMs: number;
+  updatedAtMs: number;
+}
+
+export interface PageInvite {
+  id: string;
+  inviterId: string;
+  inviterName: string;
+  inviterPhoto: string;
+  recipientId: string;
+  recipientName: string;
+  targetType: 'page' | 'group';
+  targetId: string;
+  targetName: string;
+  status: 'pending' | 'accepted' | 'declined';
+  createdAtMs: number;
+  updatedAtMs: number;
+}
+
+export type SupportTicketCategory =
+  | 'monetization'
+  | 'account'
+  | 'page'
+  | 'ads'
+  | 'policy'
+  | 'technical'
+  | 'other';
+
+export interface SupportTicket {
+  id: string;
+  userId: string;
+  userName: string;
+  userPhoto: string;
+  category: SupportTicketCategory;
+  subject: string;
+  message: string;
+  status: 'open' | 'in_review' | 'resolved';
+  adminReply: string;
+  createdAtMs: number;
+  updatedAtMs: number;
 }
 
 export interface ReportItem {

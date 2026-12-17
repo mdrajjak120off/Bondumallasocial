@@ -1,5 +1,14 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  BrowserRouter,
+  Link,
+  Route,
+  Routes,
+  useLocation,
+  useNavigate,
+  useParams,
+} from 'react-router-dom';
+import {
   deleteUser,
   onAuthStateChanged,
   signOut,
@@ -24,6 +33,7 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import {
+  BarChart3,
   Bell,
   FileText,
   Film,
@@ -36,6 +46,7 @@ import {
   Shield,
   ShoppingBag,
   Users,
+  UserX,
 } from 'lucide-react';
 import {
   ADMIN_EMAIL,
@@ -46,7 +57,13 @@ import {
   testConnection,
   tsToMs,
 } from './lib/firebase';
-import { getPairId, makeSafeId, toBanglaDigits } from './lib/bangla';
+import {
+  getPairId,
+  getProfilePath,
+  makeSafeId,
+  resolveProfileByParam,
+  toBanglaDigits,
+} from './lib/bangla';
 import {
   SAMPLE_ANNOUNCEMENT,
   SAMPLE_COMMENTS,
@@ -59,19 +76,27 @@ import {
   Announcement,
   CommentItem,
   Community,
+  CreatorSettings,
+  FanEngagementTools,
   Friendship,
   LIMITS,
+  LinkedAccounts,
   MarketplaceItem,
+  ModerationRuleSettings,
+  MonetizationSettings,
   NavTab,
   NotificationItem,
+  PageInvite,
   PaymentConfig,
+  PolicyStatus,
   Post,
   ReactionType,
   ReportItem,
   ShortComment,
   ShortVideo,
   STARTER_AD_PACKAGES,
-  SubView,
+  SupportTicket,
+  SupportTicketCategory,
   UserBlock,
   UserProfile,
 } from './types/social';
@@ -80,6 +105,7 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { AuthView } from './components/AuthView';
 import { ComposePostPayload, ComposeView } from './components/ComposeView';
 import { PostCard } from './components/PostCard';
+import { PostDetailsView } from './components/PostDetailsView';
 import { FriendsView } from './components/FriendsView';
 import { ChatView } from './components/ChatView';
 import { NotificationsView } from './components/NotificationsView';
@@ -97,6 +123,605 @@ import {
   AdsManagerView,
   SponsoredAdCard,
 } from './components/AdsManagerView';
+import {
+  createDefaultCreatorSettings,
+  CreatorDashboardView,
+} from './components/CreatorDashboardView';
+
+const TAB_TO_PATH: Record<NavTab, string> = {
+  home: '/',
+  friends: '/friends',
+  shorts: '/shorts',
+  marketplace: '/marketplace',
+  pages: '/pages',
+  groups: '/groups',
+  ads: '/ads',
+  compose: '/compose',
+  notifications: '/notifications',
+  'creator-dashboard': '/creator-dashboard',
+  menu: '/menu',
+};
+
+function mapUserDoc(uid: string, data: Record<string, unknown>): UserProfile {
+  return {
+    uid,
+    displayName: String(data.displayName || 'সদস্য'),
+    nameLower: String(data.nameLower || data.displayName || '').toLowerCase(),
+    bio: String(data.bio || ''),
+    city: String(data.city || ''),
+    photoUrl: String(data.photoUrl || ''),
+    coverUrl: String(data.coverUrl || ''),
+    isBlocked: Boolean(data.isBlocked),
+    isSample: Boolean(data.isSample),
+    createdAtMs: tsToMs(data.createdAt),
+    updatedAtMs: tsToMs(data.updatedAt),
+  };
+}
+
+function mapPostDoc(id: string, data: Record<string, unknown>): Post {
+  return {
+    id,
+    authorId: String(data.authorId || ''),
+    authorName: String(data.authorName || ''),
+    authorPhoto: String(data.authorPhoto || ''),
+    text: String(data.text || ''),
+    photoUrl: String(data.photoUrl || ''),
+    visibility: (data.visibility === 'draft' ? 'draft' : 'public') as Post['visibility'],
+    likeCount: Number(data.likeCount || 0),
+    loveCount: Number(data.loveCount || 0),
+    hahaCount: Number(data.hahaCount || 0),
+    wowCount: Number(data.wowCount || 0),
+    sadCount: Number(data.sadCount || 0),
+    commentCount: Number(data.commentCount || 0),
+    shareCount: Number(data.shareCount || 0),
+    sharedPost: (data.sharedPost as Post['sharedPost']) || null,
+    communityId: String(data.communityId || ''),
+    communityName: String(data.communityName || ''),
+    communityType: (data.communityType === 'page' || data.communityType === 'group'
+      ? data.communityType
+      : '') as Post['communityType'],
+    linkUrl: String(data.linkUrl || ''),
+    linkType: (data.linkType || '') as Post['linkType'],
+    isBranded: Boolean(data.isBranded),
+    brandPartnerName: String(data.brandPartnerName || ''),
+    isSample: Boolean(data.isSample),
+    createdAtMs: tsToMs(data.createdAt),
+    updatedAtMs: tsToMs(data.updatedAt),
+  };
+}
+
+interface ProfileRouteProps {
+  users: UserProfile[];
+  currentUser: UserProfile;
+  isAdmin: boolean;
+  friendships: Friendship[];
+  blockedIds: Set<string>;
+  posts: Post[];
+  usersMap: Record<string, UserProfile>;
+  myReactions: Record<string, ReactionType>;
+  commentsByPost: Record<string, CommentItem[]>;
+  creatorSettingsMap: Record<string, CreatorSettings>;
+  onBack: () => void;
+  onUpdateProfile: (updates: {
+    displayName: string;
+    bio: string;
+    city: string;
+    photoUrl: string;
+    coverUrl: string;
+  }) => Promise<void>;
+  onSendRequest: (target: UserProfile) => Promise<void>;
+  onAcceptRequest: (f: Friendship) => Promise<void>;
+  onRemoveFriendship: (f: Friendship) => Promise<void>;
+  onOpenChat: (uid: string) => void;
+  onOpenProfile: (uid: string) => void;
+  onBlockUser: (uid: string, name: string) => Promise<void>;
+  onReport: (payload: {
+    targetType: 'post' | 'comment' | 'user';
+    targetId: string;
+    postId: string;
+    targetAuthorId: string;
+    targetPreview: string;
+  }) => void;
+  onReact: (post: Post, type: ReactionType) => Promise<void>;
+  onEditPost: (post: Post, newText: string) => Promise<void>;
+  onDeletePost: (post: Post) => Promise<void>;
+  onLoadComments: (postId: string) => Promise<void>;
+  onAddComment: (post: Post, text: string, parentCommentId?: string) => Promise<void>;
+  onEditComment: (postId: string, commentId: string, text: string) => Promise<void>;
+  onDeleteComment: (post: Post, comment: CommentItem) => Promise<void>;
+  onShare: (post: Post) => void;
+  onOpenCommunity: (communityId: string, communityType?: 'page' | 'group') => void;
+  onOpenCreatorDashboard: () => void;
+}
+
+function ProfileRoute({
+  users,
+  currentUser,
+  isAdmin,
+  friendships,
+  blockedIds,
+  posts,
+  usersMap,
+  myReactions,
+  commentsByPost,
+  creatorSettingsMap,
+  onBack,
+  onUpdateProfile,
+  onSendRequest,
+  onAcceptRequest,
+  onRemoveFriendship,
+  onOpenChat,
+  onOpenProfile,
+  onBlockUser,
+  onReport,
+  onReact,
+  onEditPost,
+  onDeletePost,
+  onLoadComments,
+  onAddComment,
+  onEditComment,
+  onDeleteComment,
+  onShare,
+  onOpenCommunity,
+  onOpenCreatorDashboard,
+}: ProfileRouteProps) {
+  const { username } = useParams<{ username: string }>();
+  const localProfile = useMemo(
+    () => resolveProfileByParam(username, users),
+    [username, users],
+  );
+  const [fetchedProfile, setFetchedProfile] = useState<UserProfile | null>(null);
+  const [lookupLoading, setLookupLoading] = useState(false);
+
+  useEffect(() => {
+    setFetchedProfile(null);
+    if (!username || localProfile) {
+      setLookupLoading(false);
+      return;
+    }
+
+    let decoded = username;
+    try {
+      decoded = decodeURIComponent(username);
+    } catch {
+      decoded = username;
+    }
+    const cleanId = decoded.trim();
+    if (!cleanId || cleanId.startsWith('sample_')) {
+      setLookupLoading(false);
+      return;
+    }
+
+    let active = true;
+    setLookupLoading(true);
+    getDoc(doc(db, 'users', cleanId))
+      .then((snap) => {
+        if (!active) return;
+        if (snap.exists()) {
+          setFetchedProfile(mapUserDoc(snap.id, snap.data()));
+        }
+      })
+      .catch(() => {
+        // Ignore missing/blocked profile fetch error cleanly
+      })
+      .finally(() => {
+        if (active) setLookupLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [username, localProfile]);
+
+  const targetProfile = localProfile || fetchedProfile;
+
+  if (lookupLoading && !targetProfile) {
+    return (
+      <div className="bg-white rounded-2xl border border-slate-200/80 p-8 text-center text-sm text-slate-500">
+        প্রোফাইল লোড হচ্ছে...
+      </div>
+    );
+  }
+
+  if (!targetProfile || (blockedIds.has(targetProfile.uid) && targetProfile.uid !== currentUser.uid)) {
+    return (
+      <div className="bg-white rounded-2xl border border-slate-200/80 p-8 text-center space-y-3">
+        <UserX className="w-8 h-8 text-slate-300 mx-auto" />
+        <div className="space-y-1">
+          <h2 className="text-base font-bold text-slate-900">প্রোফাইল পাওয়া যায়নি</h2>
+          <p className="text-xs text-slate-500">
+            এই অ্যাকাউন্টটি মুছে ফেলা হয়েছে অথবা প্রোফাইল লিঙ্কটি সঠিক নয়।
+          </p>
+        </div>
+        <Link
+          to="/"
+          className="inline-flex items-center justify-center min-h-[42px] px-4 rounded-xl bg-blue-600 text-white text-xs font-semibold hover:bg-blue-700"
+        >
+          হোম ফিডে ফিরে যান
+        </Link>
+      </div>
+    );
+  }
+
+  const pairId = getPairId(currentUser.uid, targetProfile.uid);
+  const rel = friendships.find((f) => f.id === pairId);
+
+  return (
+    <ProfileView
+      profile={targetProfile}
+      currentUser={currentUser}
+      isAdmin={isAdmin}
+      friendship={rel}
+      posts={posts}
+      usersMap={usersMap}
+      myReactions={myReactions}
+      commentsByPost={commentsByPost}
+      onBack={onBack}
+      onUpdateProfile={onUpdateProfile}
+      onSendRequest={onSendRequest}
+      onAcceptRequest={onAcceptRequest}
+      onRemoveFriendship={onRemoveFriendship}
+      onOpenChat={onOpenChat}
+      onOpenProfile={onOpenProfile}
+      onBlockUser={onBlockUser}
+      onReport={onReport}
+      onReact={onReact}
+      onEditPost={onEditPost}
+      onDeletePost={onDeletePost}
+      onLoadComments={onLoadComments}
+      onAddComment={onAddComment}
+      onEditComment={onEditComment}
+      onDeleteComment={onDeleteComment}
+      onShare={onShare}
+      onOpenCommunity={onOpenCommunity}
+      onOpenCreatorDashboard={
+        targetProfile.uid === currentUser.uid ? onOpenCreatorDashboard : undefined
+      }
+      linkedAccounts={creatorSettingsMap[targetProfile.uid]?.linkedAccounts}
+      moderationRules={creatorSettingsMap[currentUser.uid]?.moderation}
+      topFanIds={creatorSettingsMap[targetProfile.uid]?.fanTools.topFanIds}
+    />
+  );
+}
+
+interface PostDetailsRouteProps {
+  posts: Post[];
+  myOwnPostsAndDrafts: Post[];
+  localSamplePosts: Post[];
+  usersMap: Record<string, UserProfile>;
+  blockedIds: Set<string>;
+  currentUser: UserProfile;
+  isAdmin: boolean;
+  myReactions: Record<string, ReactionType>;
+  commentsByPost: Record<string, CommentItem[]>;
+  creatorSettingsMap: Record<string, CreatorSettings>;
+  onHydrateReaction: (postId: string, type: ReactionType) => void;
+  onOpenProfile: (uid: string) => void;
+  onReact: (post: Post, type: ReactionType) => Promise<void>;
+  onEditPost: (post: Post, newText: string) => Promise<void>;
+  onDeletePost: (post: Post) => Promise<void>;
+  onLoadComments: (postId: string) => Promise<void>;
+  onAddComment: (post: Post, text: string, parentCommentId?: string) => Promise<void>;
+  onEditComment: (postId: string, commentId: string, text: string) => Promise<void>;
+  onDeleteComment: (post: Post, comment: CommentItem) => Promise<void>;
+  onReport: (payload: {
+    targetType: 'post' | 'comment' | 'user';
+    targetId: string;
+    postId: string;
+    targetAuthorId: string;
+    targetPreview: string;
+  }) => void;
+  onBlockUser: (targetUid: string, targetName: string) => Promise<void>;
+  onShare: (post: Post) => void;
+  onOpenCommunity: (communityId: string, communityType?: 'page' | 'group') => void;
+}
+
+function PostDetailsRoute({
+  posts,
+  myOwnPostsAndDrafts,
+  localSamplePosts,
+  usersMap,
+  blockedIds,
+  currentUser,
+  isAdmin,
+  myReactions,
+  commentsByPost,
+  creatorSettingsMap,
+  onHydrateReaction,
+  onOpenProfile,
+  onReact,
+  onEditPost,
+  onDeletePost,
+  onLoadComments,
+  onAddComment,
+  onEditComment,
+  onDeleteComment,
+  onReport,
+  onBlockUser,
+  onShare,
+  onOpenCommunity,
+}: PostDetailsRouteProps) {
+  const { postId } = useParams<{ postId: string }>();
+  const decodedPostId = useMemo(() => {
+    if (!postId) return '';
+    try {
+      return decodeURIComponent(postId).trim();
+    } catch {
+      return postId.trim();
+    }
+  }, [postId]);
+
+  const localPost = useMemo(() => {
+    if (!decodedPostId) return null;
+    return (
+      posts.find((p) => p.id === decodedPostId) ||
+      myOwnPostsAndDrafts.find((p) => p.id === decodedPostId) ||
+      localSamplePosts.find((p) => p.id === decodedPostId) ||
+      null
+    );
+  }, [decodedPostId, posts, myOwnPostsAndDrafts, localSamplePosts]);
+
+  const [fetchedPost, setFetchedPost] = useState<Post | null>(null);
+  const [fetchedAuthor, setFetchedAuthor] = useState<UserProfile | undefined>(undefined);
+  const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    setFetchedPost(null);
+    if (!decodedPostId || localPost || decodedPostId.startsWith('sample_')) {
+      setLoading(false);
+      return;
+    }
+
+    let active = true;
+    setLoading(true);
+    getDoc(doc(db, 'posts', decodedPostId))
+      .then((snap) => {
+        if (!active || !snap.exists()) return;
+        const mapped = mapPostDoc(snap.id, snap.data());
+        if (mapped.visibility === 'draft' && mapped.authorId !== currentUser.uid) {
+          return;
+        }
+        if (blockedIds.has(mapped.authorId)) {
+          return;
+        }
+        setFetchedPost(mapped);
+      })
+      .catch(() => {
+        // Ignore missing/unauthorized direct post doc cleanly
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [decodedPostId, localPost, currentUser.uid, blockedIds]);
+
+  const activePost = localPost || fetchedPost;
+
+  useEffect(() => {
+    if (!activePost) return;
+    if (!commentsByPost[activePost.id]) {
+      onLoadComments(activePost.id);
+    }
+  }, [activePost?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (!activePost || activePost.id.startsWith('sample_') || myReactions[activePost.id]) return;
+    let active = true;
+    getDoc(doc(db, `posts/${activePost.id}/reactions`, currentUser.uid))
+      .then((rSnap) => {
+        if (active && rSnap.exists()) {
+          onHydrateReaction(activePost.id, rSnap.data().type as ReactionType);
+        }
+      })
+      .catch(() => {
+        // ignore missing reaction
+      });
+    return () => {
+      active = false;
+    };
+  }, [activePost?.id, currentUser.uid]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    setFetchedAuthor(undefined);
+    if (!activePost || usersMap[activePost.authorId] || activePost.authorId.startsWith('sample_')) {
+      return;
+    }
+    let active = true;
+    getDoc(doc(db, 'users', activePost.authorId))
+      .then((uSnap) => {
+        if (active && uSnap.exists()) {
+          setFetchedAuthor(mapUserDoc(uSnap.id, uSnap.data()));
+        }
+      })
+      .catch(() => {
+        // ignore missing author doc
+      });
+    return () => {
+      active = false;
+    };
+  }, [activePost?.authorId, usersMap]);
+
+  const visiblePost =
+    activePost && !blockedIds.has(activePost.authorId) ? activePost : null;
+
+  return (
+    <PostDetailsView
+      post={visiblePost}
+      loading={loading && !visiblePost}
+      authorProfile={visiblePost ? usersMap[visiblePost.authorId] || fetchedAuthor : undefined}
+      currentUser={currentUser}
+      isAdmin={isAdmin}
+      myReaction={visiblePost ? myReactions[visiblePost.id] || null : null}
+      comments={visiblePost ? commentsByPost[visiblePost.id] || [] : []}
+      moderationRules={
+        visiblePost && visiblePost.authorId === currentUser.uid
+          ? creatorSettingsMap[currentUser.uid]?.moderation
+          : undefined
+      }
+      topFanIds={visiblePost ? creatorSettingsMap[visiblePost.authorId]?.fanTools.topFanIds : undefined}
+      onOpenProfile={onOpenProfile}
+      onReact={onReact}
+      onEditPost={onEditPost}
+      onDeletePost={onDeletePost}
+      onLoadComments={onLoadComments}
+      onAddComment={onAddComment}
+      onEditComment={onEditComment}
+      onDeleteComment={onDeleteComment}
+      onReport={onReport}
+      onBlockUser={onBlockUser}
+      onShare={onShare}
+      onOpenCommunity={onOpenCommunity}
+    />
+  );
+}
+
+interface CommunityRouteProps {
+  mode: 'page' | 'group';
+  items: Community[];
+  loading: boolean;
+  currentUser: UserProfile;
+  isAdmin: boolean;
+  posts: Post[];
+  usersMap: Record<string, UserProfile>;
+  myReactions: Record<string, ReactionType>;
+  commentsByPost: Record<string, CommentItem[]>;
+  onSelect: (communityId: string | null) => void;
+  onCreate: (payload: CommunityFormPayload) => Promise<void>;
+  onUpdate: (community: Community, payload: CommunityFormPayload) => Promise<void>;
+  onToggleJoin: (community: Community) => Promise<void>;
+  onDelete: (community: Community) => Promise<void>;
+  onCreatePost: (community: Community, payload: ComposePostPayload) => Promise<void>;
+  onOpenProfile: (uid: string) => void;
+  onReact: (post: Post, type: ReactionType) => Promise<void>;
+  onEditPost: (post: Post, newText: string) => Promise<void>;
+  onDeletePost: (post: Post) => Promise<void>;
+  onLoadComments: (postId: string) => Promise<void>;
+  onAddComment: (post: Post, text: string, parentCommentId?: string) => Promise<void>;
+  onEditComment: (postId: string, commentId: string, text: string) => Promise<void>;
+  onDeleteComment: (post: Post, comment: CommentItem) => Promise<void>;
+  onReport: (payload: {
+    targetType: 'post' | 'comment' | 'user';
+    targetId: string;
+    postId: string;
+    targetAuthorId: string;
+    targetPreview: string;
+  }) => void;
+  onBlockUser: (targetUid: string, targetName: string) => Promise<void>;
+  onShare: (post: Post) => void;
+  onOpenCommunity: (communityId: string, communityType?: 'page' | 'group') => void;
+}
+
+function CommunityRoute({
+  mode,
+  items,
+  loading,
+  currentUser,
+  isAdmin,
+  posts,
+  usersMap,
+  myReactions,
+  commentsByPost,
+  onSelect,
+  onCreate,
+  onUpdate,
+  onToggleJoin,
+  onDelete,
+  onCreatePost,
+  onOpenProfile,
+  onReact,
+  onEditPost,
+  onDeletePost,
+  onLoadComments,
+  onAddComment,
+  onEditComment,
+  onDeleteComment,
+  onReport,
+  onBlockUser,
+  onShare,
+  onOpenCommunity,
+}: CommunityRouteProps) {
+  const { pageId, groupId } = useParams<{ pageId?: string; groupId?: string }>();
+  const rawId = mode === 'page' ? pageId : groupId;
+  const selectedId = useMemo(() => {
+    if (!rawId) return null;
+    try {
+      return decodeURIComponent(rawId);
+    } catch {
+      return rawId;
+    }
+  }, [rawId]);
+
+  return (
+    <CommunitySpaceView
+      mode={mode}
+      items={items}
+      loading={loading}
+      selectedId={selectedId}
+      currentUser={currentUser}
+      isAdmin={isAdmin}
+      posts={posts}
+      usersMap={usersMap}
+      myReactions={myReactions}
+      commentsByPost={commentsByPost}
+      onSelect={onSelect}
+      onCreate={onCreate}
+      onUpdate={onUpdate}
+      onToggleJoin={onToggleJoin}
+      onDelete={onDelete}
+      onCreatePost={onCreatePost}
+      onOpenProfile={onOpenProfile}
+      onReact={onReact}
+      onEditPost={onEditPost}
+      onDeletePost={onDeletePost}
+      onLoadComments={onLoadComments}
+      onAddComment={onAddComment}
+      onEditComment={onEditComment}
+      onDeleteComment={onDeleteComment}
+      onReport={onReport}
+      onBlockUser={onBlockUser}
+      onShare={onShare}
+      onOpenCommunity={onOpenCommunity}
+    />
+  );
+}
+
+function ChatRoute({
+  currentUser,
+  users,
+  blockedIds,
+  onSelectThread,
+  onBack,
+}: {
+  currentUser: UserProfile;
+  users: UserProfile[];
+  blockedIds: Set<string>;
+  onSelectThread: (otherUid: string | null) => void;
+  onBack: () => void;
+}) {
+  const { otherUserId } = useParams<{ otherUserId?: string }>();
+  const resolvedOtherUid = useMemo(() => {
+    if (!otherUserId) return null;
+    try {
+      return decodeURIComponent(otherUserId);
+    } catch {
+      return otherUserId;
+    }
+  }, [otherUserId]);
+
+  return (
+    <ChatView
+      currentUser={currentUser}
+      users={users}
+      blockedIds={blockedIds}
+      selectedOtherUserId={resolvedOtherUid}
+      onSelectThread={onSelectThread}
+      onBack={onBack}
+    />
+  );
+}
 
 const DEFAULT_PAYMENT_CONFIG: PaymentConfig = {
   bkashNumber: '',
@@ -116,14 +741,14 @@ const DEFAULT_PAYMENT_CONFIG: PaymentConfig = {
 };
 
 function BondhumelaApp() {
+  const navigate = useNavigate();
+  const location = useLocation();
+
   const [authReady, setAuthReady] = useState(false);
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
   const [currentUser, setCurrentUser] = useState<UserProfile | null>(null);
   const [isAdmin, setIsAdmin] = useState(false);
   const [isSeeded, setIsSeeded] = useState(false);
-
-  const [activeTab, setActiveTab] = useState<NavTab>('home');
-  const [subView, setSubView] = useState<SubView>({ type: 'tab' });
 
   const [dbUsers, setDbUsers] = useState<UserProfile[]>([]);
   const [dbPosts, setDbPosts] = useState<Post[]>([]);
@@ -154,6 +779,12 @@ function BondhumelaApp() {
   const [adPackagesLoading, setAdPackagesLoading] = useState(true);
   const [paymentConfig, setPaymentConfig] = useState<PaymentConfig>(DEFAULT_PAYMENT_CONFIG);
 
+  const [myOwnPostsAndDrafts, setMyOwnPostsAndDrafts] = useState<Post[]>([]);
+  const [creatorSettingsMap, setCreatorSettingsMap] = useState<Record<string, CreatorSettings>>({});
+  const [sentInvites, setSentInvites] = useState<PageInvite[]>([]);
+  const [receivedInvites, setReceivedInvites] = useState<PageInvite[]>([]);
+  const [supportTickets, setSupportTickets] = useState<SupportTicket[]>([]);
+
   const [myReactions, setMyReactions] = useState<Record<string, ReactionType>>({});
   const [commentsByPost, setCommentsByPost] = useState<Record<string, CommentItem[]>>({});
   const [localSamplePosts, setLocalSamplePosts] = useState<Post[]>(SAMPLE_POSTS);
@@ -161,10 +792,15 @@ function BondhumelaApp() {
     useState<Record<string, CommentItem[]>>(SAMPLE_COMMENTS);
 
   const [shareTarget, setShareTarget] = useState<Post | null>(null);
-  const [highlightedPostId, setHighlightedPostId] = useState<string | null>(() => {
-    if (typeof window === 'undefined') return null;
-    return new URLSearchParams(window.location.search).get('post');
-  });
+
+  // Redirect legacy /?post=ID links cleanly to /post/ID
+  useEffect(() => {
+    const params = new URLSearchParams(location.search);
+    const legacyPostId = params.get('post');
+    if (legacyPostId && location.pathname === '/') {
+      navigate(`/post/${encodeURIComponent(legacyPostId)}`, { replace: true });
+    }
+  }, [location.pathname, location.search, navigate]);
 
   const [reportTarget, setReportTarget] = useState<{
     targetType: 'post' | 'comment' | 'user';
@@ -329,22 +965,7 @@ function BondhumelaApp() {
     const unsubUsers = onSnapshot(
       usersQ,
       (snap) => {
-        const list: UserProfile[] = snap.docs.map((d) => {
-          const data = d.data();
-          return {
-            uid: d.id,
-            displayName: String(data.displayName || 'সদস্য'),
-            nameLower: String(data.nameLower || data.displayName || '').toLowerCase(),
-            bio: String(data.bio || ''),
-            city: String(data.city || ''),
-            photoUrl: String(data.photoUrl || ''),
-            coverUrl: String(data.coverUrl || ''),
-            isBlocked: Boolean(data.isBlocked),
-            isSample: Boolean(data.isSample),
-            createdAtMs: tsToMs(data.createdAt),
-            updatedAtMs: tsToMs(data.updatedAt),
-          };
-        });
+        const list: UserProfile[] = snap.docs.map((d) => mapUserDoc(d.id, d.data()));
         setDbUsers(list);
       },
       (err) => handleFirestoreError(err, OperationType.LIST, 'users'),
@@ -359,36 +980,7 @@ function BondhumelaApp() {
       postsQ,
       (snap) => {
         const list: Post[] = snap.docs
-          .map((d) => {
-            const data = d.data();
-            return {
-              id: d.id,
-              authorId: String(data.authorId || ''),
-              authorName: String(data.authorName || ''),
-              authorPhoto: String(data.authorPhoto || ''),
-              text: String(data.text || ''),
-              photoUrl: String(data.photoUrl || ''),
-              visibility: 'public' as const,
-              likeCount: Number(data.likeCount || 0),
-              loveCount: Number(data.loveCount || 0),
-              hahaCount: Number(data.hahaCount || 0),
-              wowCount: Number(data.wowCount || 0),
-              sadCount: Number(data.sadCount || 0),
-              commentCount: Number(data.commentCount || 0),
-              shareCount: Number(data.shareCount || 0),
-              sharedPost: data.sharedPost || null,
-              communityId: String(data.communityId || ''),
-              communityName: String(data.communityName || ''),
-              communityType: (data.communityType === 'page' || data.communityType === 'group'
-                ? data.communityType
-                : '') as Post['communityType'],
-              linkUrl: String(data.linkUrl || ''),
-              linkType: (data.linkType || '') as Post['linkType'],
-              isSample: Boolean(data.isSample),
-              createdAtMs: tsToMs(data.createdAt),
-              updatedAtMs: tsToMs(data.updatedAt),
-            };
-          })
+          .map((d) => mapPostDoc(d.id, d.data()))
           .sort((a, b) => b.createdAtMs - a.createdAtMs);
         setDbPosts(list);
       },
@@ -540,6 +1132,8 @@ function BondhumelaApp() {
         creatorName: String(data.creatorName || ''),
         members: Array.isArray(data.members) ? (data.members as string[]) : [],
         memberCount: Number(data.memberCount || 0),
+        admins: Array.isArray(data.admins) ? (data.admins as string[]) : [],
+        editors: Array.isArray(data.editors) ? (data.editors as string[]) : [],
         createdAtMs: tsToMs(data.createdAt),
         updatedAtMs: tsToMs(data.updatedAt),
       };
@@ -855,6 +1449,210 @@ function BondhumelaApp() {
     };
   }, [verifiedUid, isAdmin]);
 
+  // Creator Dashboard listeners (drafts, creatorSettings, pageInvites, supportTickets)
+  useEffect(() => {
+    if (!verifiedUid) {
+      setMyOwnPostsAndDrafts([]);
+      setCreatorSettingsMap({});
+      setSentInvites([]);
+      setReceivedInvites([]);
+      setSupportTickets([]);
+      return;
+    }
+
+    const myPostsQ = query(
+      collection(db, 'posts'),
+      where('authorId', '==', verifiedUid),
+      limit(60),
+    );
+    const unsubMyPosts = onSnapshot(
+      myPostsQ,
+      (snap) => {
+        const list: Post[] = snap.docs
+          .map((d) => {
+            const data = d.data();
+            return {
+              id: d.id,
+              authorId: String(data.authorId || ''),
+              authorName: String(data.authorName || ''),
+              authorPhoto: String(data.authorPhoto || ''),
+              text: String(data.text || ''),
+              photoUrl: String(data.photoUrl || ''),
+              visibility: (data.visibility === 'draft' ? 'draft' : 'public') as Post['visibility'],
+              likeCount: Number(data.likeCount || 0),
+              loveCount: Number(data.loveCount || 0),
+              hahaCount: Number(data.hahaCount || 0),
+              wowCount: Number(data.wowCount || 0),
+              sadCount: Number(data.sadCount || 0),
+              commentCount: Number(data.commentCount || 0),
+              shareCount: Number(data.shareCount || 0),
+              sharedPost: data.sharedPost || null,
+              communityId: String(data.communityId || ''),
+              communityName: String(data.communityName || ''),
+              communityType: (data.communityType === 'page' || data.communityType === 'group'
+                ? data.communityType
+                : '') as Post['communityType'],
+              linkUrl: String(data.linkUrl || ''),
+              linkType: (data.linkType || '') as Post['linkType'],
+              isBranded: Boolean(data.isBranded),
+              brandPartnerName: String(data.brandPartnerName || ''),
+              isSample: Boolean(data.isSample),
+              createdAtMs: tsToMs(data.createdAt),
+              updatedAtMs: tsToMs(data.updatedAt),
+            };
+          })
+          .sort((a, b) => b.createdAtMs - a.createdAtMs);
+        setMyOwnPostsAndDrafts(list);
+      },
+      (err) => handleFirestoreError(err, OperationType.LIST, 'posts'),
+    );
+
+    const creatorQ = isAdmin
+      ? query(
+          collection(db, 'creatorSettings'),
+          where('scopeType', 'in', ['profile', 'page']),
+          limit(80),
+        )
+      : query(collection(db, 'creatorSettings'), where('ownerId', '==', verifiedUid), limit(40));
+
+    const unsubCreatorSettings = onSnapshot(
+      creatorQ,
+      (snap) => {
+        const record: Record<string, CreatorSettings> = {};
+        snap.docs.forEach((d) => {
+          const data = d.data();
+          const scopeType = data.scopeType === 'page' ? 'page' : 'profile';
+          const ownerId = String(data.ownerId || verifiedUid);
+          const def = createDefaultCreatorSettings(d.id, scopeType, ownerId);
+          const mon = (data.monetization || {}) as Partial<MonetizationSettings>;
+          const mod = (data.moderation || {}) as Partial<ModerationRuleSettings>;
+          const linked = (data.linkedAccounts || {}) as Partial<LinkedAccounts>;
+          const fan = (data.fanTools || {}) as Partial<FanEngagementTools>;
+          record[d.id] = {
+            scopeId: d.id,
+            scopeType,
+            ownerId,
+            monetization: {
+              stars: mon.stars || def.monetization.stars,
+              reelsAds: mon.reelsAds || def.monetization.reelsAds,
+              inStream: mon.inStream || def.monetization.inStream,
+              subscriptions: mon.subscriptions || def.monetization.subscriptions,
+              bonuses: mon.bonuses || def.monetization.bonuses,
+              adminOverrideNote: String(mon.adminOverrideNote || ''),
+            },
+            moderation: {
+              enabled: Boolean(mod.enabled),
+              blockLinks: Boolean(mod.blockLinks),
+              hideSpam: mod.hideSpam !== undefined ? Boolean(mod.hideSpam) : true,
+              blockedWords: Array.isArray(mod.blockedWords) ? (mod.blockedWords as string[]) : [],
+            },
+            linkedAccounts: {
+              instagram: String(linked.instagram || ''),
+              whatsapp: String(linked.whatsapp || ''),
+              youtube: String(linked.youtube || ''),
+              tiktok: String(linked.tiktok || ''),
+              website: String(linked.website || ''),
+            },
+            fanTools: {
+              topFanBadgeEnabled:
+                fan.topFanBadgeEnabled !== undefined ? Boolean(fan.topFanBadgeEnabled) : true,
+              topFanIds: Array.isArray(fan.topFanIds) ? (fan.topFanIds as string[]) : [],
+              welcomeMessage: String(fan.welcomeMessage || def.fanTools.welcomeMessage),
+            },
+            policyStatus: (data.policyStatus === 'warning' || data.policyStatus === 'restricted'
+              ? data.policyStatus
+              : 'clean') as PolicyStatus,
+            policyNote: String(data.policyNote || ''),
+            createdAtMs: tsToMs(data.createdAt),
+            updatedAtMs: tsToMs(data.updatedAt),
+          };
+        });
+        setCreatorSettingsMap(record);
+      },
+      (err) => handleFirestoreError(err, OperationType.LIST, 'creatorSettings'),
+    );
+
+    const mapInvite = (d: { id: string; data: () => Record<string, unknown> }): PageInvite => {
+      const data = d.data();
+      return {
+        id: d.id,
+        inviterId: String(data.inviterId || ''),
+        inviterName: String(data.inviterName || ''),
+        inviterPhoto: String(data.inviterPhoto || ''),
+        recipientId: String(data.recipientId || ''),
+        recipientName: String(data.recipientName || ''),
+        targetType: data.targetType === 'group' ? 'group' : 'page',
+        targetId: String(data.targetId || ''),
+        targetName: String(data.targetName || ''),
+        status: (data.status === 'accepted' || data.status === 'declined'
+          ? data.status
+          : 'pending') as PageInvite['status'],
+        createdAtMs: tsToMs(data.createdAt),
+        updatedAtMs: tsToMs(data.updatedAt),
+      };
+    };
+
+    const unsubSentInvites = onSnapshot(
+      query(collection(db, 'pageInvites'), where('inviterId', '==', verifiedUid), limit(40)),
+      (snap) => {
+        setSentInvites(snap.docs.map(mapInvite).sort((a, b) => b.createdAtMs - a.createdAtMs));
+      },
+      (err) => handleFirestoreError(err, OperationType.LIST, 'pageInvites'),
+    );
+
+    const unsubReceivedInvites = onSnapshot(
+      query(collection(db, 'pageInvites'), where('recipientId', '==', verifiedUid), limit(40)),
+      (snap) => {
+        setReceivedInvites(snap.docs.map(mapInvite).sort((a, b) => b.createdAtMs - a.createdAtMs));
+      },
+      (err) => handleFirestoreError(err, OperationType.LIST, 'pageInvites'),
+    );
+
+    const ticketsQ = isAdmin
+      ? query(
+          collection(db, 'supportTickets'),
+          where('status', 'in', ['open', 'in_review', 'resolved']),
+          limit(60),
+        )
+      : query(collection(db, 'supportTickets'), where('userId', '==', verifiedUid), limit(40));
+
+    const unsubTickets = onSnapshot(
+      ticketsQ,
+      (snap) => {
+        const list: SupportTicket[] = snap.docs
+          .map((d) => {
+            const data = d.data();
+            return {
+              id: d.id,
+              userId: String(data.userId || ''),
+              userName: String(data.userName || ''),
+              userPhoto: String(data.userPhoto || ''),
+              category: String(data.category || 'other') as SupportTicketCategory,
+              subject: String(data.subject || ''),
+              message: String(data.message || ''),
+              status: (data.status === 'in_review' || data.status === 'resolved'
+                ? data.status
+                : 'open') as SupportTicket['status'],
+              adminReply: String(data.adminReply || ''),
+              createdAtMs: tsToMs(data.createdAt),
+              updatedAtMs: tsToMs(data.updatedAt),
+            };
+          })
+          .sort((a, b) => b.createdAtMs - a.createdAtMs);
+        setSupportTickets(list);
+      },
+      (err) => handleFirestoreError(err, OperationType.LIST, 'supportTickets'),
+    );
+
+    return () => {
+      unsubMyPosts();
+      unsubCreatorSettings();
+      unsubSentInvites();
+      unsubReceivedInvites();
+      unsubTickets();
+    };
+  }, [verifiedUid, isAdmin]);
+
   // Load current user's likes on Shorts
   useEffect(() => {
     if (!verifiedUid || shorts.length === 0) return;
@@ -878,18 +1676,6 @@ function BondhumelaApp() {
       active = false;
     };
   }, [verifiedUid, shorts]);
-
-  // Deep-link ?post={postId} highlight scroll
-  useEffect(() => {
-    if (!highlightedPostId || !currentUser) return;
-    const timer = setTimeout(() => {
-      const el = document.getElementById(`post-${highlightedPostId}`);
-      if (el) {
-        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      }
-    }, 400);
-    return () => clearTimeout(timer);
-  }, [highlightedPostId, currentUser, dbPosts.length]);
 
   // Admin-only reports listener
   useEffect(() => {
@@ -1040,6 +1826,7 @@ function BondhumelaApp() {
   ) => {
     if (!currentUser || currentUser.isBlocked) return;
     const postId = makeSafeId('post');
+    const visibility = payload.visibility === 'draft' && !community ? 'draft' : 'public';
     try {
       const docBody: Record<string, unknown> = {
         authorId: currentUser.uid,
@@ -1047,7 +1834,7 @@ function BondhumelaApp() {
         authorPhoto: currentUser.photoUrl,
         text: payload.text.slice(0, LIMITS.POST_TEXT_MAX),
         photoUrl: payload.photoUrl.slice(0, LIMITS.PHOTO_MAX),
-        visibility: 'public',
+        visibility,
         likeCount: 0,
         loveCount: 0,
         hahaCount: 0,
@@ -1055,6 +1842,10 @@ function BondhumelaApp() {
         sadCount: 0,
         commentCount: 0,
         shareCount: 0,
+        isBranded: Boolean(payload.isBranded),
+        brandPartnerName: payload.isBranded
+          ? (payload.brandPartnerName || '').slice(0, LIMITS.BRAND_PARTNER_MAX)
+          : '',
         isSample: false,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
@@ -1072,7 +1863,11 @@ function BondhumelaApp() {
       }
 
       await setDoc(doc(db, 'posts', postId), docBody);
-      showToast('আপনার পোস্টটি প্রকাশিত হয়েছে।');
+      showToast(
+        visibility === 'draft'
+          ? 'পোস্টটি ড্রাফট হিসেবে সংরক্ষণ করা হয়েছে।'
+          : 'আপনার পোস্টটি প্রকাশিত হয়েছে।',
+      );
     } catch (err) {
       handleFirestoreError(err, OperationType.CREATE, `posts/${postId}`);
     }
@@ -1095,8 +1890,13 @@ function BondhumelaApp() {
     if (!ok) throw new Error('কপি করা যায়নি');
   };
 
+  const isFirestorePost = (postId: string, postObj?: Post) =>
+    dbPosts.some((p) => p.id === postId) ||
+    myOwnPostsAndDrafts.some((p) => p.id === postId) ||
+    (postObj ? !postObj.isSample && !postId.startsWith('sample_') : !postId.startsWith('sample_'));
+
   const handleCopyPostLink = async (post: Post) => {
-    const shareUrl = `${window.location.origin}/?post=${post.id}`;
+    const shareUrl = `${window.location.origin}/post/${encodeURIComponent(post.id)}`;
     await copyTextWithFallback(shareUrl);
     showToast('পোস্টের লিঙ্ক কপি করা হয়েছে!');
   };
@@ -1129,7 +1929,7 @@ function BondhumelaApp() {
       sharedPostPayload.originalPhotoUrl = origPhoto;
     }
 
-    const inFirestore = dbPosts.some((p) => p.id === post.id);
+    const inFirestore = isFirestorePost(post.id, post);
     try {
       const batch = writeBatch(db);
       batch.set(doc(db, 'posts', newPostId), {
@@ -1182,14 +1982,12 @@ function BondhumelaApp() {
         communityType ||
         (groups.some((g) => g.id === communityId) ? 'group' : 'page');
       if (inferredType === 'group') {
-        setActiveTab('groups');
-        setSubView({ type: 'group-detail', groupId: communityId });
+        navigate(`/groups/${encodeURIComponent(communityId)}`);
       } else {
-        setActiveTab('pages');
-        setSubView({ type: 'page-detail', pageId: communityId });
+        navigate(`/pages/${encodeURIComponent(communityId)}`);
       }
     },
-    [groups],
+    [groups, navigate],
   );
 
   const handleCreateCommunity = async (
@@ -1219,11 +2017,10 @@ function BondhumelaApp() {
           ? 'নতুন পেজ সফলভাবে তৈরি হয়েছে!'
           : 'নতুন গ্রুপ সফলভাবে তৈরি হয়েছে!',
       );
-      setActiveTab(mode === 'page' ? 'pages' : 'groups');
-      setSubView(
+      navigate(
         mode === 'page'
-          ? { type: 'page-detail', pageId: docId }
-          : { type: 'group-detail', groupId: docId },
+          ? `/pages/${encodeURIComponent(docId)}`
+          : `/groups/${encodeURIComponent(docId)}`,
       );
     } catch (err) {
       handleFirestoreError(err, OperationType.CREATE, `${colName}/${docId}`);
@@ -1429,24 +2226,19 @@ function BondhumelaApp() {
     }
 
     if (ad.targetType === 'page' && ad.targetId) {
-      setActiveTab('pages');
-      setSubView({ type: 'page-detail', pageId: ad.targetId });
+      navigate(`/pages/${encodeURIComponent(ad.targetId)}`);
       return;
     }
     if (ad.targetType === 'group' && ad.targetId) {
-      setActiveTab('groups');
-      setSubView({ type: 'group-detail', groupId: ad.targetId });
+      navigate(`/groups/${encodeURIComponent(ad.targetId)}`);
       return;
     }
     if (ad.targetType === 'product') {
-      setActiveTab('marketplace');
-      setSubView({ type: 'tab' });
+      navigate('/marketplace');
       return;
     }
     if (ad.targetType === 'post' && ad.targetId) {
-      setActiveTab('home');
-      setSubView({ type: 'tab' });
-      setHighlightedPostId(ad.targetId);
+      navigate(`/post/${encodeURIComponent(ad.targetId)}`);
       return;
     }
     if (ad.targetUrl) {
@@ -1603,11 +2395,44 @@ function BondhumelaApp() {
     }
   };
 
+  const handleUpdatePostMeta = async (
+    post: Post,
+    updates: {
+      text?: string;
+      visibility?: 'public' | 'draft';
+      isBranded?: boolean;
+      brandPartnerName?: string;
+    },
+  ) => {
+    if (!currentUser || post.authorId !== currentUser.uid) return;
+    const patch: Record<string, unknown> = {
+      updatedAt: serverTimestamp(),
+    };
+    if (updates.text !== undefined) {
+      patch.text = updates.text.slice(0, LIMITS.POST_TEXT_MAX);
+    }
+    if (updates.visibility !== undefined) {
+      patch.visibility = updates.visibility;
+    }
+    if (updates.isBranded !== undefined) {
+      patch.isBranded = updates.isBranded;
+    }
+    if (updates.brandPartnerName !== undefined) {
+      patch.brandPartnerName = updates.brandPartnerName.slice(0, LIMITS.BRAND_PARTNER_MAX);
+    }
+    try {
+      await updateDoc(doc(db, 'posts', post.id), patch);
+      showToast('কনটেন্ট লাইব্রেরি আপডেট হয়েছে।');
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `posts/${post.id}`);
+    }
+  };
+
   const handleDeletePost = async (post: Post) => {
     if (!currentUser) return;
     if (post.authorId !== currentUser.uid && !isAdmin) return;
 
-    const inFirestore = dbPosts.some((p) => p.id === post.id);
+    const inFirestore = isFirestorePost(post.id, post);
     if (!inFirestore) {
       setLocalSamplePosts((prev) => prev.filter((p) => p.id !== post.id));
       showToast('পোস্ট মুছে ফেলা হয়েছে।');
@@ -1629,7 +2454,7 @@ function BondhumelaApp() {
     const isSame = prevType === type;
     const countKey = (t: ReactionType) => `${t}Count` as const;
 
-    const inFirestore = dbPosts.some((p) => p.id === post.id);
+    const inFirestore = isFirestorePost(post.id, post);
 
     // Optimistic update
     setMyReactions((prev) => {
@@ -1701,7 +2526,7 @@ function BondhumelaApp() {
   };
 
   const handleLoadComments = async (postId: string) => {
-    const inFirestore = dbPosts.some((p) => p.id === postId);
+    const inFirestore = isFirestorePost(postId);
     if (!inFirestore) return;
 
     const path = `posts/${postId}/comments`;
@@ -1731,7 +2556,7 @@ function BondhumelaApp() {
   const handleAddComment = async (post: Post, text: string, parentCommentId = '') => {
     if (!currentUser || currentUser.isBlocked) return;
     const commentId = makeSafeId('cmt');
-    const inFirestore = dbPosts.some((p) => p.id === post.id);
+    const inFirestore = isFirestorePost(post.id, post);
 
     if (!inFirestore) {
       const newC: CommentItem = {
@@ -1787,7 +2612,7 @@ function BondhumelaApp() {
 
   const handleEditComment = async (postId: string, commentId: string, text: string) => {
     if (!currentUser) return;
-    const inFirestore = dbPosts.some((p) => p.id === postId);
+    const inFirestore = isFirestorePost(postId);
     if (!inFirestore) {
       setLocalSampleComments((prev) => ({
         ...prev,
@@ -1814,7 +2639,7 @@ function BondhumelaApp() {
     if (!currentUser) return;
     if (comment.authorId !== currentUser.uid && !isAdmin) return;
 
-    const inFirestore = dbPosts.some((p) => p.id === post.id);
+    const inFirestore = isFirestorePost(post.id, post);
     if (!inFirestore) {
       setLocalSampleComments((prev) => ({
         ...prev,
@@ -1935,8 +2760,13 @@ function BondhumelaApp() {
         createdAt: serverTimestamp(),
       });
       showToast(`${targetName}-কে ব্লক করা হয়েছে।`);
-      if (subView.type === 'profile' && subView.userId === targetUid) {
-        setSubView({ type: 'tab' });
+      const blockedProfilePath = getProfilePath(targetUid, users);
+      if (
+        location.pathname === blockedProfilePath ||
+        location.pathname === `/profile/${encodeURIComponent(targetUid)}` ||
+        location.pathname === `/chat/${encodeURIComponent(targetUid)}`
+      ) {
+        navigate('/');
       }
     } catch (err) {
       handleFirestoreError(err, OperationType.CREATE, path);
@@ -2357,6 +3187,223 @@ function BondhumelaApp() {
     }
   };
 
+  const handleSaveCreatorSettings = async (
+    scopeId: string,
+    scopeType: 'profile' | 'page',
+    partial: {
+      monetization?: MonetizationSettings;
+      moderation?: ModerationRuleSettings;
+      linkedAccounts?: LinkedAccounts;
+      fanTools?: FanEngagementTools;
+    },
+  ) => {
+    if (!currentUser || currentUser.isBlocked) return;
+    const ref = doc(db, 'creatorSettings', scopeId);
+    try {
+      const existingSnap = await getDoc(ref);
+      const base = createDefaultCreatorSettings(scopeId, scopeType, currentUser.uid);
+      if (!existingSnap.exists()) {
+        await setDoc(ref, {
+          scopeId,
+          scopeType,
+          ownerId: currentUser.uid,
+          monetization: partial.monetization || base.monetization,
+          moderation: partial.moderation || base.moderation,
+          linkedAccounts: partial.linkedAccounts || base.linkedAccounts,
+          fanTools: partial.fanTools || base.fanTools,
+          policyStatus: 'clean',
+          policyNote: '',
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        const patch: Record<string, unknown> = { updatedAt: serverTimestamp() };
+        if (partial.monetization) patch.monetization = partial.monetization;
+        if (partial.moderation) patch.moderation = partial.moderation;
+        if (partial.linkedAccounts) patch.linkedAccounts = partial.linkedAccounts;
+        if (partial.fanTools) patch.fanTools = partial.fanTools;
+        await updateDoc(ref, patch);
+      }
+      showToast('ড্যাশবোর্ড সেটিংস সফলভাবে সংরক্ষণ করা হয়েছে।');
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, `creatorSettings/${scopeId}`);
+    }
+  };
+
+  const handleUpdatePageRoles = async (
+    page: Community,
+    admins: string[],
+    editors: string[],
+  ) => {
+    if (!currentUser || page.creatorId !== currentUser.uid) return;
+    try {
+      await updateDoc(doc(db, 'pages', page.id), {
+        admins: Array.from(new Set(admins)).slice(0, 20),
+        editors: Array.from(new Set(editors)).slice(0, 30),
+        updatedAt: serverTimestamp(),
+      });
+      showToast('পেজের অ্যাক্সেস ও রোল আপডেট করা হয়েছে।');
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `pages/${page.id}`);
+    }
+  };
+
+  const handleSendInvite = async (
+    targetType: 'page' | 'group',
+    community: Community,
+    recipient: UserProfile,
+  ) => {
+    if (!currentUser || currentUser.isBlocked) return;
+    const inviteId = makeSafeId('inv');
+    try {
+      await setDoc(doc(db, 'pageInvites', inviteId), {
+        inviterId: currentUser.uid,
+        inviterName: currentUser.displayName.slice(0, LIMITS.DISPLAY_NAME_MAX),
+        inviterPhoto: currentUser.photoUrl.slice(0, LIMITS.PHOTO_MAX),
+        recipientId: recipient.uid,
+        recipientName: recipient.displayName.slice(0, LIMITS.DISPLAY_NAME_MAX),
+        targetType,
+        targetId: community.id,
+        targetName: community.name.slice(0, LIMITS.COMMUNITY_NAME_MAX),
+        status: 'pending',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      await sendNotification(
+        recipient.uid,
+        'page_invite',
+        `${currentUser.displayName} আপনাকে "${community.name}" ${
+          targetType === 'page' ? 'পেজে' : 'গ্রুপে'
+        } আমন্ত্রণ জানিয়েছেন`,
+      );
+      showToast(`${recipient.displayName}-কে আমন্ত্রণ পাঠানো হয়েছে!`);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, `pageInvites/${inviteId}`);
+    }
+  };
+
+  const handleRespondInvite = async (invite: PageInvite, accept: boolean) => {
+    if (!currentUser || invite.recipientId !== currentUser.uid) return;
+    try {
+      await updateDoc(doc(db, 'pageInvites', invite.id), {
+        status: accept ? 'accepted' : 'declined',
+        updatedAt: serverTimestamp(),
+      });
+      if (accept) {
+        const colName = invite.targetType === 'group' ? 'groups' : 'pages';
+        const commRef = doc(db, colName, invite.targetId);
+        const commSnap = await getDoc(commRef);
+        if (commSnap.exists()) {
+          const existingMembers = Array.isArray(commSnap.data().members)
+            ? (commSnap.data().members as string[])
+            : [];
+          if (!existingMembers.includes(currentUser.uid)) {
+            await updateDoc(commRef, {
+              members: Array.from(new Set([...existingMembers, currentUser.uid])),
+              memberCount: increment(1),
+              updatedAt: serverTimestamp(),
+            });
+          }
+        }
+      }
+      showToast(accept ? `"${invite.targetName}"-এ যোগ দিয়েছেন!` : 'আমন্ত্রণটি বাতিল করা হয়েছে।');
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `pageInvites/${invite.id}`);
+    }
+  };
+
+  const handleSubmitSupportTicket = async (payload: {
+    category: SupportTicketCategory;
+    subject: string;
+    message: string;
+  }) => {
+    if (!currentUser || currentUser.isBlocked) return;
+    const ticketId = makeSafeId('tkt');
+    try {
+      await setDoc(doc(db, 'supportTickets', ticketId), {
+        userId: currentUser.uid,
+        userName: currentUser.displayName.slice(0, LIMITS.DISPLAY_NAME_MAX),
+        userPhoto: currentUser.photoUrl.slice(0, LIMITS.PHOTO_MAX),
+        category: payload.category,
+        subject: payload.subject.slice(0, LIMITS.TICKET_SUBJECT_MAX),
+        message: payload.message.slice(0, LIMITS.TICKET_MESSAGE_MAX),
+        status: 'open',
+        adminReply: '',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      showToast('আপনার সাপোর্ট টিকেট জমা হয়েছে!');
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, `supportTickets/${ticketId}`);
+    }
+  };
+
+  const handleAdminReplyTicket = async (
+    ticket: SupportTicket,
+    status: SupportTicket['status'],
+    adminReply: string,
+  ) => {
+    if (!isAdmin) return;
+    try {
+      await updateDoc(doc(db, 'supportTickets', ticket.id), {
+        status,
+        adminReply: adminReply.slice(0, LIMITS.TICKET_REPLY_MAX),
+        updatedAt: serverTimestamp(),
+      });
+      await sendNotification(
+        ticket.userId,
+        'support_reply',
+        `আপনার সাপোর্ট টিকেট "${ticket.subject}"-এ অ্যাডমিনের উত্তর এসেছে`,
+      );
+      showToast('সাপোর্ট টিকেট আপডেট করা হয়েছে।');
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `supportTickets/${ticket.id}`);
+    }
+  };
+
+  const handleAdminUpdateCreatorStatus = async (
+    scopeId: string,
+    scopeType: 'profile' | 'page',
+    ownerId: string,
+    updates: {
+      monetization: MonetizationSettings;
+      policyStatus: PolicyStatus;
+      policyNote: string;
+    },
+  ) => {
+    if (!isAdmin) return;
+    const ref = doc(db, 'creatorSettings', scopeId);
+    try {
+      const existingSnap = await getDoc(ref);
+      const base = createDefaultCreatorSettings(scopeId, scopeType, ownerId);
+      if (!existingSnap.exists()) {
+        await setDoc(ref, {
+          scopeId,
+          scopeType,
+          ownerId,
+          monetization: updates.monetization,
+          moderation: base.moderation,
+          linkedAccounts: base.linkedAccounts,
+          fanTools: base.fanTools,
+          policyStatus: updates.policyStatus,
+          policyNote: updates.policyNote.slice(0, 240),
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        await updateDoc(ref, {
+          monetization: updates.monetization,
+          policyStatus: updates.policyStatus,
+          policyNote: updates.policyNote.slice(0, 240),
+          updatedAt: serverTimestamp(),
+        });
+      }
+      showToast('ক্রিয়েটর মনিটাইজেশন ও নীতিমালা স্ট্যাটাস আপডেট হয়েছে।');
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, `creatorSettings/${scopeId}`);
+    }
+  };
+
   const handleClickNotification = async (item: NotificationItem) => {
     if (!item.read) {
       try {
@@ -2366,11 +3413,11 @@ function BondhumelaApp() {
       }
     }
     if (item.type === 'friend_request' || item.type === 'friend_accept') {
-      setSubView({ type: 'tab' });
-      setActiveTab('friends');
+      navigate('/friends');
+    } else if (item.type === 'page_invite' || item.type === 'support_reply') {
+      navigate('/creator-dashboard');
     } else if (item.postId) {
-      setSubView({ type: 'tab' });
-      setActiveTab('home');
+      navigate(`/post/${encodeURIComponent(item.postId)}`);
     }
   };
 
@@ -2430,8 +3477,27 @@ function BondhumelaApp() {
   const unreadNotifCount = notifications.filter((n) => !n.read).length;
 
   const navigateTab = (tab: NavTab) => {
-    setActiveTab(tab);
-    setSubView({ type: 'tab' });
+    navigate(TAB_TO_PATH[tab]);
+  };
+
+  const openProfile = (uid: string) => {
+    navigate(getProfilePath(uid, users));
+  };
+
+  const openChat = (uid?: string) => {
+    navigate(uid ? `/chat/${encodeURIComponent(uid)}` : '/chat');
+  };
+
+  const handleBackNavigation = () => {
+    if (window.history.length > 1) {
+      navigate(-1);
+    } else {
+      navigate('/');
+    }
+  };
+
+  const handleHydrateReaction = (postId: string, type: ReactionType) => {
+    setMyReactions((prev) => ({ ...prev, [postId]: type }));
   };
 
   const openFeedShortComments = async (short: ShortVideo) => {
@@ -2446,68 +3512,23 @@ function BondhumelaApp() {
 
   const approvedAds = ads.filter((a) => a.status === 'approved');
 
-  const renderMainContent = () => {
-    if (subView.type === 'profile') {
-      const targetProfile = usersMap[subView.userId] || currentUser;
-      const pairId = getPairId(currentUser.uid, targetProfile.uid);
-      const rel = friendships.find((f) => f.id === pairId);
-      return (
-        <ProfileView
-          profile={targetProfile}
-          currentUser={currentUser}
-          isAdmin={isAdmin}
-          friendship={rel}
-          posts={posts}
-          usersMap={usersMap}
-          myReactions={myReactions}
-          commentsByPost={mergedCommentsByPost}
-          onBack={() => setSubView({ type: 'tab' })}
-          onUpdateProfile={handleUpdateProfile}
-          onSendRequest={handleSendFriendRequest}
-          onAcceptRequest={handleAcceptFriendRequest}
-          onRemoveFriendship={handleRemoveFriendship}
-          onOpenChat={(uid) => setSubView({ type: 'chat-room', otherUserId: uid })}
-          onOpenProfile={(uid) => setSubView({ type: 'profile', userId: uid })}
-          onBlockUser={handleBlockUser}
-          onReport={setReportTarget}
-          onReact={handleReact}
-          onEditPost={handleEditPost}
-          onDeletePost={handleDeletePost}
-          onLoadComments={handleLoadComments}
-          onAddComment={handleAddComment}
-          onEditComment={handleEditComment}
-          onDeleteComment={handleDeleteComment}
-          onShare={setShareTarget}
-          onOpenCommunity={openCommunityDetail}
-        />
-      );
-    }
+  const renderHomeFeed = () => {
+    const feedPosts = posts.filter((p) => !p.communityId);
+    const feedNodes: React.ReactNode[] = [];
+    let shortCursor = 0;
+    let adCursor = 0;
 
-    if (subView.type === 'page-detail') {
-      return (
-        <CommunitySpaceView
-          mode="page"
-          items={pages}
-          loading={pagesLoading}
-          selectedId={subView.pageId}
+    feedPosts.forEach((post, idx) => {
+      feedNodes.push(
+        <PostCard
+          key={post.id}
+          post={post}
+          authorProfile={usersMap[post.authorId]}
           currentUser={currentUser}
           isAdmin={isAdmin}
-          posts={posts}
-          usersMap={usersMap}
-          myReactions={myReactions}
-          commentsByPost={mergedCommentsByPost}
-          onSelect={(pageId) => {
-            setActiveTab('pages');
-            setSubView(pageId ? { type: 'page-detail', pageId } : { type: 'tab' });
-          }}
-          onCreate={(payload) => handleCreateCommunity('page', payload)}
-          onUpdate={(comm, payload) => handleUpdateCommunity('page', comm, payload)}
-          onToggleJoin={(comm) => handleToggleJoinCommunity('page', comm)}
-          onDelete={(comm) => handleDeleteCommunity('page', comm)}
-          onCreatePost={(comm, payload) =>
-            handleCreatePost(payload, { id: comm.id, name: comm.name, type: 'page' })
-          }
-          onOpenProfile={(uid) => setSubView({ type: 'profile', userId: uid })}
+          myReaction={myReactions[post.id] || null}
+          comments={mergedCommentsByPost[post.id] || []}
+          onOpenProfile={openProfile}
           onReact={handleReact}
           onEditPost={handleEditPost}
           onDeletePost={handleDeletePost}
@@ -2519,461 +3540,114 @@ function BondhumelaApp() {
           onBlockUser={handleBlockUser}
           onShare={setShareTarget}
           onOpenCommunity={openCommunityDetail}
-        />
-      );
-    }
-
-    if (subView.type === 'group-detail') {
-      return (
-        <CommunitySpaceView
-          mode="group"
-          items={groups}
-          loading={groupsLoading}
-          selectedId={subView.groupId}
-          currentUser={currentUser}
-          isAdmin={isAdmin}
-          posts={posts}
-          usersMap={usersMap}
-          myReactions={myReactions}
-          commentsByPost={mergedCommentsByPost}
-          onSelect={(groupId) => {
-            setActiveTab('groups');
-            setSubView(groupId ? { type: 'group-detail', groupId } : { type: 'tab' });
-          }}
-          onCreate={(payload) => handleCreateCommunity('group', payload)}
-          onUpdate={(comm, payload) => handleUpdateCommunity('group', comm, payload)}
-          onToggleJoin={(comm) => handleToggleJoinCommunity('group', comm)}
-          onDelete={(comm) => handleDeleteCommunity('group', comm)}
-          onCreatePost={(comm, payload) =>
-            handleCreatePost(payload, { id: comm.id, name: comm.name, type: 'group' })
+          moderationRules={
+            post.authorId === currentUser.uid
+              ? creatorSettingsMap[currentUser.uid]?.moderation
+              : undefined
           }
-          onOpenProfile={(uid) => setSubView({ type: 'profile', userId: uid })}
-          onReact={handleReact}
-          onEditPost={handleEditPost}
-          onDeletePost={handleDeletePost}
-          onLoadComments={handleLoadComments}
-          onAddComment={handleAddComment}
-          onEditComment={handleEditComment}
-          onDeleteComment={handleDeleteComment}
-          onReport={setReportTarget}
-          onBlockUser={handleBlockUser}
-          onShare={setShareTarget}
-          onOpenCommunity={openCommunityDetail}
-        />
+          topFanIds={creatorSettingsMap[post.authorId]?.fanTools.topFanIds}
+        />,
       );
-    }
 
-    if (subView.type === 'chat-list' || subView.type === 'chat-room') {
-      return (
-        <ChatView
-          currentUser={currentUser}
-          users={users}
-          blockedIds={blockedIds}
-          selectedOtherUserId={subView.type === 'chat-room' ? subView.otherUserId : null}
-          onSelectThread={(uid) =>
-            uid
-              ? setSubView({ type: 'chat-room', otherUserId: uid })
-              : setSubView({ type: 'chat-list' })
-          }
-          onBack={() => setSubView({ type: 'tab' })}
-        />
-      );
-    }
-
-    if (subView.type === 'search') {
-      return (
-        <SearchView
-          initialQuery={subView.initialQuery}
-          currentUser={currentUser}
-          isAdmin={isAdmin}
-          users={users}
-          posts={posts}
-          usersMap={usersMap}
-          blockedIds={blockedIds}
-          myReactions={myReactions}
-          commentsByPost={mergedCommentsByPost}
-          onBack={() => setSubView({ type: 'tab' })}
-          onOpenProfile={(uid) => setSubView({ type: 'profile', userId: uid })}
-          onOpenChat={(uid) => setSubView({ type: 'chat-room', otherUserId: uid })}
-          onReact={handleReact}
-          onEditPost={handleEditPost}
-          onDeletePost={handleDeletePost}
-          onLoadComments={handleLoadComments}
-          onAddComment={handleAddComment}
-          onEditComment={handleEditComment}
-          onDeleteComment={handleDeleteComment}
-          onReport={setReportTarget}
-          onBlockUser={handleBlockUser}
-          onShare={setShareTarget}
-          onOpenCommunity={openCommunityDetail}
-        />
-      );
-    }
-
-    if (subView.type === 'admin' && isAdmin) {
-      return (
-        <AdminPanel
-          currentUser={currentUser}
-          users={users}
-          posts={posts}
-          shorts={shorts}
-          pages={pages}
-          groups={groups}
-          marketplaceItems={marketplaceItems}
-          ads={ads}
-          adPackages={adPackages}
-          adPackagesLoading={adPackagesLoading}
-          reports={reports}
-          announcements={announcements}
-          paymentConfig={paymentConfig}
-          isSeeded={isSeeded}
-          onBack={() => setSubView({ type: 'tab' })}
-          onSeedSampleData={handleSeedSampleData}
-          onPublishAnnouncement={handlePublishAnnouncement}
-          onDeleteAnnouncement={handleDeleteAnnouncement}
-          onToggleBlockUser={handleAdminToggleBlockUser}
-          onDeleteUser={handleAdminDeleteUser}
-          onDeletePost={handleDeletePost}
-          onDeleteShort={handleDeleteShort}
-          onDeletePage={(page) => handleDeleteCommunity('page', page)}
-          onDeleteGroup={(group) => handleDeleteCommunity('group', group)}
-          onResolveReport={handleResolveReport}
-          onToggleApproveMarketplace={handleAdminToggleApproveMarketplace}
-          onToggleFeatureMarketplace={handleAdminToggleFeatureMarketplace}
-          onDeleteMarketplaceItem={handleDeleteMarketplaceItem}
-          onUpdateAdStatus={handleAdminUpdateAdStatus}
-          onDeleteAd={handleDeleteAd}
-          onSavePaymentConfig={handleAdminSavePaymentConfig}
-          onSaveAdPackage={handleAdminSaveAdPackage}
-          onToggleAdPackageActive={handleAdminToggleAdPackageActive}
-          onDeleteAdPackage={handleAdminDeleteAdPackage}
-          onSeedStarterPackages={handleAdminSeedStarterPackages}
-          onToggleAllowCustomBudget={handleAdminToggleAllowCustomBudget}
-        />
-      );
-    }
-
-    switch (activeTab) {
-      case 'home': {
-        const feedPosts = posts.filter((p) => !p.communityId);
-        const feedNodes: React.ReactNode[] = [];
-        let shortCursor = 0;
-        let adCursor = 0;
-
-        feedPosts.forEach((post, idx) => {
-          feedNodes.push(
-            <PostCard
-              key={post.id}
-              post={post}
-              authorProfile={usersMap[post.authorId]}
-              currentUser={currentUser}
-              isAdmin={isAdmin}
-              myReaction={myReactions[post.id] || null}
-              comments={mergedCommentsByPost[post.id] || []}
-              onOpenProfile={(uid) => setSubView({ type: 'profile', userId: uid })}
-              onReact={handleReact}
-              onEditPost={handleEditPost}
-              onDeletePost={handleDeletePost}
-              onLoadComments={handleLoadComments}
-              onAddComment={handleAddComment}
-              onEditComment={handleEditComment}
-              onDeleteComment={handleDeleteComment}
-              onReport={setReportTarget}
-              onBlockUser={handleBlockUser}
-              onShare={setShareTarget}
-              onOpenCommunity={openCommunityDetail}
-              highlighted={highlightedPostId === post.id}
-            />,
-          );
-
-          // Integrate uploaded Shorts cleanly inside the main Home feed
-          if ((idx + 1) % 2 === 0 && shortCursor < shorts.length) {
-            const short = shorts[shortCursor++];
-            feedNodes.push(
-              <FeedShortCard
-                key={`feed-short-${short.id}`}
-                short={short}
-                liked={Boolean(likedShortIds[short.id])}
-                canDelete={short.authorId === currentUser.uid || isAdmin}
-                onToggleLike={() => handleToggleShortLike(short)}
-                onOpenComments={() => openFeedShortComments(short)}
-                onShare={() => handleShareShort(short)}
-                onDelete={() => handleDeleteShort(short)}
-                onOpenProfile={(uid) => setSubView({ type: 'profile', userId: uid })}
-                onOpenShortsTab={() => navigateTab('shorts')}
-              />,
-            );
-          }
-
-          // Render approved Sponsored Ads inside the main Home feed
-          if ((idx + 1) % 4 === 0 && adCursor < approvedAds.length) {
-            const ad = approvedAds[adCursor++];
-            feedNodes.push(
-              <SponsoredAdCard
-                key={`feed-ad-${ad.id}`}
-                ad={ad}
-                onAdClick={handleClickAd}
-                onOpenProfile={(uid) => setSubView({ type: 'profile', userId: uid })}
-              />,
-            );
-          }
-        });
-
-        // Append any remaining Shorts & Ads so newly uploaded Shorts are always visible in the feed
-        while (shortCursor < shorts.length) {
-          const short = shorts[shortCursor++];
-          feedNodes.push(
-            <FeedShortCard
-              key={`feed-short-${short.id}`}
-              short={short}
-              liked={Boolean(likedShortIds[short.id])}
-              canDelete={short.authorId === currentUser.uid || isAdmin}
-              onToggleLike={() => handleToggleShortLike(short)}
-              onOpenComments={() => openFeedShortComments(short)}
-              onShare={() => handleShareShort(short)}
-              onDelete={() => handleDeleteShort(short)}
-              onOpenProfile={(uid) => setSubView({ type: 'profile', userId: uid })}
-              onOpenShortsTab={() => navigateTab('shorts')}
-            />,
-          );
-        }
-
-        while (adCursor < approvedAds.length) {
-          const ad = approvedAds[adCursor++];
-          feedNodes.push(
-            <SponsoredAdCard
-              key={`feed-ad-${ad.id}`}
-              ad={ad}
-              onAdClick={handleClickAd}
-              onOpenProfile={(uid) => setSubView({ type: 'profile', userId: uid })}
-            />,
-          );
-        }
-
-        return (
-          <div className="space-y-4">
-            {/* Pinned Admin Announcements at top of feed */}
-            {announcements.map((ann) => (
-              <section
-                key={ann.id}
-                className="bg-blue-600 text-white rounded-2xl p-4 sm:p-5 space-y-1.5"
-              >
-                <div className="flex items-center gap-2 text-xs font-semibold text-blue-100">
-                  <Megaphone className="w-4 h-4 shrink-0" />
-                  <span>ঘোষণা · {ann.authorName}</span>
-                </div>
-                <h2 className="font-display text-lg font-bold leading-snug">{ann.title}</h2>
-                <p className="text-sm text-blue-50 leading-relaxed">{ann.body}</p>
-              </section>
-            ))}
-
-            {/* Quick Composer */}
-            <ComposeView
-              currentUser={currentUser}
-              onCreatePost={(payload) => handleCreatePost(payload)}
-              compact
-            />
-
-            {/* News Feed (Posts + Integrated Shorts + Sponsored Ads) */}
-            {feedNodes}
-          </div>
+      if ((idx + 1) % 2 === 0 && shortCursor < shorts.length) {
+        const short = shorts[shortCursor++];
+        feedNodes.push(
+          <FeedShortCard
+            key={`feed-short-${short.id}`}
+            short={short}
+            liked={Boolean(likedShortIds[short.id])}
+            canDelete={short.authorId === currentUser.uid || isAdmin}
+            onToggleLike={() => handleToggleShortLike(short)}
+            onOpenComments={() => openFeedShortComments(short)}
+            onShare={() => handleShareShort(short)}
+            onDelete={() => handleDeleteShort(short)}
+            onOpenProfile={openProfile}
+            onOpenShortsTab={() => navigateTab('shorts')}
+          />,
         );
       }
 
-      case 'friends':
-        return (
-          <FriendsView
-            currentUser={currentUser}
-            users={users}
-            friendships={friendships}
-            blockedIds={blockedIds}
-            onOpenProfile={(uid) => setSubView({ type: 'profile', userId: uid })}
-            onOpenChat={(uid) => setSubView({ type: 'chat-room', otherUserId: uid })}
-            onSendRequest={handleSendFriendRequest}
-            onAcceptRequest={handleAcceptFriendRequest}
-            onRemoveFriendship={handleRemoveFriendship}
-          />
+      if ((idx + 1) % 4 === 0 && adCursor < approvedAds.length) {
+        const ad = approvedAds[adCursor++];
+        feedNodes.push(
+          <SponsoredAdCard
+            key={`feed-ad-${ad.id}`}
+            ad={ad}
+            onAdClick={handleClickAd}
+            onOpenProfile={openProfile}
+          />,
         );
+      }
+    });
 
-      case 'shorts':
-        return (
-          <ShortsView
-            shorts={shorts}
-            loading={shortsLoading}
-            likedShortIds={likedShortIds}
-            commentsByShort={commentsByShort}
-            currentUser={currentUser}
-            isAdmin={isAdmin}
-            onCreateShort={handleCreateShort}
-            onToggleLike={handleToggleShortLike}
-            onLoadComments={handleLoadShortComments}
-            onAddComment={handleAddShortComment}
-            onDeleteShort={handleDeleteShort}
-            onShareShort={handleShareShort}
-            onOpenProfile={(uid) => setSubView({ type: 'profile', userId: uid })}
-          />
-        );
-
-      case 'marketplace':
-        return (
-          <MarketplaceView
-            items={marketplaceItems}
-            loading={marketplaceLoading}
-            currentUser={currentUser}
-            isAdmin={isAdmin}
-            onCreateItem={handleCreateMarketplaceItem}
-            onUpdateItem={handleUpdateMarketplaceItem}
-            onToggleSold={handleToggleMarketplaceSold}
-            onDeleteItem={handleDeleteMarketplaceItem}
-            onMessageSeller={(sellerId) =>
-              setSubView({ type: 'chat-room', otherUserId: sellerId })
-            }
-            onOpenProfile={(uid) => setSubView({ type: 'profile', userId: uid })}
-          />
-        );
-
-      case 'pages':
-        return (
-          <CommunitySpaceView
-            mode="page"
-            items={pages}
-            loading={pagesLoading}
-            selectedId={null}
-            currentUser={currentUser}
-            isAdmin={isAdmin}
-            posts={posts}
-            usersMap={usersMap}
-            myReactions={myReactions}
-            commentsByPost={mergedCommentsByPost}
-            onSelect={(pageId) =>
-              setSubView(pageId ? { type: 'page-detail', pageId } : { type: 'tab' })
-            }
-            onCreate={(payload) => handleCreateCommunity('page', payload)}
-            onUpdate={(comm, payload) => handleUpdateCommunity('page', comm, payload)}
-            onToggleJoin={(comm) => handleToggleJoinCommunity('page', comm)}
-            onDelete={(comm) => handleDeleteCommunity('page', comm)}
-            onCreatePost={(comm, payload) =>
-              handleCreatePost(payload, { id: comm.id, name: comm.name, type: 'page' })
-            }
-            onOpenProfile={(uid) => setSubView({ type: 'profile', userId: uid })}
-            onReact={handleReact}
-            onEditPost={handleEditPost}
-            onDeletePost={handleDeletePost}
-            onLoadComments={handleLoadComments}
-            onAddComment={handleAddComment}
-            onEditComment={handleEditComment}
-            onDeleteComment={handleDeleteComment}
-            onReport={setReportTarget}
-            onBlockUser={handleBlockUser}
-            onShare={setShareTarget}
-            onOpenCommunity={openCommunityDetail}
-          />
-        );
-
-      case 'groups':
-        return (
-          <CommunitySpaceView
-            mode="group"
-            items={groups}
-            loading={groupsLoading}
-            selectedId={null}
-            currentUser={currentUser}
-            isAdmin={isAdmin}
-            posts={posts}
-            usersMap={usersMap}
-            myReactions={myReactions}
-            commentsByPost={mergedCommentsByPost}
-            onSelect={(groupId) =>
-              setSubView(groupId ? { type: 'group-detail', groupId } : { type: 'tab' })
-            }
-            onCreate={(payload) => handleCreateCommunity('group', payload)}
-            onUpdate={(comm, payload) => handleUpdateCommunity('group', comm, payload)}
-            onToggleJoin={(comm) => handleToggleJoinCommunity('group', comm)}
-            onDelete={(comm) => handleDeleteCommunity('group', comm)}
-            onCreatePost={(comm, payload) =>
-              handleCreatePost(payload, { id: comm.id, name: comm.name, type: 'group' })
-            }
-            onOpenProfile={(uid) => setSubView({ type: 'profile', userId: uid })}
-            onReact={handleReact}
-            onEditPost={handleEditPost}
-            onDeletePost={handleDeletePost}
-            onLoadComments={handleLoadComments}
-            onAddComment={handleAddComment}
-            onEditComment={handleEditComment}
-            onDeleteComment={handleDeleteComment}
-            onReport={setReportTarget}
-            onBlockUser={handleBlockUser}
-            onShare={setShareTarget}
-            onOpenCommunity={openCommunityDetail}
-          />
-        );
-
-      case 'ads':
-        return (
-          <AdsManagerView
-            currentUser={currentUser}
-            myAds={ads.filter((a) => a.advertiserId === currentUser.uid)}
-            myPosts={dbPosts.filter((p) => p.authorId === currentUser.uid)}
-            myPages={pages.filter((p) => p.creatorId === currentUser.uid)}
-            myGroups={groups.filter((g) => g.creatorId === currentUser.uid)}
-            myProducts={marketplaceItems.filter((m) => m.sellerId === currentUser.uid)}
-            adPackages={adPackages}
-            adPackagesLoading={adPackagesLoading}
-            paymentConfig={paymentConfig}
-            loading={adsLoading}
-            onCreateAd={handleCreateAd}
-            onDeleteAd={handleDeleteAd}
-          />
-        );
-
-      case 'compose':
-        return (
-          <div className="space-y-4">
-            <div className="bg-white rounded-2xl border border-slate-200/80 p-4">
-              <h2 className="text-lg font-bold text-slate-900">নতুন পোস্ট তৈরি করুন</h2>
-              <p className="text-xs text-slate-500 mt-0.5">
-                আপনার লেখা, পছন্দের ছবি বা ওয়েব লিঙ্ক বন্ধুদের সাথে শেয়ার করুন
-              </p>
-            </div>
-            <ComposeView
-              currentUser={currentUser}
-              onCreatePost={(payload) => handleCreatePost(payload)}
-              onDone={() => navigateTab('home')}
-            />
-          </div>
-        );
-
-      case 'notifications':
-        return (
-          <NotificationsView
-            notifications={notifications}
-            onMarkAllRead={handleMarkAllNotificationsRead}
-            onClickNotification={handleClickNotification}
-          />
-        );
-
-      case 'menu':
-        return (
-          <MenuView
-            currentUser={currentUser}
-            isAdmin={isAdmin}
-            blockedUsers={blockedUsers}
-            onOpenProfile={() => setSubView({ type: 'profile', userId: currentUser.uid })}
-            onOpenPages={() => navigateTab('pages')}
-            onOpenGroups={() => navigateTab('groups')}
-            onOpenMarketplace={() => navigateTab('marketplace')}
-            onOpenAds={() => navigateTab('ads')}
-            onOpenShorts={() => navigateTab('shorts')}
-            onOpenChat={() => setSubView({ type: 'chat-list' })}
-            onOpenSearch={() => setSubView({ type: 'search' })}
-            onOpenAdmin={() => setSubView({ type: 'admin' })}
-            onUnblockUser={handleUnblockUser}
-            onDeleteAccount={handleDeleteAccount}
-            onSignOut={() => signOut(auth)}
-          />
-        );
+    while (shortCursor < shorts.length) {
+      const short = shorts[shortCursor++];
+      feedNodes.push(
+        <FeedShortCard
+          key={`feed-short-${short.id}`}
+          short={short}
+          liked={Boolean(likedShortIds[short.id])}
+          canDelete={short.authorId === currentUser.uid || isAdmin}
+          onToggleLike={() => handleToggleShortLike(short)}
+          onOpenComments={() => openFeedShortComments(short)}
+          onShare={() => handleShareShort(short)}
+          onDelete={() => handleDeleteShort(short)}
+          onOpenProfile={openProfile}
+          onOpenShortsTab={() => navigateTab('shorts')}
+        />,
+      );
     }
+
+    while (adCursor < approvedAds.length) {
+      const ad = approvedAds[adCursor++];
+      feedNodes.push(
+        <SponsoredAdCard
+          key={`feed-ad-${ad.id}`}
+          ad={ad}
+          onAdClick={handleClickAd}
+          onOpenProfile={openProfile}
+        />,
+      );
+    }
+
+    return (
+      <div className="space-y-4">
+        {announcements.map((ann) => (
+          <section
+            key={ann.id}
+            className="bg-blue-600 text-white rounded-2xl p-4 sm:p-5 space-y-1.5"
+          >
+            <div className="flex items-center gap-2 text-xs font-semibold text-blue-100">
+              <Megaphone className="w-4 h-4 shrink-0" />
+              <span>ঘোষণা · {ann.authorName}</span>
+            </div>
+            <h2 className="font-display text-lg font-bold leading-snug">{ann.title}</h2>
+            <p className="text-sm text-blue-50 leading-relaxed">{ann.body}</p>
+          </section>
+        ))}
+
+        <ComposeView
+          currentUser={currentUser}
+          onCreatePost={(payload) => handleCreatePost(payload)}
+          compact
+        />
+
+        {feedNodes}
+      </div>
+    );
   };
+
+  const isRouteActive = (tab: NavTab): boolean => {
+    const pathname = location.pathname;
+    if (tab === 'home') return pathname === '/';
+    if (tab === 'pages') return pathname === '/pages' || pathname.startsWith('/pages/');
+    if (tab === 'groups') return pathname === '/groups' || pathname.startsWith('/groups/');
+    return pathname === TAB_TO_PATH[tab];
+  };
+
+  const isChatRouteActive =
+    location.pathname === '/chat' || location.pathname.startsWith('/chat/');
+  const isAdminRouteActive = location.pathname === '/admin';
 
   const bottomItems: {
     id: NavTab;
@@ -2995,6 +3669,7 @@ function BondhumelaApp() {
     badge?: number;
   }[] = [
     { id: 'home', label: 'হোম', icon: Home },
+    { id: 'creator-dashboard', label: 'ক্রিয়েটর ড্যাশবোর্ড', icon: BarChart3 },
     { id: 'friends', label: 'বন্ধুরা', icon: Users, badge: pendingRequestCount },
     { id: 'shorts', label: 'শর্টস', icon: Film },
     { id: 'marketplace', label: 'মার্কেটপ্লেস', icon: ShoppingBag },
@@ -3011,6 +3686,7 @@ function BondhumelaApp() {
     icon: React.ComponentType<{ className?: string }>;
   }[] = [
     { id: 'home', label: 'হোম', icon: Home },
+    { id: 'creator-dashboard', label: 'ড্যাশবোর্ড', icon: BarChart3 },
     { id: 'shorts', label: 'শর্টস', icon: Film },
     { id: 'marketplace', label: 'মার্কেটপ্লেস', icon: ShoppingBag },
     { id: 'pages', label: 'পেজ', icon: FileText },
@@ -3018,35 +3694,50 @@ function BondhumelaApp() {
     { id: 'ads', label: 'অ্যাডস', icon: Megaphone },
   ];
 
+  const communitySharedProps = {
+    currentUser,
+    isAdmin,
+    posts,
+    usersMap,
+    myReactions,
+    commentsByPost: mergedCommentsByPost,
+    onOpenProfile: openProfile,
+    onReact: handleReact,
+    onEditPost: handleEditPost,
+    onDeletePost: handleDeletePost,
+    onLoadComments: handleLoadComments,
+    onAddComment: handleAddComment,
+    onEditComment: handleEditComment,
+    onDeleteComment: handleDeleteComment,
+    onReport: setReportTarget,
+    onBlockUser: handleBlockUser,
+    onShare: setShareTarget,
+    onOpenCommunity: openCommunityDetail,
+  };
+
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 pb-20 lg:pb-8">
       {/* Compact Sticky Top Bar (48px height on mobile) */}
       <header className="sticky top-0 z-30 h-12 bg-white/95 backdrop-blur-md border-b border-slate-200/80">
         <div className="max-w-7xl mx-auto h-full px-4 flex items-center justify-between gap-4">
-          <button
-            type="button"
-            onClick={() => navigateTab('home')}
-            className="flex items-center gap-2 shrink-0"
-          >
+          <Link to="/" className="flex items-center gap-2 shrink-0">
             <BrandMark className="w-7 h-7" />
             <span className="font-display text-xl font-bold text-blue-700 tracking-tight whitespace-nowrap">
               বন্ধুমেলা
             </span>
-          </button>
+          </Link>
 
           <div className="flex items-center gap-1.5 shrink-0">
-            <button
-              type="button"
-              onClick={() => setSubView({ type: 'search' })}
+            <Link
+              to="/search"
               aria-label="অনুসন্ধান"
               className="min-w-[44px] min-h-[44px] rounded-xl text-slate-600 hover:bg-blue-50 hover:text-blue-700 flex items-center justify-center transition-colors"
             >
               <Search className="w-5 h-5" />
-            </button>
+            </Link>
 
-            <button
-              type="button"
-              onClick={() => navigateTab('notifications')}
+            <Link
+              to="/notifications"
               aria-label="নোটিফিকেশন"
               className="relative min-w-[44px] min-h-[44px] rounded-xl text-slate-600 hover:bg-blue-50 hover:text-blue-700 flex items-center justify-center transition-colors lg:hidden"
             >
@@ -3056,27 +3747,25 @@ function BondhumelaApp() {
                   {toBanglaDigits(unreadNotifCount)}
                 </span>
               )}
-            </button>
+            </Link>
 
-            <button
-              type="button"
-              onClick={() => setSubView({ type: 'chat-list' })}
+            <Link
+              to="/chat"
               aria-label="ব্যক্তিগত বার্তা"
               className="min-w-[44px] min-h-[44px] rounded-xl text-slate-600 hover:bg-blue-50 hover:text-blue-700 flex items-center justify-center transition-colors"
             >
               <MessageCircle className="w-5 h-5" />
-            </button>
+            </Link>
 
             {isAdmin && (
-              <button
-                type="button"
-                onClick={() => setSubView({ type: 'admin' })}
+              <Link
+                to="/admin"
                 aria-label="অ্যাডমিন প্যানেল"
                 className="hidden sm:flex min-h-[38px] px-3 rounded-xl bg-blue-50 text-blue-700 text-xs font-semibold hover:bg-blue-100 items-center gap-1.5 whitespace-nowrap"
               >
                 <Shield className="w-4 h-4" />
                 <span>অ্যাডমিন</span>
-              </button>
+              </Link>
             )}
           </div>
         </div>
@@ -3086,9 +3775,8 @@ function BondhumelaApp() {
       <div className="max-w-7xl mx-auto px-3 sm:px-4 pt-3 sm:pt-4 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Desktop Left Navigation Rail */}
         <aside className="hidden lg:block lg:col-span-3 sticky top-16 space-y-3">
-          <button
-            type="button"
-            onClick={() => setSubView({ type: 'profile', userId: currentUser.uid })}
+          <Link
+            to={getProfilePath(currentUser, users)}
             className="w-full bg-white rounded-2xl border border-slate-200/80 p-3.5 flex items-center gap-3 hover:bg-slate-50 transition-colors text-left"
           >
             <UserAvatar name={currentUser.displayName} photoUrl={currentUser.photoUrl} size="md" />
@@ -3100,20 +3788,16 @@ function BondhumelaApp() {
                 {currentUser.city || 'আমার প্রোফাইল'}
               </p>
             </div>
-          </button>
+          </Link>
 
           <nav className="bg-white rounded-2xl border border-slate-200/80 p-2 space-y-1">
             {desktopRailItems.map((item) => {
               const Icon = item.icon;
-              const isDetailMatch =
-                (item.id === 'pages' && subView.type === 'page-detail') ||
-                (item.id === 'groups' && subView.type === 'group-detail');
-              const isActive = (subView.type === 'tab' && activeTab === item.id) || isDetailMatch;
+              const isActive = isRouteActive(item.id);
               return (
-                <button
+                <Link
                   key={item.id}
-                  type="button"
-                  onClick={() => navigateTab(item.id)}
+                  to={TAB_TO_PATH[item.id]}
                   className={`w-full min-h-[42px] px-3.5 rounded-xl flex items-center justify-between text-sm font-semibold transition-colors ${
                     isActive
                       ? 'bg-blue-50 text-blue-700'
@@ -3129,49 +3813,46 @@ function BondhumelaApp() {
                       {toBanglaDigits(item.badge)}
                     </span>
                   ) : null}
-                </button>
+                </Link>
               );
             })}
 
-            <button
-              type="button"
-              onClick={() => setSubView({ type: 'chat-list' })}
+            <Link
+              to="/chat"
               className={`w-full min-h-[42px] px-3.5 rounded-xl flex items-center gap-3 text-sm font-semibold transition-colors ${
-                subView.type === 'chat-list' || subView.type === 'chat-room'
+                isChatRouteActive
                   ? 'bg-blue-50 text-blue-700'
                   : 'text-slate-700 hover:bg-slate-50'
               }`}
             >
               <MessageCircle className="w-4 h-4" />
               <span>ব্যক্তিগত বার্তা</span>
-            </button>
+            </Link>
 
-            <button
-              type="button"
-              onClick={() => navigateTab('menu')}
+            <Link
+              to="/menu"
               className={`w-full min-h-[42px] px-3.5 rounded-xl flex items-center gap-3 text-sm font-semibold transition-colors ${
-                subView.type === 'tab' && activeTab === 'menu'
+                isRouteActive('menu')
                   ? 'bg-blue-50 text-blue-700'
                   : 'text-slate-700 hover:bg-slate-50'
               }`}
             >
               <Menu className="w-4 h-4" />
               <span>মেনু ও সেটিংস</span>
-            </button>
+            </Link>
 
             {isAdmin && (
-              <button
-                type="button"
-                onClick={() => setSubView({ type: 'admin' })}
+              <Link
+                to="/admin"
                 className={`w-full min-h-[42px] px-3.5 rounded-xl flex items-center gap-3 text-sm font-semibold transition-colors ${
-                  subView.type === 'admin'
+                  isAdminRouteActive
                     ? 'bg-blue-600 text-white'
                     : 'text-blue-700 hover:bg-blue-50'
                 }`}
               >
                 <Shield className="w-4 h-4" />
                 <span>অ্যাডমিন প্যানেল</span>
-              </button>
+              </Link>
             )}
           </nav>
         </aside>
@@ -3182,15 +3863,11 @@ function BondhumelaApp() {
           <div className="lg:hidden flex items-center gap-1.5 overflow-x-auto pb-1">
             {mobileQuickTabs.map((item) => {
               const Icon = item.icon;
-              const isDetailMatch =
-                (item.id === 'pages' && subView.type === 'page-detail') ||
-                (item.id === 'groups' && subView.type === 'group-detail');
-              const isActive = (subView.type === 'tab' && activeTab === item.id) || isDetailMatch;
+              const isActive = isRouteActive(item.id);
               return (
-                <button
+                <Link
                   key={item.id}
-                  type="button"
-                  onClick={() => navigateTab(item.id)}
+                  to={TAB_TO_PATH[item.id]}
                   className={`min-h-[38px] px-3 rounded-xl text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
                     isActive
                       ? 'bg-blue-600 text-white'
@@ -3199,12 +3876,447 @@ function BondhumelaApp() {
                 >
                   <Icon className="w-3.5 h-3.5" />
                   <span>{item.label}</span>
-                </button>
+                </Link>
               );
             })}
           </div>
 
-          {renderMainContent()}
+          <Routes>
+            <Route path="/" element={renderHomeFeed()} />
+
+            <Route
+              path="/profile/:username"
+              element={
+                <ProfileRoute
+                  users={users}
+                  currentUser={currentUser}
+                  isAdmin={isAdmin}
+                  friendships={friendships}
+                  blockedIds={blockedIds}
+                  posts={posts}
+                  usersMap={usersMap}
+                  myReactions={myReactions}
+                  commentsByPost={mergedCommentsByPost}
+                  creatorSettingsMap={creatorSettingsMap}
+                  onBack={handleBackNavigation}
+                  onUpdateProfile={handleUpdateProfile}
+                  onSendRequest={handleSendFriendRequest}
+                  onAcceptRequest={handleAcceptFriendRequest}
+                  onRemoveFriendship={handleRemoveFriendship}
+                  onOpenChat={(uid) => openChat(uid)}
+                  onOpenProfile={openProfile}
+                  onBlockUser={handleBlockUser}
+                  onReport={setReportTarget}
+                  onReact={handleReact}
+                  onEditPost={handleEditPost}
+                  onDeletePost={handleDeletePost}
+                  onLoadComments={handleLoadComments}
+                  onAddComment={handleAddComment}
+                  onEditComment={handleEditComment}
+                  onDeleteComment={handleDeleteComment}
+                  onShare={setShareTarget}
+                  onOpenCommunity={openCommunityDetail}
+                  onOpenCreatorDashboard={() => navigateTab('creator-dashboard')}
+                />
+              }
+            />
+
+            <Route
+              path="/post/:postId"
+              element={
+                <PostDetailsRoute
+                  posts={posts}
+                  myOwnPostsAndDrafts={myOwnPostsAndDrafts}
+                  localSamplePosts={localSamplePosts}
+                  usersMap={usersMap}
+                  blockedIds={blockedIds}
+                  currentUser={currentUser}
+                  isAdmin={isAdmin}
+                  myReactions={myReactions}
+                  commentsByPost={mergedCommentsByPost}
+                  creatorSettingsMap={creatorSettingsMap}
+                  onHydrateReaction={handleHydrateReaction}
+                  onOpenProfile={openProfile}
+                  onReact={handleReact}
+                  onEditPost={handleEditPost}
+                  onDeletePost={handleDeletePost}
+                  onLoadComments={handleLoadComments}
+                  onAddComment={handleAddComment}
+                  onEditComment={handleEditComment}
+                  onDeleteComment={handleDeleteComment}
+                  onReport={setReportTarget}
+                  onBlockUser={handleBlockUser}
+                  onShare={setShareTarget}
+                  onOpenCommunity={openCommunityDetail}
+                />
+              }
+            />
+
+            <Route
+              path="/friends"
+              element={
+                <FriendsView
+                  currentUser={currentUser}
+                  users={users}
+                  friendships={friendships}
+                  blockedIds={blockedIds}
+                  onOpenProfile={openProfile}
+                  onOpenChat={(uid) => openChat(uid)}
+                  onSendRequest={handleSendFriendRequest}
+                  onAcceptRequest={handleAcceptFriendRequest}
+                  onRemoveFriendship={handleRemoveFriendship}
+                />
+              }
+            />
+
+            <Route
+              path="/shorts"
+              element={
+                <ShortsView
+                  shorts={shorts}
+                  loading={shortsLoading}
+                  likedShortIds={likedShortIds}
+                  commentsByShort={commentsByShort}
+                  currentUser={currentUser}
+                  isAdmin={isAdmin}
+                  onCreateShort={handleCreateShort}
+                  onToggleLike={handleToggleShortLike}
+                  onLoadComments={handleLoadShortComments}
+                  onAddComment={handleAddShortComment}
+                  onDeleteShort={handleDeleteShort}
+                  onShareShort={handleShareShort}
+                  onOpenProfile={openProfile}
+                />
+              }
+            />
+
+            <Route
+              path="/marketplace"
+              element={
+                <MarketplaceView
+                  items={marketplaceItems}
+                  loading={marketplaceLoading}
+                  currentUser={currentUser}
+                  isAdmin={isAdmin}
+                  onCreateItem={handleCreateMarketplaceItem}
+                  onUpdateItem={handleUpdateMarketplaceItem}
+                  onToggleSold={handleToggleMarketplaceSold}
+                  onDeleteItem={handleDeleteMarketplaceItem}
+                  onMessageSeller={(sellerId) => openChat(sellerId)}
+                  onOpenProfile={openProfile}
+                />
+              }
+            />
+
+            <Route
+              path="/pages"
+              element={
+                <CommunityRoute
+                  mode="page"
+                  items={pages}
+                  loading={pagesLoading}
+                  {...communitySharedProps}
+                  onSelect={(pageId) =>
+                    navigate(pageId ? `/pages/${encodeURIComponent(pageId)}` : '/pages')
+                  }
+                  onCreate={(payload) => handleCreateCommunity('page', payload)}
+                  onUpdate={(comm, payload) => handleUpdateCommunity('page', comm, payload)}
+                  onToggleJoin={(comm) => handleToggleJoinCommunity('page', comm)}
+                  onDelete={(comm) => handleDeleteCommunity('page', comm)}
+                  onCreatePost={(comm, payload) =>
+                    handleCreatePost(payload, { id: comm.id, name: comm.name, type: 'page' })
+                  }
+                />
+              }
+            />
+
+            <Route
+              path="/pages/:pageId"
+              element={
+                <CommunityRoute
+                  mode="page"
+                  items={pages}
+                  loading={pagesLoading}
+                  {...communitySharedProps}
+                  onSelect={(pageId) =>
+                    navigate(pageId ? `/pages/${encodeURIComponent(pageId)}` : '/pages')
+                  }
+                  onCreate={(payload) => handleCreateCommunity('page', payload)}
+                  onUpdate={(comm, payload) => handleUpdateCommunity('page', comm, payload)}
+                  onToggleJoin={(comm) => handleToggleJoinCommunity('page', comm)}
+                  onDelete={(comm) => handleDeleteCommunity('page', comm)}
+                  onCreatePost={(comm, payload) =>
+                    handleCreatePost(payload, { id: comm.id, name: comm.name, type: 'page' })
+                  }
+                />
+              }
+            />
+
+            <Route
+              path="/groups"
+              element={
+                <CommunityRoute
+                  mode="group"
+                  items={groups}
+                  loading={groupsLoading}
+                  {...communitySharedProps}
+                  onSelect={(groupId) =>
+                    navigate(groupId ? `/groups/${encodeURIComponent(groupId)}` : '/groups')
+                  }
+                  onCreate={(payload) => handleCreateCommunity('group', payload)}
+                  onUpdate={(comm, payload) => handleUpdateCommunity('group', comm, payload)}
+                  onToggleJoin={(comm) => handleToggleJoinCommunity('group', comm)}
+                  onDelete={(comm) => handleDeleteCommunity('group', comm)}
+                  onCreatePost={(comm, payload) =>
+                    handleCreatePost(payload, { id: comm.id, name: comm.name, type: 'group' })
+                  }
+                />
+              }
+            />
+
+            <Route
+              path="/groups/:groupId"
+              element={
+                <CommunityRoute
+                  mode="group"
+                  items={groups}
+                  loading={groupsLoading}
+                  {...communitySharedProps}
+                  onSelect={(groupId) =>
+                    navigate(groupId ? `/groups/${encodeURIComponent(groupId)}` : '/groups')
+                  }
+                  onCreate={(payload) => handleCreateCommunity('group', payload)}
+                  onUpdate={(comm, payload) => handleUpdateCommunity('group', comm, payload)}
+                  onToggleJoin={(comm) => handleToggleJoinCommunity('group', comm)}
+                  onDelete={(comm) => handleDeleteCommunity('group', comm)}
+                  onCreatePost={(comm, payload) =>
+                    handleCreatePost(payload, { id: comm.id, name: comm.name, type: 'group' })
+                  }
+                />
+              }
+            />
+
+            <Route
+              path="/ads"
+              element={
+                <AdsManagerView
+                  currentUser={currentUser}
+                  myAds={ads.filter((a) => a.advertiserId === currentUser.uid)}
+                  myPosts={dbPosts.filter((p) => p.authorId === currentUser.uid)}
+                  myPages={pages.filter((p) => p.creatorId === currentUser.uid)}
+                  myGroups={groups.filter((g) => g.creatorId === currentUser.uid)}
+                  myProducts={marketplaceItems.filter((m) => m.sellerId === currentUser.uid)}
+                  adPackages={adPackages}
+                  adPackagesLoading={adPackagesLoading}
+                  paymentConfig={paymentConfig}
+                  loading={adsLoading}
+                  onCreateAd={handleCreateAd}
+                  onDeleteAd={handleDeleteAd}
+                />
+              }
+            />
+
+            <Route
+              path="/compose"
+              element={
+                <div className="space-y-4">
+                  <div className="bg-white rounded-2xl border border-slate-200/80 p-4">
+                    <h2 className="text-lg font-bold text-slate-900">নতুন পোস্ট তৈরি করুন</h2>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      আপনার লেখা, পছন্দের ছবি বা ওয়েব লিঙ্ক বন্ধুদের সাথে শেয়ার করুন
+                    </p>
+                  </div>
+                  <ComposeView
+                    currentUser={currentUser}
+                    onCreatePost={(payload) => handleCreatePost(payload)}
+                    onDone={() => navigateTab('home')}
+                  />
+                </div>
+              }
+            />
+
+            <Route
+              path="/notifications"
+              element={
+                <NotificationsView
+                  notifications={notifications}
+                  onMarkAllRead={handleMarkAllNotificationsRead}
+                  onClickNotification={handleClickNotification}
+                />
+              }
+            />
+
+            <Route
+              path="/creator-dashboard"
+              element={
+                <CreatorDashboardView
+                  currentUser={currentUser}
+                  users={users}
+                  myPosts={myOwnPostsAndDrafts.filter((p) => p.visibility === 'public')}
+                  myDrafts={myOwnPostsAndDrafts.filter((p) => p.visibility === 'draft')}
+                  myShorts={shorts.filter((s) => s.authorId === currentUser.uid)}
+                  myPages={pages.filter((p) => p.creatorId === currentUser.uid)}
+                  allPages={pages}
+                  allGroups={groups}
+                  friendships={friendships}
+                  myAds={ads.filter((a) => a.advertiserId === currentUser.uid)}
+                  adPackages={adPackages}
+                  paymentConfig={paymentConfig}
+                  creatorSettingsMap={creatorSettingsMap}
+                  sentInvites={sentInvites}
+                  receivedInvites={receivedInvites}
+                  supportTickets={supportTickets.filter((t) => t.userId === currentUser.uid)}
+                  onSaveCreatorSettings={handleSaveCreatorSettings}
+                  onUpdatePageRoles={handleUpdatePageRoles}
+                  onSendInvite={handleSendInvite}
+                  onRespondInvite={handleRespondInvite}
+                  onUpdatePostMeta={handleUpdatePostMeta}
+                  onDeletePost={handleDeletePost}
+                  onDeleteShort={handleDeleteShort}
+                  onSubmitSupportTicket={handleSubmitSupportTicket}
+                  onOpenAdsManager={() => navigateTab('ads')}
+                  onOpenCompose={() => navigateTab('compose')}
+                  onOpenShorts={() => navigateTab('shorts')}
+                  onOpenPages={() => navigateTab('pages')}
+                  onOpenProfile={openProfile}
+                />
+              }
+            />
+
+            <Route
+              path="/menu"
+              element={
+                <MenuView
+                  currentUser={currentUser}
+                  isAdmin={isAdmin}
+                  blockedUsers={blockedUsers}
+                  onOpenProfile={() => openProfile(currentUser.uid)}
+                  onOpenCreatorDashboard={() => navigateTab('creator-dashboard')}
+                  onOpenPages={() => navigateTab('pages')}
+                  onOpenGroups={() => navigateTab('groups')}
+                  onOpenMarketplace={() => navigateTab('marketplace')}
+                  onOpenAds={() => navigateTab('ads')}
+                  onOpenShorts={() => navigateTab('shorts')}
+                  onOpenChat={() => openChat()}
+                  onOpenSearch={() => navigate('/search')}
+                  onOpenAdmin={() => navigate('/admin')}
+                  onUnblockUser={handleUnblockUser}
+                  onDeleteAccount={handleDeleteAccount}
+                  onSignOut={() => signOut(auth)}
+                />
+              }
+            />
+
+            <Route
+              path="/chat"
+              element={
+                <ChatRoute
+                  currentUser={currentUser}
+                  users={users}
+                  blockedIds={blockedIds}
+                  onSelectThread={(uid) => openChat(uid || undefined)}
+                  onBack={() => navigate('/')}
+                />
+              }
+            />
+
+            <Route
+              path="/chat/:otherUserId"
+              element={
+                <ChatRoute
+                  currentUser={currentUser}
+                  users={users}
+                  blockedIds={blockedIds}
+                  onSelectThread={(uid) => openChat(uid || undefined)}
+                  onBack={() => navigate('/')}
+                />
+              }
+            />
+
+            <Route
+              path="/search"
+              element={
+                <SearchView
+                  currentUser={currentUser}
+                  isAdmin={isAdmin}
+                  users={users}
+                  posts={posts}
+                  usersMap={usersMap}
+                  blockedIds={blockedIds}
+                  myReactions={myReactions}
+                  commentsByPost={mergedCommentsByPost}
+                  onBack={handleBackNavigation}
+                  onOpenProfile={openProfile}
+                  onOpenChat={(uid) => openChat(uid)}
+                  onReact={handleReact}
+                  onEditPost={handleEditPost}
+                  onDeletePost={handleDeletePost}
+                  onLoadComments={handleLoadComments}
+                  onAddComment={handleAddComment}
+                  onEditComment={handleEditComment}
+                  onDeleteComment={handleDeleteComment}
+                  onReport={setReportTarget}
+                  onBlockUser={handleBlockUser}
+                  onShare={setShareTarget}
+                  onOpenCommunity={openCommunityDetail}
+                />
+              }
+            />
+
+            <Route
+              path="/admin"
+              element={
+                isAdmin ? (
+                  <AdminPanel
+                    currentUser={currentUser}
+                    users={users}
+                    posts={posts}
+                    shorts={shorts}
+                    pages={pages}
+                    groups={groups}
+                    marketplaceItems={marketplaceItems}
+                    ads={ads}
+                    adPackages={adPackages}
+                    adPackagesLoading={adPackagesLoading}
+                    reports={reports}
+                    announcements={announcements}
+                    paymentConfig={paymentConfig}
+                    isSeeded={isSeeded}
+                    onBack={() => navigate('/')}
+                    onSeedSampleData={handleSeedSampleData}
+                    onPublishAnnouncement={handlePublishAnnouncement}
+                    onDeleteAnnouncement={handleDeleteAnnouncement}
+                    onToggleBlockUser={handleAdminToggleBlockUser}
+                    onDeleteUser={handleAdminDeleteUser}
+                    onDeletePost={handleDeletePost}
+                    onDeleteShort={handleDeleteShort}
+                    onDeletePage={(page) => handleDeleteCommunity('page', page)}
+                    onDeleteGroup={(group) => handleDeleteCommunity('group', group)}
+                    onResolveReport={handleResolveReport}
+                    onToggleApproveMarketplace={handleAdminToggleApproveMarketplace}
+                    onToggleFeatureMarketplace={handleAdminToggleFeatureMarketplace}
+                    onDeleteMarketplaceItem={handleDeleteMarketplaceItem}
+                    onUpdateAdStatus={handleAdminUpdateAdStatus}
+                    onDeleteAd={handleDeleteAd}
+                    onSavePaymentConfig={handleAdminSavePaymentConfig}
+                    onSaveAdPackage={handleAdminSaveAdPackage}
+                    onToggleAdPackageActive={handleAdminToggleAdPackageActive}
+                    onDeleteAdPackage={handleAdminDeleteAdPackage}
+                    onSeedStarterPackages={handleAdminSeedStarterPackages}
+                    onToggleAllowCustomBudget={handleAdminToggleAllowCustomBudget}
+                    supportTickets={supportTickets}
+                    creatorSettingsMap={creatorSettingsMap}
+                    onReplySupportTicket={handleAdminReplyTicket}
+                    onUpdateCreatorStatus={handleAdminUpdateCreatorStatus}
+                  />
+                ) : (
+                  renderHomeFeed()
+                )
+              }
+            />
+
+            <Route path="*" element={renderHomeFeed()} />
+          </Routes>
         </main>
 
         {/* Desktop Right Sidebar: Quick Contacts & Chat */}
@@ -3212,13 +4324,9 @@ function BondhumelaApp() {
           <div className="bg-white rounded-2xl border border-slate-200/80 p-4 space-y-3">
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-bold text-slate-900">সদস্যদের সাথে চ্যাট</h3>
-              <button
-                type="button"
-                onClick={() => setSubView({ type: 'chat-list' })}
-                className="text-xs font-semibold text-blue-600 hover:underline"
-              >
+              <Link to="/chat" className="text-xs font-semibold text-blue-600 hover:underline">
                 সব দেখুন
-              </button>
+              </Link>
             </div>
             <div className="divide-y divide-slate-100">
               {users
@@ -3229,9 +4337,8 @@ function BondhumelaApp() {
                     key={u.uid}
                     className="py-2.5 flex items-center justify-between gap-2"
                   >
-                    <button
-                      type="button"
-                      onClick={() => setSubView({ type: 'profile', userId: u.uid })}
+                    <Link
+                      to={getProfilePath(u, users)}
                       className="flex items-center gap-2.5 min-w-0 text-left hover:text-blue-700"
                     >
                       <UserAvatar name={u.displayName} photoUrl={u.photoUrl} size="sm" />
@@ -3243,15 +4350,14 @@ function BondhumelaApp() {
                           {u.city || 'সদস্য'}
                         </p>
                       </div>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setSubView({ type: 'chat-room', otherUserId: u.uid })}
+                    </Link>
+                    <Link
+                      to={`/chat/${encodeURIComponent(u.uid)}`}
                       aria-label={`${u.displayName}-কে বার্তা পাঠান`}
                       className="min-w-[36px] min-h-[36px] rounded-xl text-blue-600 hover:bg-blue-50 flex items-center justify-center shrink-0"
                     >
                       <MessageCircle className="w-4 h-4" />
-                    </button>
+                    </Link>
                   </div>
                 ))}
             </div>
@@ -3267,12 +4373,11 @@ function BondhumelaApp() {
         <div className="grid grid-cols-5 items-center h-14 max-w-xl mx-auto">
           {bottomItems.map((item) => {
             const Icon = item.icon;
-            const active = subView.type === 'tab' && activeTab === item.id;
+            const active = isRouteActive(item.id);
             return (
-              <button
+              <Link
                 key={item.id}
-                type="button"
-                onClick={() => navigateTab(item.id)}
+                to={TAB_TO_PATH[item.id]}
                 className={`relative h-full min-h-[44px] flex flex-col items-center justify-center gap-0.5 transition-colors ${
                   active ? 'text-blue-600' : 'text-slate-500 hover:text-slate-800'
                 }`}
@@ -3288,7 +4393,7 @@ function BondhumelaApp() {
                 <span className="text-[10px] font-semibold tracking-tight whitespace-nowrap">
                   {item.label}
                 </span>
-              </button>
+              </Link>
             );
           })}
         </div>
@@ -3334,7 +4439,9 @@ function BondhumelaApp() {
 export default function App() {
   return (
     <ErrorBoundary>
-      <BondhumelaApp />
+      <BrowserRouter>
+        <BondhumelaApp />
+      </BrowserRouter>
     </ErrorBoundary>
   );
 }

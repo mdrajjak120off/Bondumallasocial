@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import {
   Ban,
   Check,
@@ -6,16 +7,26 @@ import {
   ExternalLink,
   Flag,
   Globe,
+  Handshake,
   MessageCircle,
   MoreHorizontal,
   Pencil,
   Repeat2,
   Share2,
+  ShieldAlert,
+  Sparkles,
   ThumbsUp,
   Trash2,
   X,
 } from 'lucide-react';
-import { CommentItem, LIMITS, Post, ReactionType, UserProfile } from '../types/social';
+import {
+  CommentItem,
+  LIMITS,
+  ModerationRuleSettings,
+  Post,
+  ReactionType,
+  UserProfile,
+} from '../types/social';
 import {
   detectLinkInfo,
   formatBanglaTime,
@@ -52,6 +63,8 @@ interface PostCardProps {
   onShare: (post: Post) => void;
   onOpenCommunity?: (communityId: string, communityType?: 'page' | 'group') => void;
   highlighted?: boolean;
+  moderationRules?: ModerationRuleSettings;
+  topFanIds?: string[];
 }
 
 export function PostCard({
@@ -74,6 +87,8 @@ export function PostCard({
   onShare,
   onOpenCommunity,
   highlighted = false,
+  moderationRules,
+  topFanIds = [],
 }: PostCardProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -86,6 +101,7 @@ export function PostCard({
   const [editingCommentId, setEditingCommentId] = useState<string | null>(null);
   const [editCommentText, setEditCommentText] = useState('');
   const [imgFailed, setImgFailed] = useState(false);
+  const [showModeratedComments, setShowModeratedComments] = useState(false);
   const [busy, setBusy] = useState(false);
 
   const authorName = authorProfile?.displayName || post.authorName;
@@ -163,7 +179,31 @@ export function PostCard({
     }
   };
 
-  const topLevelComments = comments.filter((c) => !c.parentCommentId);
+  const isCommentFlagged = (textValue: string) => {
+    if (!moderationRules?.enabled) return false;
+    const lower = textValue.toLowerCase();
+    if (
+      moderationRules.blockedWords.some(
+        (w) => w.trim().length > 0 && lower.includes(w.trim().toLowerCase()),
+      )
+    ) {
+      return true;
+    }
+    if (moderationRules.blockLinks && /(https?:\/\/|www\.)/i.test(textValue)) {
+      return true;
+    }
+    if (moderationRules.hideSpam && /(.)\1{4,}/.test(textValue)) {
+      return true;
+    }
+    return false;
+  };
+
+  const allTopLevelComments = comments.filter((c) => !c.parentCommentId);
+  const hiddenModeratedCount = allTopLevelComments.filter((c) => isCommentFlagged(c.text)).length;
+  const topLevelComments = showModeratedComments
+    ? allTopLevelComments
+    : allTopLevelComments.filter((c) => !isCommentFlagged(c.text));
+
   const repliesByParent = comments.reduce<Record<string, CommentItem[]>>((acc, item) => {
     if (item.parentCommentId) {
       if (!acc[item.parentCommentId]) acc[item.parentCommentId] = [];
@@ -211,7 +251,12 @@ export function PostCard({
               )}
             </div>
             <div className="flex items-center gap-1.5 text-xs text-slate-500 flex-wrap">
-              <span>{formatBanglaTime(post.createdAtMs)}</span>
+              <Link
+                to={`/post/${post.id}`}
+                className="hover:text-blue-700 hover:underline transition-colors"
+              >
+                {formatBanglaTime(post.createdAtMs)}
+              </Link>
               {authorProfile?.city && (
                 <>
                   <span aria-hidden="true">·</span>
@@ -237,6 +282,18 @@ export function PostCard({
                   </button>
                 </>
               )}
+              {post.isBranded && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="inline-flex items-center gap-1 font-semibold text-indigo-700">
+                    <Handshake className="w-3 h-3" />
+                    <span>
+                      পেইড পার্টনারশিপ
+                      {post.brandPartnerName ? ` (${post.brandPartnerName})` : ''}
+                    </span>
+                  </span>
+                </>
+              )}
             </div>
           </div>
         </div>
@@ -253,6 +310,14 @@ export function PostCard({
 
           {menuOpen && (
             <div className="absolute right-0 top-11 z-20 w-48 bg-white rounded-2xl border border-slate-200 shadow-lg py-1.5">
+              <Link
+                to={`/post/${post.id}`}
+                onClick={() => setMenuOpen(false)}
+                className="w-full px-3.5 py-2.5 text-left text-sm text-slate-700 hover:bg-slate-50 flex items-center gap-2.5"
+              >
+                <ExternalLink className="w-4 h-4 text-blue-600" />
+                <span>পোস্ট বিস্তারিত দেখুন</span>
+              </Link>
               {isOwner && (
                 <button
                   type="button"
@@ -552,6 +617,23 @@ export function PostCard({
       {/* Comments & Replies */}
       {commentsOpen && (
         <div className="pt-3 border-t border-slate-100 space-y-3">
+          {hiddenModeratedCount > 0 && (
+            <div className="rounded-xl bg-amber-50 border border-amber-200 px-3 py-2 flex items-center justify-between gap-2 text-xs text-amber-800">
+              <span className="inline-flex items-center gap-1.5">
+                <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
+                <span>
+                  মডারেশন অ্যাসিস্ট দ্বারা {toBanglaDigits(hiddenModeratedCount)}টি মন্তব্য লুকানো হয়েছে
+                </span>
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowModeratedComments((prev) => !prev)}
+                className="font-semibold text-blue-700 hover:underline shrink-0"
+              >
+                {showModeratedComments ? 'আবার লুকান' : 'দেখুন'}
+              </button>
+            </div>
+          )}
           {loadingComments ? (
             <p className="text-xs text-slate-500">মন্তব্য লোড হচ্ছে...</p>
           ) : topLevelComments.length === 0 ? (
@@ -562,6 +644,7 @@ export function PostCard({
                 const replies = repliesByParent[comment.id] || [];
                 const canEditC = comment.authorId === currentUser.uid;
                 const canDeleteC = canEditC || isAdmin;
+                const isTopFan = topFanIds.includes(comment.authorId);
 
                 return (
                   <div key={comment.id} className="space-y-2">
@@ -579,13 +662,21 @@ export function PostCard({
                       </button>
                       <div className="flex-1 min-w-0 bg-slate-50 rounded-2xl px-3.5 py-2.5">
                         <div className="flex items-center justify-between gap-2">
-                          <button
-                            type="button"
-                            onClick={() => onOpenProfile(comment.authorId)}
-                            className="text-xs font-semibold text-slate-900 hover:text-blue-700 truncate"
-                          >
-                            {comment.authorName}
-                          </button>
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <button
+                              type="button"
+                              onClick={() => onOpenProfile(comment.authorId)}
+                              className="text-xs font-semibold text-slate-900 hover:text-blue-700 truncate"
+                            >
+                              {comment.authorName}
+                            </button>
+                            {isTopFan && (
+                              <span className="inline-flex items-center gap-0.5 text-[10px] font-bold text-amber-700 shrink-0">
+                                <Sparkles className="w-3 h-3" />
+                                টপ ফ্যান
+                              </span>
+                            )}
+                          </div>
                           <span className="text-[11px] text-slate-400 shrink-0">
                             {formatBanglaTime(comment.createdAtMs)}
                           </span>

@@ -91,7 +91,7 @@ export function ShareModal({
           <div className="min-w-0">
             <p className="text-sm font-semibold text-slate-900">সরাসরি লিঙ্ক কপি করুন</p>
             <p className="text-xs text-slate-500 truncate mt-0.5">
-              {`${window.location.origin}/?post=${post.id}`}
+              {`${window.location.origin}/post/${post.id}`}
             </p>
           </div>
           <button

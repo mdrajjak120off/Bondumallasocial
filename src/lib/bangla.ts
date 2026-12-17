@@ -1,4 +1,4 @@
-import { LIMITS, ReactionType } from '../types/social';
+import { LIMITS, ReactionType, UserProfile } from '../types/social';
 
 const BANGLA_DIGITS = ['০', '১', '২', '৩', '৪', '৫', '৬', '৭', '৮', '৯'];
 
@@ -220,3 +220,70 @@ export function detectLinkInfo(rawUrl: string): {
   }
 }
 
+export function extractAsciiSlugCandidate(user: Pick<UserProfile, 'displayName' | 'nameLower'>): string {
+  const source = (user.nameLower || user.displayName || '').toLowerCase();
+  const asciiTokens = source.match(/[a-z0-9]+/g);
+  if (!asciiTokens || asciiTokens.length === 0) return '';
+  return asciiTokens.join('-').slice(0, 48);
+}
+
+export function getProfileSlug(
+  user: Pick<UserProfile, 'uid' | 'displayName' | 'nameLower'>,
+  allUsers: Pick<UserProfile, 'uid' | 'displayName' | 'nameLower'>[] = [],
+): string {
+  const candidate = extractAsciiSlugCandidate(user);
+  if (!candidate || candidate === 'user' || candidate === 'sample') {
+    return user.uid;
+  }
+  if (allUsers.length === 0) return candidate;
+  const matches = allUsers.filter((u) => extractAsciiSlugCandidate(u) === candidate);
+  return matches.length === 1 ? candidate : user.uid;
+}
+
+export function getProfilePath(
+  userOrUid: Pick<UserProfile, 'uid' | 'displayName' | 'nameLower'> | string,
+  allUsers: Pick<UserProfile, 'uid' | 'displayName' | 'nameLower'>[] = [],
+): string {
+  if (typeof userOrUid === 'string') {
+    const found = allUsers.find((u) => u.uid === userOrUid);
+    if (found) {
+      return `/profile/${encodeURIComponent(getProfileSlug(found, allUsers))}`;
+    }
+    return `/profile/${encodeURIComponent(userOrUid)}`;
+  }
+  return `/profile/${encodeURIComponent(getProfileSlug(userOrUid, allUsers))}`;
+}
+
+export function resolveProfileByParam(
+  rawParam: string | undefined,
+  allUsers: UserProfile[],
+): UserProfile | null {
+  if (!rawParam) return null;
+  let decoded = rawParam;
+  try {
+    decoded = decodeURIComponent(rawParam);
+  } catch {
+    decoded = rawParam;
+  }
+  const clean = decoded.trim();
+  if (!clean) return null;
+  const lower = clean.toLowerCase();
+
+  const byUid = allUsers.find((u) => u.uid === clean);
+  if (byUid) return byUid;
+
+  const bySlug = allUsers.find((u) => getProfileSlug(u, allUsers).toLowerCase() === lower);
+  if (bySlug) return bySlug;
+
+  const byCandidate = allUsers.find((u) => extractAsciiSlugCandidate(u) === lower);
+  if (byCandidate) return byCandidate;
+
+  const byToken = allUsers.find((u) => {
+    const tokens: string[] = (u.nameLower || '').toLowerCase().match(/[a-z0-9]+/g) || [];
+    return tokens.includes(lower);
+  });
+  if (byToken) return byToken;
+
+  const byDisplay = allUsers.find((u) => u.displayName.trim().toLowerCase() === lower);
+  return byDisplay || null;
+}
