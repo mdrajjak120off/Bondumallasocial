@@ -1,0 +1,782 @@
+import React, { useMemo, useRef, useState } from 'react';
+import {
+  Camera,
+  CheckCircle2,
+  MapPin,
+  MessageCircle,
+  Pencil,
+  Phone,
+  Plus,
+  Search,
+  ShoppingBag,
+  Sparkles,
+  Trash2,
+  X,
+} from 'lucide-react';
+import {
+  LIMITS,
+  MARKETPLACE_CATEGORIES,
+  MarketplaceCategory,
+  MarketplaceItem,
+  UserProfile,
+} from '../types/social';
+import {
+  compressImageToDataUrl,
+  formatBanglaTime,
+  toBanglaDigits,
+  toSafeHttpUrl,
+} from '../lib/bangla';
+import { UserAvatar } from './Avatar';
+
+export interface MarketplaceFormPayload {
+  title: string;
+  price: number;
+  category: MarketplaceCategory;
+  condition: 'new' | 'used';
+  location: string;
+  description: string;
+  contactPhone: string;
+  images: string[];
+}
+
+interface MarketplaceViewProps {
+  items: MarketplaceItem[];
+  loading: boolean;
+  currentUser: UserProfile;
+  isAdmin: boolean;
+  onCreateItem: (payload: MarketplaceFormPayload) => Promise<void>;
+  onUpdateItem: (item: MarketplaceItem, payload: MarketplaceFormPayload) => Promise<void>;
+  onToggleSold: (item: MarketplaceItem) => Promise<void>;
+  onDeleteItem: (item: MarketplaceItem) => Promise<void>;
+  onMessageSeller: (sellerId: string) => void;
+  onOpenProfile: (uid: string) => void;
+}
+
+function formatBdt(price: number): string {
+  return `৳ ${toBanglaDigits(Math.max(0, Math.round(price)).toLocaleString('en-US'))}`;
+}
+
+export function MarketplaceView({
+  items,
+  loading,
+  currentUser,
+  isAdmin,
+  onCreateItem,
+  onUpdateItem,
+  onToggleSold,
+  onDeleteItem,
+  onMessageSeller,
+  onOpenProfile,
+}: MarketplaceViewProps) {
+  const [selectedCategory, setSelectedCategory] = useState<'সব' | MarketplaceCategory>('সব');
+  const [searchText, setSearchText] = useState('');
+  const [detailItem, setDetailItem] = useState<MarketplaceItem | null>(null);
+  const [activeImageIdx, setActiveImageIdx] = useState(0);
+
+  // Create / Edit modal state
+  const [modalMode, setModalMode] = useState<'create' | 'edit' | null>(null);
+  const [editingItem, setEditingItem] = useState<MarketplaceItem | null>(null);
+  const [title, setTitle] = useState('');
+  const [priceStr, setPriceStr] = useState('');
+  const [category, setCategory] = useState<MarketplaceCategory>(MARKETPLACE_CATEGORIES[0]);
+  const [condition, setCondition] = useState<'new' | 'used'>('new');
+  const [location, setLocation] = useState('');
+  const [contactPhone, setContactPhone] = useState('');
+  const [description, setDescription] = useState('');
+  const [images, setImages] = useState<string[]>([]);
+  const [imageUrlInput, setImageUrlInput] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [formError, setFormError] = useState('');
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  const visibleItems = useMemo(() => {
+    const q = searchText.trim().toLowerCase();
+    return items.filter((item) => {
+      if (!item.isApproved && item.sellerId !== currentUser.uid && !isAdmin) {
+        return false;
+      }
+      if (selectedCategory !== 'সব' && item.category !== selectedCategory) {
+        return false;
+      }
+      if (q) {
+        const hay = `${item.title} ${item.location} ${item.category} ${item.description}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [items, selectedCategory, searchText, currentUser.uid, isAdmin]);
+
+  const openCreateModal = () => {
+    setEditingItem(null);
+    setTitle('');
+    setPriceStr('');
+    setCategory(MARKETPLACE_CATEGORIES[0]);
+    setCondition('new');
+    setLocation(currentUser.city || '');
+    setContactPhone('');
+    setDescription('');
+    setImages([]);
+    setImageUrlInput('');
+    setFormError('');
+    setModalMode('create');
+  };
+
+  const openEditModal = (item: MarketplaceItem) => {
+    setEditingItem(item);
+    setTitle(item.title);
+    setPriceStr(String(item.price));
+    setCategory(item.category);
+    setCondition(item.condition);
+    setLocation(item.location);
+    setContactPhone(item.contactPhone);
+    setDescription(item.description);
+    setImages(item.images || []);
+    setImageUrlInput('');
+    setFormError('');
+    setModalMode('edit');
+  };
+
+  const handleFilePick = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (images.length >= 4) {
+      setFormError('সর্বোচ্চ ৪টি ছবি যুক্ত করা যাবে।');
+      return;
+    }
+    setFormError('');
+    try {
+      const compressed = await compressImageToDataUrl(file, 720, 0.6);
+      setImages((prev) => [...prev.slice(0, 3), compressed]);
+    } catch (err: unknown) {
+      setFormError(err instanceof Error ? err.message : 'ছবি যুক্ত করা যায়নি।');
+    } finally {
+      if (fileRef.current) fileRef.current.value = '';
+    }
+  };
+
+  const handleAddImageUrl = () => {
+    if (images.length >= 4) {
+      setFormError('সর্বোচ্চ ৪টি ছবি যুক্ত করা যাবে।');
+      return;
+    }
+    const safe = toSafeHttpUrl(imageUrlInput);
+    if (!safe) {
+      setFormError('সঠিক ছবির ওয়েব লিঙ্ক দিন (https://...)।');
+      return;
+    }
+    setFormError('');
+    setImages((prev) => [...prev.slice(0, 3), safe.slice(0, LIMITS.PHOTO_MAX)]);
+    setImageUrlInput('');
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanTitle = title.trim().slice(0, LIMITS.PRODUCT_TITLE_MAX);
+    const parsedPrice = Number(priceStr.replace(/[^\d.]/g, ''));
+    const cleanLocation = location.trim().slice(0, LIMITS.PRODUCT_LOCATION_MAX);
+    const cleanPhone = contactPhone.trim().slice(0, LIMITS.PRODUCT_PHONE_MAX);
+    const cleanDesc = description.trim().slice(0, LIMITS.PRODUCT_DESC_MAX);
+
+    if (!cleanTitle) {
+      setFormError('পণ্যের শিরোনাম লিখুন।');
+      return;
+    }
+    if (!Number.isFinite(parsedPrice) || parsedPrice < 0) {
+      setFormError('সঠিক মূল্য (৳ টাকা) লিখুন।');
+      return;
+    }
+    if (!cleanLocation) {
+      setFormError('এলাকা বা জেলার নাম লিখুন।');
+      return;
+    }
+    if (!cleanPhone) {
+      setFormError('যোগাযোগের ফোন নম্বর বা মাধ্যম লিখুন।');
+      return;
+    }
+
+    setFormError('');
+    setSubmitting(true);
+    try {
+      const payload: MarketplaceFormPayload = {
+        title: cleanTitle,
+        price: Math.round(parsedPrice),
+        category,
+        condition,
+        location: cleanLocation,
+        description: cleanDesc,
+        contactPhone: cleanPhone,
+        images: images.slice(0, 4),
+      };
+      if (modalMode === 'edit' && editingItem) {
+        await onUpdateItem(editingItem, payload);
+        if (detailItem?.id === editingItem.id) {
+          setDetailItem({ ...editingItem, ...payload });
+        }
+      } else {
+        await onCreateItem(payload);
+      }
+      setModalMode(null);
+      setEditingItem(null);
+    } catch (err: unknown) {
+      setFormError(err instanceof Error ? err.message : 'সংরক্ষণ করা যায়নি।');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <div className="space-y-4">
+      {/* Header & Search */}
+      <div className="bg-white rounded-2xl border border-slate-200/80 p-4 sm:p-5 space-y-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h1 className="font-display text-xl font-bold text-slate-900">মার্কেটপ্লেস</h1>
+            <p className="text-xs text-slate-500 mt-0.5">
+              সকল বিভাগের পণ্য কিনুন, বিক্রি করুন অথবা সরাসরি বিক্রেতার সাথে কথা বলুন
+            </p>
+          </div>
+          {!currentUser.isBlocked && (
+            <button
+              type="button"
+              onClick={openCreateModal}
+              className="min-h-[44px] px-4 rounded-xl bg-blue-600 text-white text-sm font-semibold hover:bg-blue-700 flex items-center gap-1.5 whitespace-nowrap"
+            >
+              <Plus className="w-4 h-4" />
+              <span>পণ্য বিক্রি করুন</span>
+            </button>
+          )}
+        </div>
+
+        <div className="relative">
+          <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+          <input
+            type="search"
+            value={searchText}
+            onChange={(e) => setSearchText(e.target.value)}
+            placeholder="পণ্যের নাম, বিবরণ বা এলাকা (যেমন: ঢাকা, চট্টগ্রাম) লিখে খুঁজুন..."
+            className="w-full min-h-[44px] rounded-xl bg-slate-50 border border-slate-200 pl-10 pr-4 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+          />
+        </div>
+
+        {/* Category Filter Tabs */}
+        <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+          {(['সব', ...MARKETPLACE_CATEGORIES] as const).map((cat) => (
+            <button
+              key={cat}
+              type="button"
+              onClick={() => setSelectedCategory(cat)}
+              className={`min-h-[38px] px-3.5 rounded-xl text-xs font-semibold whitespace-nowrap transition-colors ${
+                selectedCategory === cat
+                  ? 'bg-blue-600 text-white'
+                  : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+              }`}
+            >
+              {cat}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* Product Grid */}
+      {loading ? (
+        <div className="bg-white rounded-2xl border border-slate-200/80 p-8 text-center text-sm text-slate-500">
+          মার্কেটপ্লেস পণ্য লোড হচ্ছে...
+        </div>
+      ) : visibleItems.length === 0 ? (
+        <div className="bg-white rounded-2xl border border-slate-200/80 p-8 text-center space-y-2">
+          <ShoppingBag className="w-9 h-9 text-blue-400 mx-auto" />
+          <p className="text-sm font-semibold text-slate-800">কোনো পণ্য পাওয়া যায়নি।</p>
+          <p className="text-xs text-slate-500">
+            &ldquo;পণ্য বিক্রি করুন&rdquo; বাটনে ক্লিক করে আপনার প্রথম বিজ্ঞাপন দিন!
+          </p>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          {visibleItems.map((item) => {
+            const firstImg = item.images?.[0] || '';
+            const safeImg = firstImg
+              ? firstImg.startsWith('data:')
+                ? firstImg
+                : toSafeHttpUrl(firstImg)
+              : '';
+            return (
+              <article
+                key={item.id}
+                className="bg-white rounded-2xl border border-slate-200/80 overflow-hidden flex flex-col hover:border-blue-300 transition-colors"
+              >
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDetailItem(item);
+                    setActiveImageIdx(0);
+                  }}
+                  className="text-left group block flex-1"
+                >
+                  <div className="aspect-[4/3] bg-slate-100 relative overflow-hidden">
+                    {safeImg ? (
+                      <img
+                        src={safeImg}
+                        alt={item.title}
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                      />
+                    ) : (
+                      <div className="w-full h-full flex flex-col items-center justify-center text-slate-400 gap-1.5">
+                        <ShoppingBag className="w-8 h-8" />
+                        <span className="text-xs">কোনো ছবি নেই</span>
+                      </div>
+                    )}
+                    {item.status === 'sold' && (
+                      <div className="absolute inset-0 bg-slate-900/55 flex items-center justify-center">
+                        <span className="text-sm font-bold text-white tracking-wide">
+                          বিক্রিত হয়েছে
+                        </span>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="p-4 space-y-1.5">
+                    <div className="flex items-center justify-between gap-2 text-[11px] font-semibold">
+                      <span className="text-blue-700 truncate">
+                        {item.category} · {item.condition === 'new' ? 'নতুন' : 'ব্যবহৃত'}
+                      </span>
+                      {item.isFeatured && (
+                        <span className="text-amber-600 inline-flex items-center gap-0.5 shrink-0">
+                          <Sparkles className="w-3 h-3" />
+                          ফিচার্ড
+                        </span>
+                      )}
+                    </div>
+
+                    <p className="text-lg font-bold text-slate-900 tabular-nums">
+                      {formatBdt(item.price)}
+                    </p>
+                    <h3 className="text-sm font-semibold text-slate-800 line-clamp-2 group-hover:text-blue-700">
+                      {item.title}
+                    </h3>
+
+                    <div className="flex items-center gap-1 text-xs text-slate-500 pt-0.5">
+                      <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                      <span className="truncate">{item.location}</span>
+                    </div>
+
+                    {!item.isApproved && (
+                      <p className="text-[11px] font-semibold text-amber-700 pt-0.5">
+                        অ্যাডমিন অনুমোদনের অপেক্ষায়
+                      </p>
+                    )}
+                  </div>
+                </button>
+              </article>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Product Detail Modal */}
+      {detailItem && (
+        <div className="fixed inset-0 z-50 bg-slate-900/55 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <div className="w-full sm:max-w-xl bg-white rounded-t-3xl sm:rounded-3xl border border-slate-200 overflow-hidden max-h-[92vh] flex flex-col">
+            <div className="px-5 py-3.5 border-b border-slate-100 flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <p className="text-xs font-semibold text-blue-700">
+                  {detailItem.category} · {detailItem.condition === 'new' ? 'নতুন' : 'ব্যবহৃত'}
+                </p>
+                <h2 className="text-base font-bold text-slate-900 truncate">{detailItem.title}</h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDetailItem(null)}
+                aria-label="বন্ধ করুন"
+                className="min-w-[40px] min-h-[40px] rounded-xl text-slate-500 hover:bg-slate-100 flex items-center justify-center shrink-0"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="overflow-y-auto p-5 space-y-4">
+              {/* Image Gallery */}
+              {detailItem.images.length > 0 ? (
+                <div className="space-y-2">
+                  <div className="aspect-[4/3] rounded-2xl overflow-hidden bg-slate-100 border border-slate-200/60">
+                    <img
+                      src={detailItem.images[activeImageIdx] || detailItem.images[0]}
+                      alt={detailItem.title}
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover"
+                    />
+                  </div>
+                  {detailItem.images.length > 1 && (
+                    <div className="flex items-center gap-2 overflow-x-auto">
+                      {detailItem.images.map((img, idx) => (
+                        <button
+                          key={idx}
+                          type="button"
+                          onClick={() => setActiveImageIdx(idx)}
+                          className={`w-16 h-14 rounded-xl overflow-hidden border-2 shrink-0 ${
+                            activeImageIdx === idx ? 'border-blue-600' : 'border-transparent'
+                          }`}
+                        >
+                          <img
+                            src={img}
+                            alt={`ছবি ${idx + 1}`}
+                            referrerPolicy="no-referrer"
+                            className="w-full h-full object-cover"
+                          />
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="h-40 rounded-2xl bg-slate-100 flex flex-col items-center justify-center text-slate-400">
+                  <ShoppingBag className="w-9 h-9" />
+                  <span className="text-xs mt-1">ছবি যুক্ত করা হয়নি</span>
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <p className="text-2xl font-bold text-slate-900 tabular-nums">
+                  {formatBdt(detailItem.price)}
+                </p>
+                <span className="text-xs font-semibold text-slate-500">
+                  {detailItem.status === 'sold' ? 'বিক্রিত' : 'বিক্রয়ের জন্য উপলব্ধ'} ·{' '}
+                  {formatBanglaTime(detailItem.createdAtMs)}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-sm">
+                <div className="rounded-xl bg-slate-50 p-3 flex items-center gap-2 text-slate-700">
+                  <MapPin className="w-4 h-4 text-blue-600 shrink-0" />
+                  <span className="truncate">{detailItem.location}</span>
+                </div>
+                <div className="rounded-xl bg-slate-50 p-3 flex items-center gap-2 text-slate-700 tabular-nums">
+                  <Phone className="w-4 h-4 text-blue-600 shrink-0" />
+                  <span className="truncate">{detailItem.contactPhone}</span>
+                </div>
+              </div>
+
+              {detailItem.description && (
+                <div className="space-y-1">
+                  <h3 className="text-xs font-bold text-slate-500 uppercase tracking-wide">
+                    বিস্তারিত বিবরণ
+                  </h3>
+                  <p className="text-sm text-slate-700 leading-relaxed whitespace-pre-line">
+                    {detailItem.description}
+                  </p>
+                </div>
+              )}
+
+              {/* Seller Info */}
+              <div className="pt-3 border-t border-slate-100 flex items-center justify-between gap-3">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDetailItem(null);
+                    onOpenProfile(detailItem.sellerId);
+                  }}
+                  className="flex items-center gap-2.5 text-left min-w-0 hover:text-blue-700"
+                >
+                  <UserAvatar
+                    name={detailItem.sellerName}
+                    photoUrl={detailItem.sellerPhoto}
+                    size="md"
+                  />
+                  <div className="min-w-0">
+                    <p className="text-sm font-bold text-slate-900 truncate">
+                      {detailItem.sellerName}
+                    </p>
+                    <p className="text-xs text-slate-500">বিক্রেতার প্রোফাইল দেখুন</p>
+                  </div>
+                </button>
+              </div>
+            </div>
+
+            {/* Footer Action Buttons */}
+            <div className="p-4 border-t border-slate-100 bg-slate-50/70 flex flex-wrap items-center gap-2">
+              {detailItem.sellerId !== currentUser.uid && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDetailItem(null);
+                    onMessageSeller(detailItem.sellerId);
+                  }}
+                  className="flex-1 min-h-[44px] px-4 rounded-xl bg-blue-600 text-white text-sm font-semibold hover:bg-blue-700 flex items-center justify-center gap-2"
+                >
+                  <MessageCircle className="w-4 h-4" />
+                  <span>বিক্রেতাকে মেসেজ করুন</span>
+                </button>
+              )}
+
+              {detailItem.sellerId === currentUser.uid && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const target = detailItem;
+                      setDetailItem(null);
+                      openEditModal(target);
+                    }}
+                    className="min-h-[44px] px-3.5 rounded-xl bg-blue-50 text-blue-700 text-xs sm:text-sm font-semibold hover:bg-blue-100 flex items-center gap-1.5"
+                  >
+                    <Pencil className="w-4 h-4" />
+                    <span>এডিট</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await onToggleSold(detailItem);
+                      setDetailItem((prev) =>
+                        prev
+                          ? { ...prev, status: prev.status === 'sold' ? 'active' : 'sold' }
+                          : null,
+                      );
+                    }}
+                    className="flex-1 min-h-[44px] px-3.5 rounded-xl bg-slate-900 text-white text-xs sm:text-sm font-semibold hover:bg-slate-800 flex items-center justify-center gap-1.5"
+                  >
+                    <CheckCircle2 className="w-4 h-4" />
+                    <span>
+                      {detailItem.status === 'sold' ? 'আবার সক্রিয় করুন' : 'বিক্রিত চিহ্নিত করুন'}
+                    </span>
+                  </button>
+                </>
+              )}
+
+              {(detailItem.sellerId === currentUser.uid || isAdmin) && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const target = detailItem;
+                    setDetailItem(null);
+                    await onDeleteItem(target);
+                  }}
+                  aria-label="পণ্য মুছুন"
+                  className="min-w-[44px] min-h-[44px] rounded-xl bg-rose-50 text-rose-600 hover:bg-rose-100 flex items-center justify-center"
+                >
+                  <Trash2 className="w-4 h-4" />
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Create / Edit Product Modal */}
+      {modalMode && (
+        <div className="fixed inset-0 z-50 bg-slate-900/55 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <form
+            onSubmit={handleSubmit}
+            className="w-full sm:max-w-lg bg-white rounded-t-3xl sm:rounded-3xl border border-slate-200 p-5 sm:p-6 space-y-4 max-h-[92vh] overflow-y-auto"
+          >
+            <div className="flex items-center justify-between">
+              <h2 className="text-lg font-bold text-slate-900">
+                {modalMode === 'edit' ? 'পণ্যের তথ্য এডিট করুন' : 'বিক্রয়ের জন্য পণ্য যুক্ত করুন'}
+              </h2>
+              <button
+                type="button"
+                onClick={() => setModalMode(null)}
+                aria-label="বন্ধ করুন"
+                className="min-w-[40px] min-h-[40px] rounded-xl text-slate-500 hover:bg-slate-100 flex items-center justify-center"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="space-y-3">
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  পণ্যের শিরোনাম *
+                </label>
+                <input
+                  type="text"
+                  value={title}
+                  onChange={(e) => setTitle(e.target.value)}
+                  maxLength={LIMITS.PRODUCT_TITLE_MAX}
+                  placeholder="যেমন: স্যামসাং গ্যালাক্সি এ৫৪ (১২৮ জিবি)"
+                  className="w-full min-h-[44px] rounded-xl border border-slate-200 bg-slate-50 px-3.5 text-sm text-slate-900"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    মূল্য (BDT ৳) *
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={priceStr}
+                    onChange={(e) => setPriceStr(e.target.value)}
+                    placeholder="যেমন: ১২৫০০"
+                    className="w-full min-h-[44px] rounded-xl border border-slate-200 bg-slate-50 px-3.5 text-sm text-slate-900 tabular-nums"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">অবস্থা</label>
+                  <select
+                    value={condition}
+                    onChange={(e) => setCondition(e.target.value === 'used' ? 'used' : 'new')}
+                    className="w-full min-h-[44px] rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900"
+                  >
+                    <option value="new">নতুন (New)</option>
+                    <option value="used">ব্যবহৃত (Used)</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">ক্যাটাগরি</label>
+                  <select
+                    value={category}
+                    onChange={(e) => setCategory(e.target.value as MarketplaceCategory)}
+                    className="w-full min-h-[44px] rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900"
+                  >
+                    {MARKETPLACE_CATEGORIES.map((cat) => (
+                      <option key={cat} value={cat}>
+                        {cat}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    বিভাগ / জেলা *
+                  </label>
+                  <input
+                    type="text"
+                    value={location}
+                    onChange={(e) => setLocation(e.target.value)}
+                    maxLength={LIMITS.PRODUCT_LOCATION_MAX}
+                    placeholder="যেমন: মিরপুর, ঢাকা"
+                    className="w-full min-h-[44px] rounded-xl border border-slate-200 bg-slate-50 px-3.5 text-sm text-slate-900"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  যোগাযোগের ফোন নম্বর *
+                </label>
+                <input
+                  type="text"
+                  value={contactPhone}
+                  onChange={(e) => setContactPhone(e.target.value)}
+                  maxLength={LIMITS.PRODUCT_PHONE_MAX}
+                  placeholder="যেমন: ০১৭XXXXXXXX"
+                  className="w-full min-h-[44px] rounded-xl border border-slate-200 bg-slate-50 px-3.5 text-sm text-slate-900"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  বিস্তারিত বিবরণ
+                </label>
+                <textarea
+                  value={description}
+                  onChange={(e) => setDescription(e.target.value)}
+                  maxLength={LIMITS.PRODUCT_DESC_MAX}
+                  rows={3}
+                  placeholder="পণ্যের গুণগত মান, ওয়ারেন্টি ও ডেলিভারি সম্পর্কে লিখুন..."
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm text-slate-900"
+                />
+              </div>
+
+              {/* Images (up to 4) */}
+              <div className="space-y-2">
+                <label className="block text-xs font-medium text-slate-700">
+                  পণ্যের ছবি (সর্বোচ্চ ৪টি)
+                </label>
+                <input
+                  ref={fileRef}
+                  type="file"
+                  accept="image/*"
+                  onChange={handleFilePick}
+                  className="hidden"
+                />
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={images.length >= 4}
+                    onClick={() => fileRef.current?.click()}
+                    className="min-h-[40px] px-3.5 rounded-xl bg-blue-50 text-blue-700 text-xs font-semibold hover:bg-blue-100 flex items-center gap-1.5 disabled:opacity-50"
+                  >
+                    <Camera className="w-4 h-4" />
+                    <span>ছবি আপলোড</span>
+                  </button>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <input
+                    type="url"
+                    value={imageUrlInput}
+                    onChange={(e) => setImageUrlInput(e.target.value)}
+                    placeholder="অথবা ছবির লিঙ্ক পেস্ট করে যুক্ত করুন (https://...)"
+                    className="flex-1 min-h-[40px] rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs text-slate-900"
+                  />
+                  <button
+                    type="button"
+                    disabled={!imageUrlInput.trim() || images.length >= 4}
+                    onClick={handleAddImageUrl}
+                    className="min-h-[40px] px-3 rounded-xl bg-slate-100 text-slate-700 text-xs font-semibold hover:bg-slate-200 disabled:opacity-50"
+                  >
+                    যুক্ত করুন
+                  </button>
+                </div>
+
+                {images.length > 0 && (
+                  <div className="grid grid-cols-4 gap-2 pt-1">
+                    {images.map((img, idx) => (
+                      <div
+                        key={idx}
+                        className="relative aspect-square rounded-xl overflow-hidden border border-slate-200 bg-slate-100"
+                      >
+                        <img src={img} alt="" className="w-full h-full object-cover" />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setImages((prev) => prev.filter((_, i) => i !== idx))
+                          }
+                          aria-label="ছবি সরান"
+                          className="absolute top-1 right-1 w-6 h-6 rounded-full bg-slate-900/70 text-white flex items-center justify-center"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {formError && <p className="text-xs text-rose-600 font-medium">{formError}</p>}
+
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={() => setModalMode(null)}
+                className="min-h-[44px] px-4 rounded-xl bg-slate-100 text-slate-700 text-sm font-medium"
+              >
+                বাতিল
+              </button>
+              <button
+                type="submit"
+                disabled={submitting}
+                className="min-h-[44px] px-5 rounded-xl bg-blue-600 text-white text-sm font-semibold hover:bg-blue-700 disabled:opacity-50"
+              >
+                {submitting
+                  ? 'সংরক্ষণ হচ্ছে...'
+                  : modalMode === 'edit'
+                    ? 'আপডেট করুন'
+                    : 'বিজ্ঞাপন প্রকাশ করুন'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+    </div>
+  );
+}

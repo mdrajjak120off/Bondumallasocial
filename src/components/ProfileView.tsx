@@ -62,7 +62,7 @@ interface ProfileViewProps {
   onEditComment: (postId: string, commentId: string, text: string) => Promise<void>;
   onDeleteComment: (post: Post, comment: CommentItem) => Promise<void>;
   onShare: (post: Post) => void;
-  onOpenCommunity?: (communityId: string) => void;
+  onOpenCommunity?: (communityId: string, communityType?: 'page' | 'group') => void;
 }
 
 export function ProfileView({

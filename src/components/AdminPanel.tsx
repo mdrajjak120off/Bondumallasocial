@@ -1,57 +1,159 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ArrowLeft,
   Ban,
+  Check,
   CheckCircle2,
   Database,
   Megaphone,
+  Search,
   ShieldAlert,
+  Sparkles,
   Trash2,
   Unlock,
+  Wallet,
+  X,
 } from 'lucide-react';
-import { Announcement, LIMITS, Post, ReportItem, UserProfile } from '../types/social';
+import {
+  AdCampaign,
+  Announcement,
+  Community,
+  LIMITS,
+  MarketplaceItem,
+  PaymentConfig,
+  Post,
+  ReportItem,
+  ShortVideo,
+  UserProfile,
+} from '../types/social';
 import { formatBanglaTime, toBanglaDigits } from '../lib/bangla';
 import { UserAvatar } from './Avatar';
+import { PAYMENT_METHOD_LABELS } from './AdsManagerView';
 
 interface AdminPanelProps {
   currentUser: UserProfile;
   users: UserProfile[];
   posts: Post[];
+  shorts: ShortVideo[];
+  pages: Community[];
+  groups: Community[];
+  marketplaceItems: MarketplaceItem[];
+  ads: AdCampaign[];
   reports: ReportItem[];
   announcements: Announcement[];
+  paymentConfig: PaymentConfig;
   isSeeded: boolean;
   onBack: () => void;
   onSeedSampleData: () => Promise<void>;
   onPublishAnnouncement: (title: string, body: string) => Promise<void>;
   onDeleteAnnouncement: (id: string) => Promise<void>;
   onToggleBlockUser: (user: UserProfile) => Promise<void>;
+  onDeleteUser: (user: UserProfile) => Promise<void>;
   onDeletePost: (post: Post) => Promise<void>;
+  onDeleteShort: (short: ShortVideo) => Promise<void>;
+  onDeletePage: (page: Community) => Promise<void>;
+  onDeleteGroup: (group: Community) => Promise<void>;
   onResolveReport: (report: ReportItem, action: 'delete_target' | 'dismiss') => Promise<void>;
+  onToggleApproveMarketplace: (item: MarketplaceItem) => Promise<void>;
+  onToggleFeatureMarketplace: (item: MarketplaceItem) => Promise<void>;
+  onDeleteMarketplaceItem: (item: MarketplaceItem) => Promise<void>;
+  onUpdateAdStatus: (
+    ad: AdCampaign,
+    status: 'approved' | 'rejected',
+    adminNote: string,
+  ) => Promise<void>;
+  onDeleteAd: (ad: AdCampaign) => Promise<void>;
+  onSavePaymentConfig: (config: Omit<PaymentConfig, 'updatedAtMs'>) => Promise<void>;
 }
+
+type AdminTab =
+  | 'overview'
+  | 'users'
+  | 'content'
+  | 'marketplace'
+  | 'ads'
+  | 'payment-settings';
 
 export function AdminPanel({
   currentUser,
   users,
   posts,
+  shorts,
+  pages,
+  groups,
+  marketplaceItems,
+  ads,
   reports,
   announcements,
+  paymentConfig,
   isSeeded,
   onBack,
   onSeedSampleData,
   onPublishAnnouncement,
   onDeleteAnnouncement,
   onToggleBlockUser,
+  onDeleteUser,
   onDeletePost,
+  onDeleteShort,
+  onDeletePage,
+  onDeleteGroup,
   onResolveReport,
+  onToggleApproveMarketplace,
+  onToggleFeatureMarketplace,
+  onDeleteMarketplaceItem,
+  onUpdateAdStatus,
+  onDeleteAd,
+  onSavePaymentConfig,
 }: AdminPanelProps) {
-  const [tab, setTab] = useState<'overview' | 'reports' | 'users' | 'posts'>('overview');
+  const [tab, setTab] = useState<AdminTab>('overview');
+  const [contentSubTab, setContentSubTab] = useState<
+    'reports' | 'posts' | 'shorts' | 'pages' | 'groups'
+  >('reports');
+  const [adFilter, setAdFilter] = useState<'pending' | 'approved' | 'rejected' | 'all'>('pending');
+  const [userSearch, setUserSearch] = useState('');
+  const [adNotes, setAdNotes] = useState<Record<string, string>>({});
+
   const [annTitle, setAnnTitle] = useState('');
   const [annBody, setAnnBody] = useState('');
   const [busy, setBusy] = useState(false);
   const [statusMsg, setStatusMsg] = useState('');
 
+  // Payment settings form state
+  const [bkashNumber, setBkashNumber] = useState(paymentConfig.bkashNumber);
+  const [bkashType, setBkashType] = useState(paymentConfig.bkashType);
+  const [nagadNumber, setNagadNumber] = useState(paymentConfig.nagadNumber);
+  const [nagadType, setNagadType] = useState(paymentConfig.nagadType);
+  const [rocketNumber, setRocketNumber] = useState(paymentConfig.rocketNumber);
+  const [rocketType, setRocketType] = useState(paymentConfig.rocketType);
+  const [upayNumber, setUpayNumber] = useState(paymentConfig.upayNumber);
+  const [upayType, setUpayType] = useState(paymentConfig.upayType);
+  const [bankDetails, setBankDetails] = useState(paymentConfig.bankDetails);
+  const [instructions, setInstructions] = useState(paymentConfig.instructions);
+
+  useEffect(() => {
+    setBkashNumber(paymentConfig.bkashNumber);
+    setBkashType(paymentConfig.bkashType);
+    setNagadNumber(paymentConfig.nagadNumber);
+    setNagadType(paymentConfig.nagadType);
+    setRocketNumber(paymentConfig.rocketNumber);
+    setRocketType(paymentConfig.rocketType);
+    setUpayNumber(paymentConfig.upayNumber);
+    setUpayType(paymentConfig.upayType);
+    setBankDetails(paymentConfig.bankDetails);
+    setInstructions(paymentConfig.instructions);
+  }, [paymentConfig]);
+
   const openReports = reports.filter((r) => r.status === 'open');
-  const blockedCount = users.filter((u) => u.isBlocked).length;
+  const pendingAds = ads.filter((a) => a.status === 'pending');
+  const activeAds = ads.filter((a) => a.status === 'approved');
+
+  const filteredUsers = users.filter((u) => {
+    const q = userSearch.trim().toLowerCase();
+    if (!q) return true;
+    return `${u.displayName} ${u.city} ${u.nameLower || ''}`.toLowerCase().includes(q);
+  });
+
+  const filteredAds = ads.filter((a) => (adFilter === 'all' ? true : a.status === adFilter));
 
   const handlePublishAnnouncement = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -81,10 +183,34 @@ export function AdminPanel({
     }
   };
 
+  const handleSavePayments = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setStatusMsg('');
+    try {
+      await onSavePaymentConfig({
+        bkashNumber: bkashNumber.trim().slice(0, LIMITS.PAYMENT_NUMBER_MAX),
+        bkashType: bkashType.trim().slice(0, 40) || 'পার্সোনাল',
+        nagadNumber: nagadNumber.trim().slice(0, LIMITS.PAYMENT_NUMBER_MAX),
+        nagadType: nagadType.trim().slice(0, 40) || 'পার্সোনাল',
+        rocketNumber: rocketNumber.trim().slice(0, LIMITS.PAYMENT_NUMBER_MAX),
+        rocketType: rocketType.trim().slice(0, 40) || 'পার্সোনাল',
+        upayNumber: upayNumber.trim().slice(0, LIMITS.PAYMENT_NUMBER_MAX),
+        upayType: upayType.trim().slice(0, 40) || 'পার্সোনাল',
+        bankDetails: bankDetails.trim().slice(0, 600),
+        instructions: instructions.trim().slice(0, 600),
+      });
+      setStatusMsg('পেমেন্ট গেটওয়ে নম্বর ও নির্দেশনা সফলভাবে সংরক্ষণ করা হয়েছে।');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <div className="space-y-4">
-      <div className="bg-white rounded-2xl border border-slate-200/80 p-4 space-y-3">
-        <div className="flex items-center justify-between gap-3">
+      {/* Header & KPIs */}
+      <div className="bg-white rounded-2xl border border-slate-200/80 p-4 space-y-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
             <button
               type="button"
@@ -96,7 +222,9 @@ export function AdminPanel({
             </button>
             <div>
               <h2 className="text-lg font-bold text-slate-900">অ্যাডমিন প্যানেল</h2>
-              <p className="text-xs text-slate-500">সদস্য, পোস্ট, রিপোর্ট এবং ঘোষণা নিয়ন্ত্রণ</p>
+              <p className="text-xs text-slate-500">
+                ব্যবহারকারী, কনটেন্ট, মার্কেটপ্লেস, বিজ্ঞাপন ও পেমেন্ট নিয়ন্ত্রণ
+              </p>
             </div>
           </div>
           {!isSeeded && (
@@ -115,65 +243,56 @@ export function AdminPanel({
         {/* Summary KPIs */}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-1 tabular-nums">
           <div className="rounded-xl bg-slate-50 p-3">
-            <p className="text-xs text-slate-500">মোট ব্যবহারকারী</p>
-            <p className="text-xl font-bold text-slate-900 mt-0.5">{toBanglaDigits(users.length)}</p>
+            <p className="text-[11px] text-slate-500">ব্যবহারকারী</p>
+            <p className="text-lg font-bold text-slate-900 mt-0.5">{toBanglaDigits(users.length)}</p>
           </div>
           <div className="rounded-xl bg-slate-50 p-3">
-            <p className="text-xs text-slate-500">মোট পোস্ট</p>
-            <p className="text-xl font-bold text-slate-900 mt-0.5">{toBanglaDigits(posts.length)}</p>
-          </div>
-          <div className="rounded-xl bg-slate-50 p-3">
-            <p className="text-xs text-slate-500">অপেক্ষমাণ রিপোর্ট</p>
-            <p className="text-xl font-bold text-amber-600 mt-0.5">
-              {toBanglaDigits(openReports.length)}
+            <p className="text-[11px] text-slate-500">পোস্ট ও শর্টস</p>
+            <p className="text-lg font-bold text-slate-900 mt-0.5">
+              {toBanglaDigits(posts.length)} / {toBanglaDigits(shorts.length)}
             </p>
           </div>
           <div className="rounded-xl bg-slate-50 p-3">
-            <p className="text-xs text-slate-500">ব্লককৃত সদস্য</p>
-            <p className="text-xl font-bold text-rose-600 mt-0.5">
-              {toBanglaDigits(blockedCount)}
+            <p className="text-[11px] text-slate-500">পেজ / গ্রুপ / পণ্য</p>
+            <p className="text-lg font-bold text-slate-900 mt-0.5">
+              {toBanglaDigits(pages.length)} / {toBanglaDigits(groups.length)} /{' '}
+              {toBanglaDigits(marketplaceItems.length)}
+            </p>
+          </div>
+          <div className="rounded-xl bg-slate-50 p-3">
+            <p className="text-[11px] text-slate-500">অপেক্ষমাণ অ্যাড / রিপোর্ট</p>
+            <p className="text-lg font-bold text-amber-600 mt-0.5">
+              {toBanglaDigits(pendingAds.length)} / {toBanglaDigits(openReports.length)}
             </p>
           </div>
         </div>
 
-        {/* Sub-tabs */}
+        {/* 6 Main Tabs */}
         <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-xl overflow-x-auto">
-          <button
-            type="button"
-            onClick={() => setTab('overview')}
-            className={`flex-1 min-h-[40px] px-3 rounded-lg text-xs font-semibold whitespace-nowrap ${
-              tab === 'overview' ? 'bg-white text-blue-700 shadow-xs' : 'text-slate-600'
-            }`}
-          >
-            ঘোষণা
-          </button>
-          <button
-            type="button"
-            onClick={() => setTab('reports')}
-            className={`flex-1 min-h-[40px] px-3 rounded-lg text-xs font-semibold whitespace-nowrap ${
-              tab === 'reports' ? 'bg-white text-blue-700 shadow-xs' : 'text-slate-600'
-            }`}
-          >
-            রিপোর্ট ({toBanglaDigits(openReports.length)})
-          </button>
-          <button
-            type="button"
-            onClick={() => setTab('users')}
-            className={`flex-1 min-h-[40px] px-3 rounded-lg text-xs font-semibold whitespace-nowrap ${
-              tab === 'users' ? 'bg-white text-blue-700 shadow-xs' : 'text-slate-600'
-            }`}
-          >
-            ব্যবহারকারী
-          </button>
-          <button
-            type="button"
-            onClick={() => setTab('posts')}
-            className={`flex-1 min-h-[40px] px-3 rounded-lg text-xs font-semibold whitespace-nowrap ${
-              tab === 'posts' ? 'bg-white text-blue-700 shadow-xs' : 'text-slate-600'
-            }`}
-          >
-            পোস্টসমূহ
-          </button>
+          {(
+            [
+              { id: 'overview', label: 'ড্যাশবোর্ড' },
+              { id: 'users', label: 'ব্যবহারকারী' },
+              { id: 'content', label: `কনটেন্ট (${toBanglaDigits(openReports.length)})` },
+              { id: 'marketplace', label: `মার্কেটপ্লেস (${toBanglaDigits(marketplaceItems.length)})` },
+              { id: 'ads', label: `বিজ্ঞাপন (${toBanglaDigits(pendingAds.length)})` },
+              { id: 'payment-settings', label: 'পেমেন্ট সেটিংস' },
+            ] as const
+          ).map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => {
+                setTab(item.id);
+                setStatusMsg('');
+              }}
+              className={`min-h-[40px] px-3 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors ${
+                tab === item.id ? 'bg-white text-blue-700 shadow-xs' : 'text-slate-600'
+              }`}
+            >
+              {item.label}
+            </button>
+          ))}
         </div>
 
         {statusMsg && (
@@ -183,9 +302,30 @@ export function AdminPanel({
         )}
       </div>
 
-      {/* Announcements Tab */}
+      {/* TAB 1: Overview & Announcements */}
       {tab === 'overview' && (
         <div className="space-y-4">
+          <div className="bg-white rounded-2xl border border-slate-200/80 p-4 grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs tabular-nums">
+            <div className="rounded-xl bg-blue-50/70 p-3">
+              <span className="text-slate-600 block">সক্রিয় বিজ্ঞাপন</span>
+              <span className="text-base font-bold text-blue-700">
+                {toBanglaDigits(activeAds.length)}টি
+              </span>
+            </div>
+            <div className="rounded-xl bg-amber-50/70 p-3">
+              <span className="text-slate-600 block">অপেক্ষমাণ পেমেন্ট</span>
+              <span className="text-base font-bold text-amber-700">
+                {toBanglaDigits(pendingAds.length)}টি
+              </span>
+            </div>
+            <div className="rounded-xl bg-rose-50/70 p-3">
+              <span className="text-slate-600 block">ব্লককৃত ব্যবহারকারী</span>
+              <span className="text-base font-bold text-rose-700">
+                {toBanglaDigits(users.filter((u) => u.isBlocked).length)} জন
+              </span>
+            </div>
+          </div>
+
           <form
             onSubmit={handlePublishAnnouncement}
             className="bg-white rounded-2xl border border-slate-200/80 p-4 space-y-3"
@@ -228,7 +368,10 @@ export function AdminPanel({
             ) : (
               <div className="divide-y divide-slate-100">
                 {announcements.map((ann) => (
-                  <div key={ann.id} className="py-3 first:pt-0 last:pb-0 flex items-start justify-between gap-3">
+                  <div
+                    key={ann.id}
+                    className="py-3 first:pt-0 last:pb-0 flex items-start justify-between gap-3"
+                  >
                     <div className="min-w-0">
                       <p className="text-sm font-semibold text-slate-900">{ann.title}</p>
                       <p className="text-xs text-slate-600 mt-1 leading-relaxed">{ann.body}</p>
@@ -252,85 +395,27 @@ export function AdminPanel({
         </div>
       )}
 
-      {/* Reports Tab */}
-      {tab === 'reports' && (
-        <div className="bg-white rounded-2xl border border-slate-200/80 p-4 space-y-3">
-          <h3 className="text-sm font-bold text-slate-900">ব্যবহারকারীদের রিপোর্ট</h3>
-          {reports.length === 0 ? (
-            <div className="py-8 text-center space-y-1.5">
-              <ShieldAlert className="w-7 h-7 text-slate-300 mx-auto" />
-              <p className="text-sm text-slate-500">কোনো রিপোর্ট পাওয়া যায়নি।</p>
-            </div>
-          ) : (
-            <div className="divide-y divide-slate-100">
-              {reports.map((rep) => (
-                <div key={rep.id} className="py-3.5 first:pt-0 last:pb-0 space-y-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <p className="text-xs font-semibold text-slate-800">
-                      রিপোর্টকারী: {rep.reporterName} ·{' '}
-                      <span className="text-slate-500 font-normal">
-                        {rep.targetType === 'post'
-                          ? 'পোস্ট'
-                          : rep.targetType === 'comment'
-                            ? 'মন্তব্য'
-                            : 'ব্যবহারকারী'}
-                      </span>
-                    </p>
-                    <span
-                      className={`text-xs font-semibold ${
-                        rep.status === 'open'
-                          ? 'text-amber-600'
-                          : rep.status === 'resolved'
-                            ? 'text-blue-600'
-                            : 'text-slate-500'
-                      }`}
-                    >
-                      {rep.status === 'open'
-                        ? 'অপেক্ষমাণ'
-                        : rep.status === 'resolved'
-                          ? 'সমাধানকৃত'
-                          : 'বাতিল'}
-                    </span>
-                  </div>
-                  <p className="text-xs text-rose-700 font-medium">কারণ: {rep.reason}</p>
-                  <p className="text-xs text-slate-600 bg-slate-50 rounded-xl p-2.5">
-                    {rep.targetPreview}
-                  </p>
-                  {rep.status === 'open' && (
-                    <div className="flex flex-wrap items-center gap-2 pt-1">
-                      <button
-                        type="button"
-                        onClick={() => onResolveReport(rep, 'delete_target')}
-                        className="min-h-[38px] px-3 rounded-xl bg-rose-600 text-white text-xs font-semibold hover:bg-rose-700 flex items-center gap-1"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                        <span>
-                          {rep.targetType === 'user' ? 'ব্যবহারকারী ব্লক' : 'বিষয়বস্তু মুছুন'}
-                        </span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onResolveReport(rep, 'dismiss')}
-                        className="min-h-[38px] px-3 rounded-xl bg-slate-100 text-slate-700 text-xs font-medium hover:bg-slate-200 flex items-center gap-1"
-                      >
-                        <CheckCircle2 className="w-3.5 h-3.5" />
-                        <span>বাতিল বলে চিহ্নিত করুন</span>
-                      </button>
-                    </div>
-                  )}
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* Users Tab */}
+      {/* TAB 2: Users Management */}
       {tab === 'users' && (
         <div className="bg-white rounded-2xl border border-slate-200/80 p-4 space-y-3">
-          <h3 className="text-sm font-bold text-slate-900">সকল ব্যবহারকারী</h3>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-sm font-bold text-slate-900">
+              সকল ব্যবহারকারী ({toBanglaDigits(filteredUsers.length)})
+            </h3>
+            <div className="relative w-full sm:w-64">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="search"
+                value={userSearch}
+                onChange={(e) => setUserSearch(e.target.value)}
+                placeholder="নাম বা শহর খুঁজুন..."
+                className="w-full min-h-[38px] rounded-xl bg-slate-50 border border-slate-200 pl-9 pr-3 text-xs text-slate-900"
+              />
+            </div>
+          </div>
+
           <div className="divide-y divide-slate-100">
-            {users.map((u) => {
+            {filteredUsers.map((u) => {
               const isSelf = u.uid === currentUser.uid;
               return (
                 <div
@@ -349,27 +434,37 @@ export function AdminPanel({
                     </div>
                   </div>
                   {!isSelf && (
-                    <button
-                      type="button"
-                      onClick={() => onToggleBlockUser(u)}
-                      className={`min-h-[38px] px-3 rounded-xl text-xs font-semibold flex items-center gap-1.5 shrink-0 ${
-                        u.isBlocked
-                          ? 'bg-blue-50 text-blue-700 hover:bg-blue-100'
-                          : 'bg-rose-50 text-rose-700 hover:bg-rose-100'
-                      }`}
-                    >
-                      {u.isBlocked ? (
-                        <>
-                          <Unlock className="w-3.5 h-3.5" />
-                          <span>আনব্লক</span>
-                        </>
-                      ) : (
-                        <>
-                          <Ban className="w-3.5 h-3.5" />
-                          <span>ব্লক করুন</span>
-                        </>
-                      )}
-                    </button>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => onToggleBlockUser(u)}
+                        className={`min-h-[38px] px-3 rounded-xl text-xs font-semibold flex items-center gap-1 ${
+                          u.isBlocked
+                            ? 'bg-blue-50 text-blue-700 hover:bg-blue-100'
+                            : 'bg-amber-50 text-amber-700 hover:bg-amber-100'
+                        }`}
+                      >
+                        {u.isBlocked ? (
+                          <>
+                            <Unlock className="w-3.5 h-3.5" />
+                            <span>আনব্লক</span>
+                          </>
+                        ) : (
+                          <>
+                            <Ban className="w-3.5 h-3.5" />
+                            <span>ব্লক</span>
+                          </>
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onDeleteUser(u)}
+                        aria-label="ব্যবহারকারী মুছুন"
+                        className="min-w-[38px] min-h-[38px] rounded-xl bg-rose-50 text-rose-700 hover:bg-rose-100 flex items-center justify-center"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
                   )}
                 </div>
               );
@@ -378,39 +473,598 @@ export function AdminPanel({
         </div>
       )}
 
-      {/* Posts Tab */}
-      {tab === 'posts' && (
-        <div className="bg-white rounded-2xl border border-slate-200/80 p-4 space-y-3">
-          <h3 className="text-sm font-bold text-slate-900">সকল পোস্ট পরিচালনা</h3>
-          <div className="divide-y divide-slate-100">
-            {posts.map((post) => (
-              <div
-                key={post.id}
-                className="py-3 first:pt-0 last:pb-0 flex items-start justify-between gap-3"
+      {/* TAB 3: Content & Reports Moderation */}
+      {tab === 'content' && (
+        <div className="bg-white rounded-2xl border border-slate-200/80 p-4 space-y-3.5">
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+            {(
+              [
+                { id: 'reports', label: `রিপোর্ট (${toBanglaDigits(openReports.length)})` },
+                { id: 'posts', label: `পোস্ট (${toBanglaDigits(posts.length)})` },
+                { id: 'shorts', label: `শর্টস (${toBanglaDigits(shorts.length)})` },
+                { id: 'pages', label: `পেজ (${toBanglaDigits(pages.length)})` },
+                { id: 'groups', label: `গ্রুপ (${toBanglaDigits(groups.length)})` },
+              ] as const
+            ).map((s) => (
+              <button
+                key={s.id}
+                type="button"
+                onClick={() => setContentSubTab(s.id)}
+                className={`min-h-[36px] px-3 rounded-xl text-xs font-semibold whitespace-nowrap ${
+                  contentSubTab === s.id
+                    ? 'bg-blue-600 text-white'
+                    : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                }`}
               >
-                <div className="min-w-0 flex-1">
-                  <p className="text-xs font-semibold text-slate-900">
-                    {post.authorName}{' '}
-                    <span className="text-slate-400 font-normal">
-                      · {formatBanglaTime(post.createdAtMs)}
-                    </span>
-                  </p>
-                  <p className="text-sm text-slate-700 mt-1 line-clamp-2">
-                    {post.text || '(ছবির পোস্ট)'}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => onDeletePost(post)}
-                  className="min-h-[38px] px-3 rounded-xl bg-rose-50 text-rose-700 text-xs font-semibold hover:bg-rose-100 flex items-center gap-1 shrink-0"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                  <span>মুছুন</span>
-                </button>
-              </div>
+                {s.label}
+              </button>
             ))}
           </div>
+
+          {contentSubTab === 'reports' && (
+            <div className="divide-y divide-slate-100">
+              {reports.length === 0 ? (
+                <div className="py-8 text-center space-y-1.5">
+                  <ShieldAlert className="w-7 h-7 text-slate-300 mx-auto" />
+                  <p className="text-sm text-slate-500">কোনো রিপোর্ট পাওয়া যায়নি।</p>
+                </div>
+              ) : (
+                reports.map((rep) => (
+                  <div key={rep.id} className="py-3.5 first:pt-0 last:pb-0 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-xs font-semibold text-slate-800">
+                        রিপোর্টকারী: {rep.reporterName} ·{' '}
+                        <span className="text-slate-500 font-normal">
+                          {rep.targetType === 'post'
+                            ? 'পোস্ট'
+                            : rep.targetType === 'comment'
+                              ? 'মন্তব্য'
+                              : 'ব্যবহারকারী'}
+                        </span>
+                      </p>
+                      <span
+                        className={`text-xs font-semibold ${
+                          rep.status === 'open'
+                            ? 'text-amber-600'
+                            : rep.status === 'resolved'
+                              ? 'text-blue-600'
+                              : 'text-slate-500'
+                        }`}
+                      >
+                        {rep.status === 'open'
+                          ? 'অপেক্ষমাণ'
+                          : rep.status === 'resolved'
+                            ? 'সমাধানকৃত'
+                            : 'বাতিল'}
+                      </span>
+                    </div>
+                    <p className="text-xs text-rose-700 font-medium">কারণ: {rep.reason}</p>
+                    <p className="text-xs text-slate-600 bg-slate-50 rounded-xl p-2.5">
+                      {rep.targetPreview}
+                    </p>
+                    {rep.status === 'open' && (
+                      <div className="flex flex-wrap items-center gap-2 pt-1">
+                        <button
+                          type="button"
+                          onClick={() => onResolveReport(rep, 'delete_target')}
+                          className="min-h-[38px] px-3 rounded-xl bg-rose-600 text-white text-xs font-semibold hover:bg-rose-700 flex items-center gap-1"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>
+                            {rep.targetType === 'user' ? 'ব্যবহারকারী ব্লক' : 'বিষয়বস্তু মুছুন'}
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onResolveReport(rep, 'dismiss')}
+                          className="min-h-[38px] px-3 rounded-xl bg-slate-100 text-slate-700 text-xs font-medium hover:bg-slate-200 flex items-center gap-1"
+                        >
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          <span>বাতিল বলে চিহ্নিত</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                ))
+              )}
+            </div>
+          )}
+
+          {contentSubTab === 'posts' && (
+            <div className="divide-y divide-slate-100">
+              {posts.map((post) => (
+                <div
+                  key={post.id}
+                  className="py-3 first:pt-0 last:pb-0 flex items-start justify-between gap-3"
+                >
+                  <div className="min-w-0 flex-1">
+                    <p className="text-xs font-semibold text-slate-900">
+                      {post.authorName}{' '}
+                      <span className="text-slate-400 font-normal">
+                        · {formatBanglaTime(post.createdAtMs)}
+                      </span>
+                    </p>
+                    <p className="text-sm text-slate-700 mt-1 line-clamp-2">
+                      {post.text || '(ছবি বা লিঙ্ক পোস্ট)'}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onDeletePost(post)}
+                    className="min-h-[38px] px-3 rounded-xl bg-rose-50 text-rose-700 text-xs font-semibold hover:bg-rose-100 flex items-center gap-1 shrink-0"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>মুছুন</span>
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {contentSubTab === 'shorts' && (
+            <div className="divide-y divide-slate-100">
+              {shorts.length === 0 ? (
+                <p className="text-sm text-slate-500 py-4 text-center">কোনো শর্টস নেই।</p>
+              ) : (
+                shorts.map((s) => (
+                  <div
+                    key={s.id}
+                    className="py-3 first:pt-0 last:pb-0 flex items-center justify-between gap-3"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <p className="text-xs font-semibold text-slate-900 truncate">
+                        {s.authorName} · {formatBanglaTime(s.createdAtMs)}
+                      </p>
+                      <p className="text-sm text-slate-700 truncate mt-0.5">
+                        {s.title || s.videoUrl}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => onDeleteShort(s)}
+                      className="min-h-[38px] px-3 rounded-xl bg-rose-50 text-rose-700 text-xs font-semibold hover:bg-rose-100 flex items-center gap-1 shrink-0"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>মুছুন</span>
+                    </button>
+                  </div>
+                ))
+              )}
+            </div>
+          )}
+
+          {contentSubTab === 'pages' && (
+            <div className="divide-y divide-slate-100">
+              {pages.length === 0 ? (
+                <p className="text-sm text-slate-500 py-4 text-center">কোনো পেজ নেই।</p>
+              ) : (
+                pages.map((p) => (
+                  <div
+                    key={p.id}
+                    className="py-3 first:pt-0 last:pb-0 flex items-center justify-between gap-3"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <p className="text-sm font-semibold text-slate-900 truncate">{p.name}</p>
+                      <p className="text-xs text-slate-500">
+                        {p.category} · নির্মাতা: {p.creatorName} ·{' '}
+                        {toBanglaDigits(p.memberCount)} জন ফলোয়ার
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => onDeletePage(p)}
+                      className="min-h-[38px] px-3 rounded-xl bg-rose-50 text-rose-700 text-xs font-semibold hover:bg-rose-100 flex items-center gap-1 shrink-0"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>মুছুন</span>
+                    </button>
+                  </div>
+                ))
+              )}
+            </div>
+          )}
+
+          {contentSubTab === 'groups' && (
+            <div className="divide-y divide-slate-100">
+              {groups.length === 0 ? (
+                <p className="text-sm text-slate-500 py-4 text-center">কোনো গ্রুপ নেই।</p>
+              ) : (
+                groups.map((g) => (
+                  <div
+                    key={g.id}
+                    className="py-3 first:pt-0 last:pb-0 flex items-center justify-between gap-3"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <p className="text-sm font-semibold text-slate-900 truncate">{g.name}</p>
+                      <p className="text-xs text-slate-500">
+                        {g.category} · নির্মাতা: {g.creatorName} ·{' '}
+                        {toBanglaDigits(g.memberCount)} জন সদস্য
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => onDeleteGroup(g)}
+                      className="min-h-[38px] px-3 rounded-xl bg-rose-50 text-rose-700 text-xs font-semibold hover:bg-rose-100 flex items-center gap-1 shrink-0"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>মুছুন</span>
+                    </button>
+                  </div>
+                ))
+              )}
+            </div>
+          )}
         </div>
+      )}
+
+      {/* TAB 4: Marketplace Control */}
+      {tab === 'marketplace' && (
+        <div className="bg-white rounded-2xl border border-slate-200/80 p-4 space-y-3">
+          <h3 className="text-sm font-bold text-slate-900">
+            মার্কেটপ্লেস পণ্যসমূহ ({toBanglaDigits(marketplaceItems.length)})
+          </h3>
+          {marketplaceItems.length === 0 ? (
+            <p className="text-sm text-slate-500 py-6 text-center">কোনো পণ্য এখনো যুক্ত হয়নি।</p>
+          ) : (
+            <div className="divide-y divide-slate-100">
+              {marketplaceItems.map((item) => (
+                <div key={item.id} className="py-3.5 first:pt-0 last:pb-0 space-y-2">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="text-sm font-bold text-slate-900 truncate">{item.title}</p>
+                      <p className="text-xs text-slate-500 tabular-nums">
+                        ৳ {toBanglaDigits(item.price)} · {item.category} · {item.location} ·
+                        বিক্রেতা: {item.sellerName}
+                      </p>
+                      <p className="text-[11px] font-semibold mt-0.5">
+                        <span className={item.isApproved ? 'text-emerald-700' : 'text-amber-700'}>
+                          {item.isApproved ? 'অনুমোদিত' : 'অননুমোদিত'}
+                        </span>
+                        {item.isFeatured && (
+                          <span className="text-blue-700 ml-2">· ফিচার্ড</span>
+                        )}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => onToggleApproveMarketplace(item)}
+                      className={`min-h-[36px] px-3 rounded-xl text-xs font-semibold flex items-center gap-1 ${
+                        item.isApproved
+                          ? 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                          : 'bg-emerald-600 text-white hover:bg-emerald-700'
+                      }`}
+                    >
+                      <Check className="w-3.5 h-3.5" />
+                      <span>{item.isApproved ? 'অনুমোদন প্রত্যাহার' : 'অনুমোদন করুন'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onToggleFeatureMarketplace(item)}
+                      className={`min-h-[36px] px-3 rounded-xl text-xs font-semibold flex items-center gap-1 ${
+                        item.isFeatured
+                          ? 'bg-amber-100 text-amber-800'
+                          : 'bg-blue-50 text-blue-700 hover:bg-blue-100'
+                      }`}
+                    >
+                      <Sparkles className="w-3.5 h-3.5" />
+                      <span>{item.isFeatured ? 'ফিচার্ড সরান' : 'ফিচার্ড করুন'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onDeleteMarketplaceItem(item)}
+                      className="min-h-[36px] px-3 rounded-xl bg-rose-50 text-rose-700 text-xs font-semibold hover:bg-rose-100 flex items-center gap-1"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>মুছুন</span>
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* TAB 5: Ads & Payment Verification */}
+      {tab === 'ads' && (
+        <div className="bg-white rounded-2xl border border-slate-200/80 p-4 space-y-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-sm font-bold text-slate-900">বিজ্ঞাপন ও পেমেন্ট যাচাই</h3>
+            <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl">
+              {(
+                [
+                  { id: 'pending', label: 'অপেক্ষমাণ' },
+                  { id: 'approved', label: 'অনুমোদিত' },
+                  { id: 'rejected', label: 'বাতিল' },
+                  { id: 'all', label: 'সব' },
+                ] as const
+              ).map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  onClick={() => setAdFilter(f.id)}
+                  className={`min-h-[34px] px-2.5 rounded-lg text-xs font-semibold ${
+                    adFilter === f.id ? 'bg-white text-blue-700 shadow-xs' : 'text-slate-600'
+                  }`}
+                >
+                  {f.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {filteredAds.length === 0 ? (
+            <p className="text-sm text-slate-500 py-6 text-center">
+              এই বিভাগে কোনো বিজ্ঞাপন নেই।
+            </p>
+          ) : (
+            <div className="divide-y divide-slate-100">
+              {filteredAds.map((ad) => (
+                <div key={ad.id} className="py-4 first:pt-0 last:pb-0 space-y-2.5">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="text-xs font-semibold text-slate-500">
+                        {ad.advertiserName} · {formatBanglaTime(ad.createdAtMs)}
+                      </p>
+                      <h4 className="text-sm font-bold text-slate-900 mt-0.5">{ad.title}</h4>
+                    </div>
+                    <span
+                      className={`text-xs font-bold shrink-0 ${
+                        ad.status === 'approved'
+                          ? 'text-emerald-700'
+                          : ad.status === 'rejected'
+                            ? 'text-rose-600'
+                            : 'text-amber-700'
+                      }`}
+                    >
+                      {ad.status === 'approved'
+                        ? 'অনুমোদিত'
+                        : ad.status === 'rejected'
+                          ? 'বাতিল'
+                          : 'অপেক্ষমাণ'}
+                    </span>
+                  </div>
+
+                  <div className="rounded-xl bg-slate-50 p-3 text-xs space-y-1 tabular-nums">
+                    <p>
+                      গেটওয়ে:{' '}
+                      <strong className="text-slate-900">
+                        {PAYMENT_METHOD_LABELS[ad.paymentMethod]}
+                      </strong>{' '}
+                      · বাজেট: <strong className="text-slate-900">৳ {toBanglaDigits(ad.budget)}</strong>{' '}
+                      · মেয়াদ: <strong className="text-slate-900">{toBanglaDigits(ad.durationDays)} দিন</strong>
+                    </p>
+                    <p>
+                      প্রেরকের নম্বর: <strong className="text-slate-900">{ad.senderNumber}</strong> ·{' '}
+                      TrxID: <strong className="text-blue-700">{ad.transactionId}</strong>
+                    </p>
+                  </div>
+
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    <input
+                      type="text"
+                      value={adNotes[ad.id] ?? ad.adminNote ?? ''}
+                      onChange={(e) =>
+                        setAdNotes((prev) => ({ ...prev, [ad.id]: e.target.value }))
+                      }
+                      maxLength={LIMITS.AD_NOTE_MAX}
+                      placeholder="ঐচ্ছিক অ্যাডমিন নোট (যেমন: পেমেন্ট যাচাই সম্পন্ন / TrxID ভুল)..."
+                      className="flex-1 min-h-[38px] rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs text-slate-900"
+                    />
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {ad.status !== 'approved' && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onUpdateAdStatus(
+                              ad,
+                              'approved',
+                              (adNotes[ad.id] ?? ad.adminNote ?? '').trim(),
+                            )
+                          }
+                          className="min-h-[38px] px-3 rounded-xl bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700 flex items-center gap-1"
+                        >
+                          <Check className="w-3.5 h-3.5" />
+                          <span>অনুমোদন</span>
+                        </button>
+                      )}
+                      {ad.status !== 'rejected' && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onUpdateAdStatus(
+                              ad,
+                              'rejected',
+                              (adNotes[ad.id] ?? ad.adminNote ?? '').trim(),
+                            )
+                          }
+                          className="min-h-[38px] px-3 rounded-xl bg-amber-100 text-amber-800 text-xs font-semibold hover:bg-amber-200 flex items-center gap-1"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                          <span>বাতিল</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => onDeleteAd(ad)}
+                        aria-label="বিজ্ঞাপন মুছুন"
+                        className="min-w-[38px] min-h-[38px] rounded-xl bg-rose-50 text-rose-700 hover:bg-rose-100 flex items-center justify-center"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* TAB 6: Bangladesh Payment Gateway Settings */}
+      {tab === 'payment-settings' && (
+        <form
+          onSubmit={handleSavePayments}
+          className="bg-white rounded-2xl border border-slate-200/80 p-4 sm:p-5 space-y-4"
+        >
+          <div className="flex items-center gap-2 text-blue-700">
+            <Wallet className="w-4 h-4" />
+            <h3 className="text-sm font-bold">বাংলাদেশি পেমেন্ট গেটওয়ে নম্বর ও বিবরণ</h3>
+          </div>
+          <p className="text-xs text-slate-500">
+            এখানে সংরক্ষিত নম্বর ও নির্দেশনা বিজ্ঞাপনদাতারা &ldquo;অ্যাডস ম্যানেজার&rdquo;-এ পেমেন্ট করার সময় দেখতে পাবেন।
+          </p>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                বিকাশ (bKash) নম্বর
+              </label>
+              <input
+                type="text"
+                value={bkashNumber}
+                onChange={(e) => setBkashNumber(e.target.value)}
+                maxLength={LIMITS.PAYMENT_NUMBER_MAX}
+                placeholder="যেমন: 017XXXXXXXX"
+                className="w-full min-h-[42px] rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                বিকাশ অ্যাকাউন্টের ধরন
+              </label>
+              <input
+                type="text"
+                value={bkashType}
+                onChange={(e) => setBkashType(e.target.value)}
+                maxLength={40}
+                placeholder="পার্সোনাল / মার্চেন্ট / এজেন্ট"
+                className="w-full min-h-[42px] rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                নগদ (Nagad) নম্বর
+              </label>
+              <input
+                type="text"
+                value={nagadNumber}
+                onChange={(e) => setNagadNumber(e.target.value)}
+                maxLength={LIMITS.PAYMENT_NUMBER_MAX}
+                placeholder="যেমন: 018XXXXXXXX"
+                className="w-full min-h-[42px] rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                নগদ অ্যাকাউন্টের ধরন
+              </label>
+              <input
+                type="text"
+                value={nagadType}
+                onChange={(e) => setNagadType(e.target.value)}
+                maxLength={40}
+                placeholder="পার্সোনাল / মার্চেন্ট"
+                className="w-full min-h-[42px] rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                রকেট (Rocket) নম্বর
+              </label>
+              <input
+                type="text"
+                value={rocketNumber}
+                onChange={(e) => setRocketNumber(e.target.value)}
+                maxLength={LIMITS.PAYMENT_NUMBER_MAX}
+                placeholder="যেমন: 017XXXXXXXX-X"
+                className="w-full min-h-[42px] rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                রকেট অ্যাকাউন্টের ধরন
+              </label>
+              <input
+                type="text"
+                value={rocketType}
+                onChange={(e) => setRocketType(e.target.value)}
+                maxLength={40}
+                placeholder="পার্সোনাল / মার্চেন্ট"
+                className="w-full min-h-[42px] rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                উপায় (Upay) নম্বর
+              </label>
+              <input
+                type="text"
+                value={upayNumber}
+                onChange={(e) => setUpayNumber(e.target.value)}
+                maxLength={LIMITS.PAYMENT_NUMBER_MAX}
+                placeholder="যেমন: 019XXXXXXXX"
+                className="w-full min-h-[42px] rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                উপায় অ্যাকাউন্টের ধরন
+              </label>
+              <input
+                type="text"
+                value={upayType}
+                onChange={(e) => setUpayType(e.target.value)}
+                maxLength={40}
+                placeholder="পার্সোনাল / মার্চেন্ট"
+                className="w-full min-h-[42px] rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1">
+              ব্যাংক অ্যাকাউন্ট / কার্ড / SSLCommerz বিবরণ
+            </label>
+            <textarea
+              value={bankDetails}
+              onChange={(e) => setBankDetails(e.target.value)}
+              maxLength={600}
+              rows={2}
+              placeholder="ব্যাংকের নাম, অ্যাকাউন্ট নাম, অ্যাকাউন্ট নম্বর ও শাখা..."
+              className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-sm"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1">
+              বিজ্ঞাপনদাতাদের জন্য সাধারণ পেমেন্ট নির্দেশনা
+            </label>
+            <textarea
+              value={instructions}
+              onChange={(e) => setInstructions(e.target.value)}
+              maxLength={600}
+              rows={2}
+              placeholder="যেমন: Send Money বা Payment করে সঠিক TrxID নিচে দিন। ২৪ ঘণ্টার মধ্যে অ্যাড চালু হবে।"
+              className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-sm"
+            />
+          </div>
+
+          <div className="flex justify-end">
+            <button
+              type="submit"
+              disabled={busy}
+              className="min-h-[44px] px-5 rounded-xl bg-blue-600 text-white text-sm font-semibold hover:bg-blue-700 disabled:opacity-50"
+            >
+              {busy ? 'সংরক্ষণ হচ্ছে...' : 'পেমেন্ট সেটিংস সংরক্ষণ করুন'}
+            </button>
+          </div>
+        </form>
       )}
     </div>
   );

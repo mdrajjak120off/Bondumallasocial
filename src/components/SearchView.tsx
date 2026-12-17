@@ -36,7 +36,7 @@ interface SearchViewProps {
   }) => void;
   onBlockUser: (uid: string, name: string) => Promise<void>;
   onShare: (post: Post) => void;
-  onOpenCommunity?: (communityId: string) => void;
+  onOpenCommunity?: (communityId: string, communityType?: 'page' | 'group') => void;
 }
 
 function normalizeText(value: string): string {

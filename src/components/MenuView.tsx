@@ -2,13 +2,17 @@ import React, { useState } from 'react';
 import {
   Ban,
   ChevronRight,
-  Layers,
+  FileText,
+  Film,
   LogOut,
+  Megaphone,
   MessageCircle,
   Search,
   Shield,
+  ShoppingBag,
   Trash2,
   User as UserIcon,
+  Users,
 } from 'lucide-react';
 import { UserBlock, UserProfile } from '../types/social';
 import { toBanglaDigits } from '../lib/bangla';
@@ -19,7 +23,11 @@ interface MenuViewProps {
   isAdmin: boolean;
   blockedUsers: UserBlock[];
   onOpenProfile: () => void;
-  onOpenCommunities: () => void;
+  onOpenPages: () => void;
+  onOpenGroups: () => void;
+  onOpenMarketplace: () => void;
+  onOpenAds: () => void;
+  onOpenShorts: () => void;
   onOpenChat: () => void;
   onOpenSearch: () => void;
   onOpenAdmin: () => void;
@@ -33,7 +41,11 @@ export function MenuView({
   isAdmin,
   blockedUsers,
   onOpenProfile,
-  onOpenCommunities,
+  onOpenPages,
+  onOpenGroups,
+  onOpenMarketplace,
+  onOpenAds,
+  onOpenShorts,
   onOpenChat,
   onOpenSearch,
   onOpenAdmin,
@@ -99,17 +111,82 @@ export function MenuView({
 
         <button
           type="button"
-          onClick={onOpenCommunities}
+          onClick={onOpenPages}
           className="w-full min-h-[56px] px-4 flex items-center justify-between gap-3 hover:bg-slate-50 text-left"
         >
           <div className="flex items-center gap-3">
             <div className="w-9 h-9 rounded-full bg-blue-50 text-blue-600 flex items-center justify-center">
-              <Layers className="w-4 h-4" />
+              <FileText className="w-4 h-4" />
             </div>
             <div>
-              <span className="text-sm font-semibold text-slate-800 block">পেজ ও গ্রুপ</span>
-              <span className="text-[11px] text-slate-500">কমিউনিটি তৈরি করুন ও যোগ দিন</span>
+              <span className="text-sm font-semibold text-slate-800 block">পেজ</span>
+              <span className="text-[11px] text-slate-500">নিজের পেজ তৈরি ও পরিচালনা করুন</span>
             </div>
+          </div>
+          <ChevronRight className="w-4 h-4 text-slate-400" />
+        </button>
+
+        <button
+          type="button"
+          onClick={onOpenGroups}
+          className="w-full min-h-[56px] px-4 flex items-center justify-between gap-3 hover:bg-slate-50 text-left"
+        >
+          <div className="flex items-center gap-3">
+            <div className="w-9 h-9 rounded-full bg-blue-50 text-blue-600 flex items-center justify-center">
+              <Users className="w-4 h-4" />
+            </div>
+            <div>
+              <span className="text-sm font-semibold text-slate-800 block">গ্রুপ</span>
+              <span className="text-[11px] text-slate-500">কমিউনিটি গ্রুপ তৈরি ও যোগ দিন</span>
+            </div>
+          </div>
+          <ChevronRight className="w-4 h-4 text-slate-400" />
+        </button>
+
+        <button
+          type="button"
+          onClick={onOpenMarketplace}
+          className="w-full min-h-[56px] px-4 flex items-center justify-between gap-3 hover:bg-slate-50 text-left"
+        >
+          <div className="flex items-center gap-3">
+            <div className="w-9 h-9 rounded-full bg-blue-50 text-blue-600 flex items-center justify-center">
+              <ShoppingBag className="w-4 h-4" />
+            </div>
+            <div>
+              <span className="text-sm font-semibold text-slate-800 block">মার্কেটপ্লেস</span>
+              <span className="text-[11px] text-slate-500">সব ধরনের পণ্য কেনাবেচা করুন</span>
+            </div>
+          </div>
+          <ChevronRight className="w-4 h-4 text-slate-400" />
+        </button>
+
+        <button
+          type="button"
+          onClick={onOpenAds}
+          className="w-full min-h-[56px] px-4 flex items-center justify-between gap-3 hover:bg-slate-50 text-left"
+        >
+          <div className="flex items-center gap-3">
+            <div className="w-9 h-9 rounded-full bg-blue-50 text-blue-600 flex items-center justify-center">
+              <Megaphone className="w-4 h-4" />
+            </div>
+            <div>
+              <span className="text-sm font-semibold text-slate-800 block">অ্যাডস ম্যানেজার</span>
+              <span className="text-[11px] text-slate-500">বিকাশ, নগদ, রকেট, উপায় ও কার্ডে বিজ্ঞাপন</span>
+            </div>
+          </div>
+          <ChevronRight className="w-4 h-4 text-slate-400" />
+        </button>
+
+        <button
+          type="button"
+          onClick={onOpenShorts}
+          className="w-full min-h-[56px] px-4 flex items-center justify-between gap-3 hover:bg-slate-50 text-left"
+        >
+          <div className="flex items-center gap-3">
+            <div className="w-9 h-9 rounded-full bg-blue-50 text-blue-600 flex items-center justify-center">
+              <Film className="w-4 h-4" />
+            </div>
+            <span className="text-sm font-semibold text-slate-800">শর্টস ভিডিও</span>
           </div>
           <ChevronRight className="w-4 h-4 text-slate-400" />
         </button>
@@ -154,7 +231,9 @@ export function MenuView({
               </div>
               <div>
                 <span className="text-sm font-bold text-blue-700 block">অ্যাডমিন প্যানেল</span>
-                <span className="text-[11px] text-slate-500">ব্যবহারকারী, পোস্ট, রিপোর্ট ও ঘোষণা</span>
+                <span className="text-[11px] text-slate-500">
+                  ব্যবহারকারী, মার্কেটপ্লেস, বিজ্ঞাপন ও পেমেন্ট
+                </span>
               </div>
             </div>
             <ChevronRight className="w-4 h-4 text-blue-600" />

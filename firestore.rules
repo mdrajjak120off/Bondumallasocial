@@ -126,7 +126,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'authorId', 'authorName', 'authorPhoto', 'text', 'photoUrl', 'visibility',
           'likeCount', 'loveCount', 'hahaCount', 'wowCount', 'sadCount', 'commentCount',
-          'shareCount', 'sharedPost', 'communityId', 'communityName', 'linkUrl', 'linkType',
+          'shareCount', 'sharedPost', 'communityId', 'communityName', 'communityType', 'linkUrl', 'linkType',
           'isSample', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.authorId)
@@ -138,6 +138,7 @@ service cloud.firestore {
         && (!('sharedPost' in data) || data.sharedPost == null || isValidSharedPost(data.sharedPost))
         && (!('communityId' in data) || (data.communityId is string && data.communityId.size() <= 128))
         && (!('communityName' in data) || (data.communityName is string && data.communityName.size() <= 80))
+        && (!('communityType' in data) || data.communityType in ['', 'page', 'group'])
         && (!('linkUrl' in data) || (data.linkUrl is string && data.linkUrl.size() <= 600))
         && (!('linkType' in data) || data.linkType in ['', 'youtube', 'video', 'web'])
         && (
@@ -165,7 +166,7 @@ service cloud.firestore {
           'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'name', 'type', 'category', 'description', 'coverUrl',
+          'name', 'type', 'category', 'description', 'coverUrl', 'profileUrl',
           'creatorId', 'creatorName', 'members', 'memberCount',
           'createdAt', 'updatedAt'
         ])
@@ -174,11 +175,104 @@ service cloud.firestore {
         && data.category is string && data.category.size() >= 1 && data.category.size() <= 50
         && data.description is string && data.description.size() <= 400
         && data.coverUrl is string && data.coverUrl.size() <= 220000
+        && (!('profileUrl' in data) || (data.profileUrl is string && data.profileUrl.size() <= 220000))
         && isValidId(data.creatorId)
         && data.creatorName is string && data.creatorName.size() >= 1 && data.creatorName.size() <= 80
         && data.members is list && data.members.size() >= 1 && data.members.size() <= 500
         && isValidId(data.members[0])
         && data.memberCount is int && data.memberCount >= 0
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMarketplaceItem(data) {
+      return data.keys().hasAll([
+          'sellerId', 'sellerName', 'sellerPhoto', 'title', 'price', 'category',
+          'condition', 'location', 'description', 'contactPhone', 'images',
+          'status', 'isApproved', 'isFeatured', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'sellerId', 'sellerName', 'sellerPhoto', 'title', 'price', 'category',
+          'condition', 'location', 'description', 'contactPhone', 'images',
+          'status', 'isApproved', 'isFeatured', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.sellerId)
+        && data.sellerName is string && data.sellerName.size() >= 1 && data.sellerName.size() <= 80
+        && data.sellerPhoto is string && data.sellerPhoto.size() <= 220000
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && data.price is number && data.price >= 0 && data.price <= 1000000000
+        && data.category is string && data.category.size() >= 1 && data.category.size() <= 50
+        && data.condition in ['new', 'used']
+        && data.location is string && data.location.size() >= 1 && data.location.size() <= 80
+        && data.description is string && data.description.size() <= 1000
+        && data.contactPhone is string && data.contactPhone.size() <= 40
+        && data.images is list && data.images.size() <= 4
+        && (data.images.size() == 0 || (data.images[0] is string && data.images[0].size() <= 220000))
+        && data.status in ['active', 'sold']
+        && data.isApproved is bool
+        && data.isFeatured is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPaymentConfig(data) {
+      return data.keys().hasAll([
+          'bkashNumber', 'bkashType', 'nagadNumber', 'nagadType',
+          'rocketNumber', 'rocketType', 'upayNumber', 'upayType',
+          'bankDetails', 'instructions', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'bkashNumber', 'bkashType', 'nagadNumber', 'nagadType',
+          'rocketNumber', 'rocketType', 'upayNumber', 'upayType',
+          'bankDetails', 'instructions', 'updatedAt'
+        ])
+        && data.bkashNumber is string && data.bkashNumber.size() <= 120
+        && data.bkashType is string && data.bkashType.size() <= 40
+        && data.nagadNumber is string && data.nagadNumber.size() <= 120
+        && data.nagadType is string && data.nagadType.size() <= 40
+        && data.rocketNumber is string && data.rocketNumber.size() <= 120
+        && data.rocketType is string && data.rocketType.size() <= 40
+        && data.upayNumber is string && data.upayNumber.size() <= 120
+        && data.upayType is string && data.upayType.size() <= 40
+        && data.bankDetails is string && data.bankDetails.size() <= 600
+        && data.instructions is string && data.instructions.size() <= 600
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAdCampaign(data) {
+      return data.keys().hasAll([
+          'advertiserId', 'advertiserName', 'advertiserPhoto', 'title',
+          'targetType', 'targetId', 'targetUrl', 'ctaLabel', 'description',
+          'mediaUrl', 'mediaType', 'budget', 'durationDays', 'paymentMethod',
+          'senderNumber', 'transactionId', 'status', 'adminNote', 'clicks',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'advertiserId', 'advertiserName', 'advertiserPhoto', 'title',
+          'targetType', 'targetId', 'targetUrl', 'ctaLabel', 'description',
+          'mediaUrl', 'mediaType', 'budget', 'durationDays', 'paymentMethod',
+          'senderNumber', 'transactionId', 'status', 'adminNote', 'clicks',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.advertiserId)
+        && data.advertiserName is string && data.advertiserName.size() >= 1 && data.advertiserName.size() <= 80
+        && data.advertiserPhoto is string && data.advertiserPhoto.size() <= 220000
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && data.targetType in ['post', 'page', 'group', 'product', 'custom']
+        && data.targetId is string && data.targetId.size() <= 128
+        && data.targetUrl is string && data.targetUrl.size() <= 600
+        && data.ctaLabel is string && data.ctaLabel.size() >= 1 && data.ctaLabel.size() <= 40
+        && data.description is string && data.description.size() <= 600
+        && data.mediaUrl is string && data.mediaUrl.size() <= 220000
+        && data.mediaType in ['image', 'video', 'none']
+        && data.budget is number && data.budget >= 50 && data.budget <= 10000000
+        && data.durationDays is int && data.durationDays >= 1 && data.durationDays <= 365
+        && data.paymentMethod in ['bkash', 'nagad', 'rocket', 'upay', 'card_bank']
+        && data.senderNumber is string && data.senderNumber.size() >= 3 && data.senderNumber.size() <= 40
+        && data.transactionId is string && data.transactionId.size() >= 3 && data.transactionId.size() <= 80
+        && data.status in ['pending', 'approved', 'rejected']
+        && data.adminNote is string && data.adminNote.size() <= 300
+        && data.clicks is int && data.clicks >= 0
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -732,7 +826,7 @@ service cloud.firestore {
         && (
           (existing().creatorId == request.auth.uid
             && incoming().diff(existing()).affectedKeys().hasOnly([
-              'name', 'category', 'description', 'coverUrl', 'updatedAt'
+              'name', 'category', 'description', 'coverUrl', 'profileUrl', 'updatedAt'
             ])) ||
           (incoming().diff(existing()).affectedKeys().hasOnly([
               'members', 'memberCount', 'updatedAt'
@@ -741,6 +835,80 @@ service cloud.firestore {
           isAdmin()
         );
       allow delete: if isSignedIn() && isValidId(communityId) && (
+        existing().creatorId == request.auth.uid || isAdmin()
+      );
+    }
+
+    // 10b. Dedicated Pages Collection
+    match /pages/{pageId} {
+      allow get: if isSignedIn() && isValidId(pageId) && (
+        resource == null || resource.data.type == 'page'
+      );
+      allow list: if isSignedIn() && resource.data.type == 'page';
+      allow create: if isSignedIn() && isValidId(pageId)
+        && isCallerNotBlocked()
+        && isValidCommunity(incoming())
+        && incoming().type == 'page'
+        && incoming().creatorId == request.auth.uid
+        && request.auth.uid in incoming().members
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn() && isValidId(pageId)
+        && isCallerNotBlocked()
+        && isValidCommunity(incoming())
+        && incoming().creatorId == existing().creatorId
+        && incoming().type == existing().type
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (existing().creatorId == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'category', 'description', 'coverUrl', 'profileUrl', 'updatedAt'
+            ])) ||
+          (incoming().diff(existing()).affectedKeys().hasOnly([
+              'members', 'memberCount', 'updatedAt'
+            ])
+            && (incoming().memberCount - existing().memberCount == 1 || incoming().memberCount - existing().memberCount == -1)) ||
+          isAdmin()
+        );
+      allow delete: if isSignedIn() && isValidId(pageId) && (
+        existing().creatorId == request.auth.uid || isAdmin()
+      );
+    }
+
+    // 10c. Dedicated Groups Collection
+    match /groups/{groupId} {
+      allow get: if isSignedIn() && isValidId(groupId) && (
+        resource == null || resource.data.type == 'group'
+      );
+      allow list: if isSignedIn() && resource.data.type == 'group';
+      allow create: if isSignedIn() && isValidId(groupId)
+        && isCallerNotBlocked()
+        && isValidCommunity(incoming())
+        && incoming().type == 'group'
+        && incoming().creatorId == request.auth.uid
+        && request.auth.uid in incoming().members
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn() && isValidId(groupId)
+        && isCallerNotBlocked()
+        && isValidCommunity(incoming())
+        && incoming().creatorId == existing().creatorId
+        && incoming().type == existing().type
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (existing().creatorId == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'category', 'description', 'coverUrl', 'profileUrl', 'updatedAt'
+            ])) ||
+          (incoming().diff(existing()).affectedKeys().hasOnly([
+              'members', 'memberCount', 'updatedAt'
+            ])
+            && (incoming().memberCount - existing().memberCount == 1 || incoming().memberCount - existing().memberCount == -1)) ||
+          isAdmin()
+        );
+      allow delete: if isSignedIn() && isValidId(groupId) && (
         existing().creatorId == request.auth.uid || isAdmin()
       );
     }
@@ -809,6 +977,96 @@ service cloud.firestore {
           && (existing().authorId == request.auth.uid || isAdmin())
           && exists(/databases/$(database)/documents/shorts/$(shortId));
       }
+    }
+
+    // 12. Marketplace Listings
+    match /marketplace/{productId} {
+      allow get: if isSignedIn() && isValidId(productId) && (
+        resource == null || resource.data.isApproved == true ||
+        resource.data.sellerId == request.auth.uid || isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        resource.data.isApproved == true ||
+        resource.data.sellerId == request.auth.uid || isAdmin()
+      );
+      allow create: if isSignedIn() && isValidId(productId)
+        && isCallerNotBlocked()
+        && isValidMarketplaceItem(incoming())
+        && incoming().sellerId == request.auth.uid
+        && incoming().status == 'active'
+        && incoming().isApproved == true
+        && incoming().isFeatured == false
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn() && isValidId(productId)
+        && isValidMarketplaceItem(incoming())
+        && incoming().sellerId == existing().sellerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (existing().sellerId == request.auth.uid && isCallerNotBlocked()
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'price', 'category', 'condition', 'location',
+              'description', 'contactPhone', 'images', 'status', 'updatedAt'
+            ])) ||
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'isApproved', 'isFeatured', 'status', 'updatedAt'
+          ]))
+        );
+      allow delete: if isSignedIn() && isValidId(productId) && (
+        existing().sellerId == request.auth.uid || isAdmin()
+      );
+    }
+
+    // 13. Platform Settings (Payment Gateways Config)
+    match /settings/{docId} {
+      allow get: if isSignedIn() && isValidId(docId);
+      allow list: if isAdmin() && resource.data.bkashNumber is string;
+      allow create: if isAdmin() && isValidId(docId)
+        && isValidPaymentConfig(incoming())
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin() && isValidId(docId)
+        && isValidPaymentConfig(incoming())
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    // 14. Ads Manager & Sponsored Campaigns
+    match /ads/{adId} {
+      allow get: if isSignedIn() && isValidId(adId) && (
+        resource == null || resource.data.status == 'approved' ||
+        resource.data.advertiserId == request.auth.uid || isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        resource.data.status == 'approved' ||
+        resource.data.advertiserId == request.auth.uid || isAdmin()
+      );
+      allow create: if isSignedIn() && isValidId(adId)
+        && isCallerNotBlocked()
+        && isValidAdCampaign(incoming())
+        && incoming().advertiserId == request.auth.uid
+        && incoming().status == 'pending'
+        && incoming().adminNote == ''
+        && incoming().clicks == 0
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn() && isValidId(adId)
+        && isValidAdCampaign(incoming())
+        && incoming().advertiserId == existing().advertiserId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isCallerNotBlocked()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['clicks', 'updatedAt'])
+            && incoming().clicks == existing().clicks + 1) ||
+          (isAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminNote', 'updatedAt'])
+            && incoming().status in ['pending', 'approved', 'rejected'])
+        );
+      allow delete: if isSignedIn() && isValidId(adId) && (
+        (existing().advertiserId == request.auth.uid && existing().status != 'approved') ||
+        isAdmin()
+      );
     }
   }
 }

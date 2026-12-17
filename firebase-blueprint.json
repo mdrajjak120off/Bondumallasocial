@@ -510,6 +510,7 @@
         "category": { "type": "string", "minLength": 1, "maxLength": 50 },
         "description": { "type": "string", "maxLength": 400 },
         "coverUrl": { "type": "string", "maxLength": 220000 },
+        "profileUrl": { "type": "string", "maxLength": 220000 },
         "creatorId": { "type": "string", "minLength": 1, "maxLength": 128 },
         "creatorName": { "type": "string", "minLength": 1, "maxLength": 80 },
         "members": { "type": "array" },
@@ -586,6 +587,129 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["shortId", "authorId", "authorName", "authorPhoto", "text", "createdAt"]
+    },
+    "MarketplaceItem": {
+      "title": "MarketplaceItem",
+      "description": "Product listing on Bondhumela Marketplace.",
+      "type": "object",
+      "properties": {
+        "sellerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "sellerName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "sellerPhoto": { "type": "string", "maxLength": 220000 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "price": { "type": "number" },
+        "category": { "type": "string", "minLength": 1, "maxLength": 50 },
+        "condition": { "type": "string", "enum": ["new", "used"] },
+        "location": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "description": { "type": "string", "maxLength": 1000 },
+        "contactPhone": { "type": "string", "maxLength": 40 },
+        "images": { "type": "array" },
+        "status": { "type": "string", "enum": ["active", "sold"] },
+        "isApproved": { "type": "boolean" },
+        "isFeatured": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "sellerId",
+        "sellerName",
+        "sellerPhoto",
+        "title",
+        "price",
+        "category",
+        "condition",
+        "location",
+        "description",
+        "contactPhone",
+        "images",
+        "status",
+        "isApproved",
+        "isFeatured",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PaymentConfig": {
+      "title": "PaymentConfig",
+      "description": "Admin-managed Bangladeshi mobile banking and card/bank instructions.",
+      "type": "object",
+      "properties": {
+        "bkashNumber": { "type": "string", "maxLength": 120 },
+        "bkashType": { "type": "string", "maxLength": 40 },
+        "nagadNumber": { "type": "string", "maxLength": 120 },
+        "nagadType": { "type": "string", "maxLength": 40 },
+        "rocketNumber": { "type": "string", "maxLength": 120 },
+        "rocketType": { "type": "string", "maxLength": 40 },
+        "upayNumber": { "type": "string", "maxLength": 120 },
+        "upayType": { "type": "string", "maxLength": 40 },
+        "bankDetails": { "type": "string", "maxLength": 600 },
+        "instructions": { "type": "string", "maxLength": 600 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "bkashNumber",
+        "bkashType",
+        "nagadNumber",
+        "nagadType",
+        "rocketNumber",
+        "rocketType",
+        "upayNumber",
+        "upayType",
+        "bankDetails",
+        "instructions",
+        "updatedAt"
+      ]
+    },
+    "AdCampaign": {
+      "title": "AdCampaign",
+      "description": "Sponsored ad campaign with manual Bangladesh payment verification.",
+      "type": "object",
+      "properties": {
+        "advertiserId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "advertiserName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "advertiserPhoto": { "type": "string", "maxLength": 220000 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "targetType": { "type": "string", "enum": ["post", "page", "group", "product", "custom"] },
+        "targetId": { "type": "string", "maxLength": 128 },
+        "targetUrl": { "type": "string", "maxLength": 600 },
+        "ctaLabel": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "description": { "type": "string", "maxLength": 600 },
+        "mediaUrl": { "type": "string", "maxLength": 220000 },
+        "mediaType": { "type": "string", "enum": ["image", "video", "none"] },
+        "budget": { "type": "number" },
+        "durationDays": { "type": "integer" },
+        "paymentMethod": { "type": "string", "enum": ["bkash", "nagad", "rocket", "upay", "card_bank"] },
+        "senderNumber": { "type": "string", "minLength": 3, "maxLength": 40 },
+        "transactionId": { "type": "string", "minLength": 3, "maxLength": 80 },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "adminNote": { "type": "string", "maxLength": 300 },
+        "clicks": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "advertiserId",
+        "advertiserName",
+        "advertiserPhoto",
+        "title",
+        "targetType",
+        "targetId",
+        "targetUrl",
+        "ctaLabel",
+        "description",
+        "mediaUrl",
+        "mediaType",
+        "budget",
+        "durationDays",
+        "paymentMethod",
+        "senderNumber",
+        "transactionId",
+        "status",
+        "adminNote",
+        "clicks",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -647,7 +771,15 @@
     },
     "/communities/{communityId}": {
       "schema": { "$ref": "#/entities/Community" },
-      "description": "User-created Pages and Groups."
+      "description": "Legacy combined Pages and Groups collection."
+    },
+    "/pages/{pageId}": {
+      "schema": { "$ref": "#/entities/Community" },
+      "description": "User-created Pages."
+    },
+    "/groups/{groupId}": {
+      "schema": { "$ref": "#/entities/Community" },
+      "description": "User-created Groups."
     },
     "/shorts/{shortId}": {
       "schema": { "$ref": "#/entities/ShortVideo" },
@@ -660,6 +792,18 @@
     "/shorts/{shortId}/comments/{commentId}": {
       "schema": { "$ref": "#/entities/ShortComment" },
       "description": "Comments on Shorts."
+    },
+    "/marketplace/{productId}": {
+      "schema": { "$ref": "#/entities/MarketplaceItem" },
+      "description": "Marketplace buy-and-sell listings."
+    },
+    "/ads/{adId}": {
+      "schema": { "$ref": "#/entities/AdCampaign" },
+      "description": "Sponsored ad campaigns and payment verifications."
+    },
+    "/settings/{docId}": {
+      "schema": { "$ref": "#/entities/PaymentConfig" },
+      "description": "Platform settings such as paymentConfig."
     }
   }
 }

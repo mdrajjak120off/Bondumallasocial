@@ -2,7 +2,17 @@ export type ReactionType = 'like' | 'love' | 'haha' | 'wow' | 'sad';
 
 export type LinkType = 'youtube' | 'video' | 'web' | '';
 
-export type NavTab = 'home' | 'friends' | 'shorts' | 'compose' | 'notifications' | 'menu';
+export type NavTab =
+  | 'home'
+  | 'friends'
+  | 'shorts'
+  | 'marketplace'
+  | 'pages'
+  | 'groups'
+  | 'ads'
+  | 'compose'
+  | 'notifications'
+  | 'menu';
 
 export type SubView =
   | { type: 'tab' }
@@ -10,8 +20,8 @@ export type SubView =
   | { type: 'chat-list' }
   | { type: 'chat-room'; otherUserId: string }
   | { type: 'search'; initialQuery?: string }
-  | { type: 'communities' }
-  | { type: 'community-detail'; communityId: string }
+  | { type: 'page-detail'; pageId: string }
+  | { type: 'group-detail'; groupId: string }
   | { type: 'admin' }
   | { type: 'blocked-users' };
 
@@ -34,6 +44,16 @@ export const LIMITS = {
   COMMUNITY_DESC_MAX: 400,
   SHORT_TITLE_MAX: 180,
   SHORT_VIDEO_URL_MAX: 800,
+  PRODUCT_TITLE_MAX: 120,
+  PRODUCT_DESC_MAX: 1000,
+  PRODUCT_LOCATION_MAX: 80,
+  PRODUCT_PHONE_MAX: 40,
+  AD_TITLE_MAX: 120,
+  AD_DESC_MAX: 600,
+  AD_CTA_MAX: 40,
+  AD_NOTE_MAX: 300,
+  TRX_ID_MAX: 80,
+  PAYMENT_NUMBER_MAX: 120,
 } as const;
 
 export interface UserProfile {
@@ -82,6 +102,7 @@ export interface Post {
   sharedPost?: SharedPostRef | null;
   communityId?: string;
   communityName?: string;
+  communityType?: 'page' | 'group' | '';
   linkUrl?: string;
   linkType?: LinkType;
   isSample: boolean;
@@ -96,6 +117,7 @@ export interface Community {
   category: string;
   description: string;
   coverUrl: string;
+  profileUrl: string;
   creatorId: string;
   creatorName: string;
   members: string[];
@@ -127,6 +149,90 @@ export interface ShortComment {
   authorPhoto: string;
   text: string;
   createdAtMs: number;
+}
+
+export type MarketplaceCategory =
+  | 'ইলেকট্রনিক্স'
+  | 'মোবাইল'
+  | 'ফ্যাশন'
+  | 'হোম অ্যান্ড লিভিং'
+  | 'গাড়ি ও বাইক'
+  | 'প্রপার্টি'
+  | 'বই'
+  | 'সার্ভিস'
+  | 'অন্যান্য';
+
+export const MARKETPLACE_CATEGORIES: MarketplaceCategory[] = [
+  'ইলেকট্রনিক্স',
+  'মোবাইল',
+  'ফ্যাশন',
+  'হোম অ্যান্ড লিভিং',
+  'গাড়ি ও বাইক',
+  'প্রপার্টি',
+  'বই',
+  'সার্ভিস',
+  'অন্যান্য',
+];
+
+export interface MarketplaceItem {
+  id: string;
+  sellerId: string;
+  sellerName: string;
+  sellerPhoto: string;
+  title: string;
+  price: number;
+  category: MarketplaceCategory;
+  condition: 'new' | 'used';
+  location: string;
+  description: string;
+  contactPhone: string;
+  images: string[];
+  status: 'active' | 'sold';
+  isApproved: boolean;
+  isFeatured: boolean;
+  createdAtMs: number;
+  updatedAtMs: number;
+}
+
+export type PaymentMethod = 'bkash' | 'nagad' | 'rocket' | 'upay' | 'card_bank';
+
+export interface PaymentConfig {
+  bkashNumber: string;
+  bkashType: string;
+  nagadNumber: string;
+  nagadType: string;
+  rocketNumber: string;
+  rocketType: string;
+  upayNumber: string;
+  upayType: string;
+  bankDetails: string;
+  instructions: string;
+  updatedAtMs: number;
+}
+
+export interface AdCampaign {
+  id: string;
+  advertiserId: string;
+  advertiserName: string;
+  advertiserPhoto: string;
+  title: string;
+  targetType: 'post' | 'page' | 'group' | 'product' | 'custom';
+  targetId: string;
+  targetUrl: string;
+  ctaLabel: string;
+  description: string;
+  mediaUrl: string;
+  mediaType: 'image' | 'video' | 'none';
+  budget: number;
+  durationDays: number;
+  paymentMethod: PaymentMethod;
+  senderNumber: string;
+  transactionId: string;
+  status: 'pending' | 'approved' | 'rejected';
+  adminNote: string;
+  clicks: number;
+  createdAtMs: number;
+  updatedAtMs: number;
 }
 
 export interface CommentItem {

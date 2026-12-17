@@ -50,7 +50,7 @@ interface PostCardProps {
   }) => void;
   onBlockUser: (targetUid: string, targetName: string) => Promise<void>;
   onShare: (post: Post) => void;
-  onOpenCommunity?: (communityId: string) => void;
+  onOpenCommunity?: (communityId: string, communityType?: 'page' | 'group') => void;
   highlighted?: boolean;
 }
 
@@ -223,7 +223,14 @@ export function PostCard({
                   <span aria-hidden="true">·</span>
                   <button
                     type="button"
-                    onClick={() => onOpenCommunity?.(post.communityId!)}
+                    onClick={() =>
+                      onOpenCommunity?.(
+                        post.communityId!,
+                        post.communityType === 'group' || post.communityType === 'page'
+                          ? post.communityType
+                          : undefined,
+                      )
+                    }
                     className="font-semibold text-blue-700 hover:underline truncate"
                   >
                     {post.communityName}
