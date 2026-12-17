@@ -118,6 +118,8 @@ export async function compressImageToDataUrl(
 
 export function mapAuthErrorBangla(code: string): string {
   switch (code) {
+    case 'auth/missing-email':
+      return 'অনুগ্রহ করে আপনার ইমেইল ঠিকানা লিখুন।';
     case 'auth/invalid-email':
       return 'সঠিক ইমেইল ঠিকানা লিখুন।';
     case 'auth/user-disabled':
@@ -125,6 +127,7 @@ export function mapAuthErrorBangla(code: string): string {
     case 'auth/user-not-found':
     case 'auth/wrong-password':
     case 'auth/invalid-credential':
+    case 'auth/invalid-login-credentials':
       return 'ইমেইল বা পাসওয়ার্ড সঠিক নয়।';
     case 'auth/email-already-in-use':
       return 'এই ইমেইল দিয়ে আগেই অ্যাকাউন্ট তৈরি করা হয়েছে। লগইন করুন।';
