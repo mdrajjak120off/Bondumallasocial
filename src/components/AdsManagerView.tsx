@@ -1,23 +1,28 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Camera,
   Check,
   Copy,
   ExternalLink,
+  Lock,
   Megaphone,
   MousePointerClick,
   Plus,
+  SlidersHorizontal,
+  Tag,
   Trash2,
   Wallet,
 } from 'lucide-react';
 import {
   AdCampaign,
+  AdPackage,
   Community,
   LIMITS,
   MarketplaceItem,
   PaymentConfig,
   PaymentMethod,
   Post,
+  STARTER_AD_PACKAGES,
   UserProfile,
 } from '../types/social';
 import {
@@ -55,6 +60,8 @@ export interface AdCampaignFormPayload {
   description: string;
   mediaUrl: string;
   mediaType: AdCampaign['mediaType'];
+  packageId: string;
+  packageName: string;
   budget: number;
   durationDays: number;
   paymentMethod: PaymentMethod;
@@ -169,6 +176,8 @@ interface AdsManagerViewProps {
   myPages: Community[];
   myGroups: Community[];
   myProducts: MarketplaceItem[];
+  adPackages: AdPackage[];
+  adPackagesLoading: boolean;
   paymentConfig: PaymentConfig;
   loading: boolean;
   onCreateAd: (payload: AdCampaignFormPayload) => Promise<void>;
@@ -182,6 +191,8 @@ export function AdsManagerView({
   myPages,
   myGroups,
   myProducts,
+  adPackages,
+  adPackagesLoading,
   paymentConfig,
   loading,
   onCreateAd,
@@ -197,7 +208,9 @@ export function AdsManagerView({
   const [mediaDataUrl, setMediaDataUrl] = useState('');
   const [mediaUrlInput, setMediaUrlInput] = useState('');
   const [mediaKind, setMediaKind] = useState<'image' | 'video'>('image');
-  const [budgetStr, setBudgetStr] = useState('200');
+
+  const [selectedPackageId, setSelectedPackageId] = useState<string>('');
+  const [budgetStr, setBudgetStr] = useState('250');
   const [durationStr, setDurationStr] = useState('3');
 
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('bkash');
@@ -210,6 +223,56 @@ export function AdsManagerView({
   const [successMsg, setSuccessMsg] = useState('');
 
   const mediaFileRef = useRef<HTMLInputElement>(null);
+
+  const allowCustomBudget = paymentConfig.allowCustomAdBudget ?? true;
+
+  const activePackages = useMemo<AdPackage[]>(() => {
+    const dbActive = adPackages.filter((p) => p.isActive);
+    if (dbActive.length > 0) return dbActive;
+    if (!paymentConfig.packagesInitialized && adPackages.length === 0) {
+      return STARTER_AD_PACKAGES.map((p) => ({ ...p, createdAtMs: 0, updatedAtMs: 0 }));
+    }
+    return [];
+  }, [adPackages, paymentConfig.packagesInitialized]);
+
+  const selectedPackage = useMemo(
+    () => activePackages.find((p) => p.id === selectedPackageId) || null,
+    [activePackages, selectedPackageId],
+  );
+
+  // Sync selection & locked budget/duration automatically when packages update in real time
+  useEffect(() => {
+    if (selectedPackageId === 'custom' && allowCustomBudget) return;
+    const match = activePackages.find((p) => p.id === selectedPackageId);
+    if (match) {
+      setBudgetStr(String(match.price));
+      setDurationStr(String(match.durationDays));
+      return;
+    }
+    if (activePackages.length > 0) {
+      const first = activePackages[0];
+      setSelectedPackageId(first.id);
+      setBudgetStr(String(first.price));
+      setDurationStr(String(first.durationDays));
+    } else if (allowCustomBudget) {
+      setSelectedPackageId('custom');
+    } else {
+      setSelectedPackageId('');
+    }
+  }, [activePackages, selectedPackageId, allowCustomBudget]);
+
+  const handleSelectPackage = (pkg: AdPackage) => {
+    setSelectedPackageId(pkg.id);
+    setBudgetStr(String(pkg.price));
+    setDurationStr(String(pkg.durationDays));
+    setFormError('');
+  };
+
+  const handleSelectCustom = () => {
+    if (!allowCustomBudget) return;
+    setSelectedPackageId('custom');
+    setFormError('');
+  };
 
   const selectableTargets = useMemo(() => {
     if (targetType === 'post') {
@@ -303,8 +366,18 @@ export function AdsManagerView({
     const cleanTitle = title.trim().slice(0, LIMITS.AD_TITLE_MAX);
     const cleanDesc = description.trim().slice(0, LIMITS.AD_DESC_MAX);
     const cleanCta = (ctaLabel.trim() || CTA_PRESETS[0]).slice(0, LIMITS.AD_CTA_MAX);
-    const budget = Math.round(Number(budgetStr.replace(/[^\d.]/g, '')));
-    const durationDays = Math.round(Number(durationStr.replace(/[^\d]/g, '')));
+    const isCustom = selectedPackageId === 'custom';
+    if (!selectedPackage && !isCustom) {
+      setFormError('অনুগ্রহ করে একটি বিজ্ঞাপন প্যাকেজ নির্বাচন করুন।');
+      return;
+    }
+
+    const budget = selectedPackage
+      ? selectedPackage.price
+      : Math.round(Number(budgetStr.replace(/[^\d.]/g, '')));
+    const durationDays = selectedPackage
+      ? selectedPackage.durationDays
+      : Math.round(Number(durationStr.replace(/[^\d]/g, '')));
     const cleanSender = senderNumber.trim().slice(0, 40);
     const cleanTrx = transactionId.trim().slice(0, LIMITS.TRX_ID_MAX);
 
@@ -371,6 +444,8 @@ export function AdsManagerView({
         description: cleanDesc,
         mediaUrl: resolvedMedia,
         mediaType: resolvedMediaType,
+        packageId: selectedPackage ? selectedPackage.id : 'custom',
+        packageName: selectedPackage ? selectedPackage.name : 'কাস্টম বাজেট',
         budget,
         durationDays,
         paymentMethod,
@@ -535,49 +610,21 @@ export function AdsManagerView({
               />
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">
-                  বাটনের লেখা (CTA)
-                </label>
-                <select
-                  value={ctaLabel}
-                  onChange={(e) => setCtaLabel(e.target.value)}
-                  className="w-full min-h-[44px] rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900"
-                >
-                  {CTA_PRESETS.map((c) => (
-                    <option key={c} value={c}>
-                      {c}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">
-                  বাজেট (BDT ৳) *
-                </label>
-                <input
-                  type="number"
-                  min={50}
-                  max={10000000}
-                  value={budgetStr}
-                  onChange={(e) => setBudgetStr(e.target.value)}
-                  className="w-full min-h-[44px] rounded-xl border border-slate-200 bg-slate-50 px-3.5 text-sm text-slate-900 tabular-nums"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">
-                  মেয়াদ (দিন) *
-                </label>
-                <input
-                  type="number"
-                  min={1}
-                  max={365}
-                  value={durationStr}
-                  onChange={(e) => setDurationStr(e.target.value)}
-                  className="w-full min-h-[44px] rounded-xl border border-slate-200 bg-slate-50 px-3.5 text-sm text-slate-900 tabular-nums"
-                />
-              </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                বাটনের লেখা (CTA)
+              </label>
+              <select
+                value={ctaLabel}
+                onChange={(e) => setCtaLabel(e.target.value)}
+                className="w-full min-h-[44px] rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900"
+              >
+                {CTA_PRESETS.map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </select>
             </div>
 
             {/* Media Image / Video */}
@@ -641,12 +688,172 @@ export function AdsManagerView({
             </div>
           </div>
 
+          {/* Section 2: Dynamic Pricing Packages */}
+          <div className="pt-4 border-t border-slate-100 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                <Tag className="w-4 h-4 text-blue-600" />
+                <span>২. অ্যাড প্রাইস প্যাকেজ ও মেয়াদ নির্বাচন</span>
+              </h2>
+              {selectedPackage && (
+                <span className="text-[11px] font-semibold text-blue-700 inline-flex items-center gap-1">
+                  <Lock className="w-3 h-3" />
+                  <span>প্যাকেজ নির্ধারিত</span>
+                </span>
+              )}
+            </div>
+
+            {adPackagesLoading ? (
+              <p className="text-xs text-slate-500 py-4 text-center">
+                প্যাকেজের তালিকা লোড হচ্ছে...
+              </p>
+            ) : activePackages.length === 0 && !allowCustomBudget ? (
+              <div className="rounded-xl bg-amber-50 border border-amber-200 p-3.5 text-xs text-amber-800">
+                বর্তমানে কোনো সক্রিয় বিজ্ঞাপন প্যাকেজ নেই। অনুগ্রহ করে অ্যাডমিনের সাথে যোগাযোগ করুন।
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {activePackages.map((pkg) => {
+                  const isSelected = selectedPackageId === pkg.id;
+                  return (
+                    <button
+                      key={pkg.id}
+                      type="button"
+                      onClick={() => handleSelectPackage(pkg)}
+                      className={`text-left rounded-2xl border p-4 space-y-2.5 transition-all ${
+                        isSelected
+                          ? 'border-blue-600 bg-blue-50/70 ring-2 ring-blue-500/20'
+                          : 'border-slate-200 bg-white hover:border-blue-300'
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <p className="text-sm font-bold text-slate-900">{pkg.name}</p>
+                          <p className="text-xs text-slate-500 mt-0.5 tabular-nums">
+                            মেয়াদ: {toBanglaDigits(pkg.durationDays)} দিন · {pkg.estimatedReach}
+                          </p>
+                        </div>
+                        <div className="text-right shrink-0">
+                          <span className="text-base font-bold text-blue-700 tabular-nums">
+                            ৳ {toBanglaDigits(pkg.price)}
+                          </span>
+                        </div>
+                      </div>
+
+                      {pkg.features.length > 0 && (
+                        <ul className="space-y-1 pt-1 border-t border-slate-100">
+                          {pkg.features.map((feat, idx) => (
+                            <li
+                              key={idx}
+                              className="text-xs text-slate-700 flex items-start gap-1.5"
+                            >
+                              <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0 mt-0.5" />
+                              <span>{feat}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </button>
+                  );
+                })}
+
+                {allowCustomBudget && (
+                  <button
+                    type="button"
+                    onClick={handleSelectCustom}
+                    className={`text-left rounded-2xl border p-4 space-y-2 transition-all ${
+                      selectedPackageId === 'custom'
+                        ? 'border-blue-600 bg-blue-50/70 ring-2 ring-blue-500/20'
+                        : 'border-dashed border-slate-300 bg-slate-50/60 hover:border-blue-400'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
+                        <SlidersHorizontal className="w-4 h-4 text-blue-600" />
+                        <span>কাস্টম বাজেট</span>
+                      </span>
+                      <span className="text-xs font-semibold text-blue-700">নিজে নির্ধারণ করুন</span>
+                    </div>
+                    <p className="text-xs text-slate-600 leading-relaxed">
+                      আপনার নিজের পছন্দমতো বাজেট (সর্বনিম্ন ৳৫০) এবং প্রচারের দিন সংখ্যা নির্ধারণ করুন।
+                    </p>
+                  </button>
+                )}
+              </div>
+            )}
+
+            {/* Locked or Custom Budget & Duration Inputs */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  বাজেট (BDT ৳) *
+                </label>
+                <input
+                  type="number"
+                  min={50}
+                  max={10000000}
+                  readOnly={Boolean(selectedPackage)}
+                  value={budgetStr}
+                  onChange={(e) => setBudgetStr(e.target.value)}
+                  className={`w-full min-h-[44px] rounded-xl border px-3.5 text-sm tabular-nums ${
+                    selectedPackage
+                      ? 'border-blue-200 bg-blue-50/50 text-blue-900 font-bold cursor-not-allowed'
+                      : 'border-slate-200 bg-slate-50 text-slate-900'
+                  }`}
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  মেয়াদ (দিন) *
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  max={365}
+                  readOnly={Boolean(selectedPackage)}
+                  value={durationStr}
+                  onChange={(e) => setDurationStr(e.target.value)}
+                  className={`w-full min-h-[44px] rounded-xl border px-3.5 text-sm tabular-nums ${
+                    selectedPackage
+                      ? 'border-blue-200 bg-blue-50/50 text-blue-900 font-bold cursor-not-allowed'
+                      : 'border-slate-200 bg-slate-50 text-slate-900'
+                  }`}
+                />
+              </div>
+            </div>
+          </div>
+
           {/* Bangladesh Payment Gateways */}
           <div className="pt-4 border-t border-slate-100 space-y-3">
             <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
               <Wallet className="w-4 h-4 text-blue-600" />
-              <span>২. বাংলাদেশের পেমেন্ট গেটওয়ে নির্বাচন ও তথ্য</span>
+              <span>৩. পেমেন্ট সারাংশ ও বাংলাদেশি পেমেন্ট গেটওয়ে</span>
             </h2>
+
+            {/* Selected Package Summary */}
+            <div className="rounded-2xl bg-slate-50 border border-slate-200/80 p-3.5 grid grid-cols-2 sm:grid-cols-3 gap-2.5 text-xs tabular-nums">
+              <div>
+                <span className="text-slate-500 block">নির্বাচিত প্যাকেজ</span>
+                <span className="font-bold text-slate-900">
+                  {selectedPackage ? selectedPackage.name : 'কাস্টম বাজেট'}
+                </span>
+              </div>
+              <div>
+                <span className="text-slate-500 block">পরিশোধযোগ্য মূল্য</span>
+                <span className="font-bold text-blue-700">
+                  ৳ {toBanglaDigits(selectedPackage ? selectedPackage.price : Number(budgetStr) || 0)}
+                </span>
+              </div>
+              <div>
+                <span className="text-slate-500 block">মেয়াদ ও রিচ</span>
+                <span className="font-bold text-slate-900">
+                  {toBanglaDigits(
+                    selectedPackage ? selectedPackage.durationDays : Number(durationStr) || 1,
+                  )}{' '}
+                  দিন{selectedPackage ? ` · ${selectedPackage.estimatedReach}` : ''}
+                </span>
+              </div>
+            </div>
 
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
               {(Object.keys(PAYMENT_METHOD_LABELS) as PaymentMethod[]).map((method) => (
@@ -818,8 +1025,10 @@ export function AdsManagerView({
 
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs bg-slate-50 rounded-xl p-3 tabular-nums">
                   <div>
-                    <span className="text-slate-500 block">বাজেট</span>
-                    <span className="font-bold text-slate-900">৳ {toBanglaDigits(ad.budget)}</span>
+                    <span className="text-slate-500 block">প্যাকেজ ও বাজেট</span>
+                    <span className="font-bold text-slate-900">
+                      {ad.packageName ? `${ad.packageName} · ` : ''}৳ {toBanglaDigits(ad.budget)}
+                    </span>
                   </div>
                   <div>
                     <span className="text-slate-500 block">মেয়াদ</span>

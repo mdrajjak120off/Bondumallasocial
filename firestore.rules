@@ -224,7 +224,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'bkashNumber', 'bkashType', 'nagadNumber', 'nagadType',
           'rocketNumber', 'rocketType', 'upayNumber', 'upayType',
-          'bankDetails', 'instructions', 'updatedAt'
+          'bankDetails', 'instructions', 'allowCustomAdBudget', 'packagesInitialized', 'updatedAt'
         ])
         && data.bkashNumber is string && data.bkashNumber.size() <= 120
         && data.bkashType is string && data.bkashType.size() <= 40
@@ -236,6 +236,29 @@ service cloud.firestore {
         && data.upayType is string && data.upayType.size() <= 40
         && data.bankDetails is string && data.bankDetails.size() <= 600
         && data.instructions is string && data.instructions.size() <= 600
+        && (!('allowCustomAdBudget' in data) || data.allowCustomAdBudget is bool)
+        && (!('packagesInitialized' in data) || data.packagesInitialized is bool)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAdPackage(data) {
+      return data.keys().hasAll([
+          'name', 'price', 'durationDays', 'estimatedReach',
+          'features', 'isActive', 'sortOrder', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'name', 'price', 'durationDays', 'estimatedReach',
+          'features', 'isActive', 'sortOrder', 'createdAt', 'updatedAt'
+        ])
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
+        && data.price is number && data.price >= 50 && data.price <= 10000000
+        && data.durationDays is int && data.durationDays >= 1 && data.durationDays <= 365
+        && data.estimatedReach is string && data.estimatedReach.size() >= 1 && data.estimatedReach.size() <= 80
+        && data.features is list && data.features.size() <= 10
+        && (data.features.size() == 0 || (data.features[0] is string && data.features[0].size() <= 120))
+        && data.isActive is bool
+        && data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 1000
+        && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
 
@@ -250,7 +273,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'advertiserId', 'advertiserName', 'advertiserPhoto', 'title',
           'targetType', 'targetId', 'targetUrl', 'ctaLabel', 'description',
-          'mediaUrl', 'mediaType', 'budget', 'durationDays', 'paymentMethod',
+          'mediaUrl', 'mediaType', 'packageId', 'packageName', 'budget', 'durationDays', 'paymentMethod',
           'senderNumber', 'transactionId', 'status', 'adminNote', 'clicks',
           'createdAt', 'updatedAt'
         ])
@@ -265,6 +288,8 @@ service cloud.firestore {
         && data.description is string && data.description.size() <= 600
         && data.mediaUrl is string && data.mediaUrl.size() <= 220000
         && data.mediaType in ['image', 'video', 'none']
+        && (!('packageId' in data) || (data.packageId is string && data.packageId.size() <= 128))
+        && (!('packageName' in data) || (data.packageName is string && data.packageName.size() <= 80))
         && data.budget is number && data.budget >= 50 && data.budget <= 10000000
         && data.durationDays is int && data.durationDays >= 1 && data.durationDays <= 365
         && data.paymentMethod in ['bkash', 'nagad', 'rocket', 'upay', 'card_bank']
@@ -1027,8 +1052,36 @@ service cloud.firestore {
         && incoming().updatedAt == request.time;
       allow update: if isAdmin() && isValidId(docId)
         && isValidPaymentConfig(incoming())
-        && incoming().updatedAt == request.time;
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'bkashNumber', 'bkashType', 'nagadNumber', 'nagadType',
+          'rocketNumber', 'rocketType', 'upayNumber', 'upayType',
+          'bankDetails', 'instructions', 'allowCustomAdBudget', 'packagesInitialized', 'updatedAt'
+        ]);
       allow delete: if false;
+    }
+
+    // 13b. Dynamic Ad Pricing Packages
+    match /adPackages/{packageId} {
+      allow get: if isSignedIn() && isValidId(packageId) && (
+        resource == null || resource.data.isActive == true || isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        resource.data.isActive == true || isAdmin()
+      );
+      allow create: if isAdmin() && isValidId(packageId)
+        && isValidAdPackage(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin() && isValidId(packageId)
+        && isValidAdPackage(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'price', 'durationDays', 'estimatedReach',
+          'features', 'isActive', 'sortOrder', 'updatedAt'
+        ]);
+      allow delete: if isAdmin() && isValidId(packageId);
     }
 
     // 14. Ads Manager & Sponsored Campaigns

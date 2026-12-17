@@ -55,6 +55,7 @@ import {
 } from './data/sampleData';
 import {
   AdCampaign,
+  AdPackage,
   Announcement,
   CommentItem,
   Community,
@@ -69,6 +70,7 @@ import {
   ReportItem,
   ShortComment,
   ShortVideo,
+  STARTER_AD_PACKAGES,
   SubView,
   UserBlock,
   UserProfile,
@@ -83,7 +85,7 @@ import { ChatView } from './components/ChatView';
 import { NotificationsView } from './components/NotificationsView';
 import { ProfileView } from './components/ProfileView';
 import { SearchView } from './components/SearchView';
-import { AdminPanel } from './components/AdminPanel';
+import { AdminPanel, AdPackageFormPayload } from './components/AdminPanel';
 import { MenuView } from './components/MenuView';
 import { ReportModal } from './components/ReportModal';
 import { ShareModal } from './components/ShareModal';
@@ -108,6 +110,8 @@ const DEFAULT_PAYMENT_CONFIG: PaymentConfig = {
   bankDetails: '',
   instructions:
     'বিজ্ঞাপনের বাজেট অনুযায়ী Send Money বা Payment সম্পন্ন করে সঠিক প্রেরকের নম্বর ও Transaction ID (TrxID) নিচে দিন।',
+  allowCustomAdBudget: true,
+  packagesInitialized: false,
   updatedAtMs: 0,
 };
 
@@ -146,6 +150,8 @@ function BondhumelaApp() {
 
   const [ads, setAds] = useState<AdCampaign[]>([]);
   const [adsLoading, setAdsLoading] = useState(true);
+  const [adPackages, setAdPackages] = useState<AdPackage[]>([]);
+  const [adPackagesLoading, setAdPackagesLoading] = useState(true);
   const [paymentConfig, setPaymentConfig] = useState<PaymentConfig>(DEFAULT_PAYMENT_CONFIG);
 
   const [myReactions, setMyReactions] = useState<Record<string, ReactionType>>({});
@@ -704,6 +710,8 @@ function BondhumelaApp() {
         description: String(data.description || ''),
         mediaUrl: String(data.mediaUrl || ''),
         mediaType: (data.mediaType || 'none') as AdCampaign['mediaType'],
+        packageId: String(data.packageId || ''),
+        packageName: String(data.packageName || ''),
         budget: Number(data.budget || 0),
         durationDays: Number(data.durationDays || 1),
         paymentMethod: (data.paymentMethod || 'bkash') as AdCampaign['paymentMethod'],
@@ -768,6 +776,44 @@ function BondhumelaApp() {
       );
     }
 
+    setAdPackagesLoading(true);
+    const adPackagesQ = isAdmin
+      ? query(collection(db, 'adPackages'), where('isActive', 'in', [true, false]), limit(50))
+      : query(collection(db, 'adPackages'), where('isActive', '==', true), limit(50));
+    const unsubAdPackages = onSnapshot(
+      adPackagesQ,
+      (snap) => {
+        const list: AdPackage[] = snap.docs
+          .map((d) => {
+            const data = d.data();
+            return {
+              id: d.id,
+              name: String(data.name || ''),
+              price: Number(data.price || 100),
+              durationDays: Number(data.durationDays || 1),
+              estimatedReach: String(data.estimatedReach || ''),
+              features: Array.isArray(data.features) ? (data.features as string[]) : [],
+              isActive: Boolean(data.isActive),
+              sortOrder: Number(data.sortOrder ?? 1),
+              createdAtMs: tsToMs(data.createdAt),
+              updatedAtMs: tsToMs(data.updatedAt),
+            };
+          })
+          .sort(
+            (a, b) =>
+              a.sortOrder - b.sortOrder ||
+              a.price - b.price ||
+              a.createdAtMs - b.createdAtMs,
+          );
+        setAdPackages(list);
+        setAdPackagesLoading(false);
+      },
+      (err) => {
+        setAdPackagesLoading(false);
+        handleFirestoreError(err, OperationType.LIST, 'adPackages');
+      },
+    );
+
     const unsubPaymentCfg = onSnapshot(
       doc(db, 'settings', 'paymentConfig'),
       (snap) => {
@@ -784,6 +830,9 @@ function BondhumelaApp() {
             upayType: String(d.upayType || 'পার্সোনাল / মার্চেন্ট'),
             bankDetails: String(d.bankDetails || ''),
             instructions: String(d.instructions || DEFAULT_PAYMENT_CONFIG.instructions),
+            allowCustomAdBudget:
+              d.allowCustomAdBudget !== undefined ? Boolean(d.allowCustomAdBudget) : true,
+            packagesInitialized: Boolean(d.packagesInitialized),
             updatedAtMs: tsToMs(d.updatedAt),
           });
         } else {
@@ -801,6 +850,7 @@ function BondhumelaApp() {
       unsubMarketOwn?.();
       unsubAdsMain();
       unsubAdsOwn?.();
+      unsubAdPackages();
       unsubPaymentCfg();
     };
   }, [verifiedUid, isAdmin]);
@@ -1338,6 +1388,8 @@ function BondhumelaApp() {
         description: payload.description.slice(0, LIMITS.AD_DESC_MAX),
         mediaUrl: payload.mediaUrl.slice(0, LIMITS.PHOTO_MAX),
         mediaType: payload.mediaType,
+        packageId: payload.packageId.slice(0, LIMITS.ID_MAX),
+        packageName: payload.packageName.slice(0, LIMITS.AD_PACKAGE_NAME_MAX),
         budget: payload.budget,
         durationDays: payload.durationDays,
         paymentMethod: payload.paymentMethod,
@@ -2106,20 +2158,157 @@ function BondhumelaApp() {
     }
   };
 
+  const buildPaymentConfigDoc = (overrides: Partial<Omit<PaymentConfig, 'updatedAtMs'>>) => ({
+    bkashNumber: paymentConfig.bkashNumber,
+    bkashType: paymentConfig.bkashType || 'পার্সোনাল / মার্চেন্ট',
+    nagadNumber: paymentConfig.nagadNumber,
+    nagadType: paymentConfig.nagadType || 'পার্সোনাল / মার্চেন্ট',
+    rocketNumber: paymentConfig.rocketNumber,
+    rocketType: paymentConfig.rocketType || 'পার্সোনাল / মার্চেন্ট',
+    upayNumber: paymentConfig.upayNumber,
+    upayType: paymentConfig.upayType || 'পার্সোনাল / মার্চেন্ট',
+    bankDetails: paymentConfig.bankDetails,
+    instructions: paymentConfig.instructions || DEFAULT_PAYMENT_CONFIG.instructions,
+    allowCustomAdBudget: paymentConfig.allowCustomAdBudget ?? true,
+    packagesInitialized: paymentConfig.packagesInitialized ?? false,
+    ...overrides,
+    updatedAt: serverTimestamp(),
+  });
+
   const handleAdminSavePaymentConfig = async (
     config: Omit<PaymentConfig, 'updatedAtMs'>,
   ) => {
     if (!isAdmin) return;
     try {
-      await setDoc(
-        doc(db, 'settings', 'paymentConfig'),
-        {
-          ...config,
+      await setDoc(doc(db, 'settings', 'paymentConfig'), buildPaymentConfigDoc(config), {
+        merge: true,
+      });
+      showToast('পেমেন্ট গেটওয়ে সেটিংস সংরক্ষণ করা হয়েছে।');
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, 'settings/paymentConfig');
+    }
+  };
+
+  const handleAdminSaveAdPackage = async (
+    payload: AdPackageFormPayload,
+    existing?: AdPackage,
+  ) => {
+    if (!isAdmin) return;
+    const pkgId = existing ? existing.id : makeSafeId('pkg');
+    try {
+      const batch = writeBatch(db);
+      if (existing) {
+        batch.update(doc(db, 'adPackages', pkgId), {
+          name: payload.name,
+          price: payload.price,
+          durationDays: payload.durationDays,
+          estimatedReach: payload.estimatedReach,
+          features: payload.features,
+          isActive: payload.isActive,
+          sortOrder: payload.sortOrder,
           updatedAt: serverTimestamp(),
-        },
+        });
+      } else {
+        batch.set(doc(db, 'adPackages', pkgId), {
+          name: payload.name,
+          price: payload.price,
+          durationDays: payload.durationDays,
+          estimatedReach: payload.estimatedReach,
+          features: payload.features,
+          isActive: payload.isActive,
+          sortOrder: payload.sortOrder,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+      if (!paymentConfig.packagesInitialized) {
+        batch.set(
+          doc(db, 'settings', 'paymentConfig'),
+          buildPaymentConfigDoc({ packagesInitialized: true }),
+          { merge: true },
+        );
+      }
+      await batch.commit();
+      showToast(existing ? 'অ্যাড প্যাকেজ আপডেট হয়েছে!' : 'নতুন অ্যাড প্যাকেজ যুক্ত হয়েছে!');
+    } catch (err) {
+      handleFirestoreError(
+        err,
+        existing ? OperationType.UPDATE : OperationType.CREATE,
+        `adPackages/${pkgId}`,
+      );
+    }
+  };
+
+  const handleAdminToggleAdPackageActive = async (pkg: AdPackage) => {
+    if (!isAdmin) return;
+    try {
+      await updateDoc(doc(db, 'adPackages', pkg.id), {
+        isActive: !pkg.isActive,
+        updatedAt: serverTimestamp(),
+      });
+      showToast(pkg.isActive ? 'প্যাকেজটি ইউজারদের থেকে লুকানো হয়েছে।' : 'প্যাকেজটি সক্রিয় করা হয়েছে!');
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `adPackages/${pkg.id}`);
+    }
+  };
+
+  const handleAdminDeleteAdPackage = async (pkg: AdPackage) => {
+    if (!isAdmin) return;
+    try {
+      const batch = writeBatch(db);
+      batch.delete(doc(db, 'adPackages', pkg.id));
+      if (!paymentConfig.packagesInitialized) {
+        batch.set(
+          doc(db, 'settings', 'paymentConfig'),
+          buildPaymentConfigDoc({ packagesInitialized: true }),
+          { merge: true },
+        );
+      }
+      await batch.commit();
+      showToast('অ্যাড প্যাকেজটি মুছে ফেলা হয়েছে।');
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, `adPackages/${pkg.id}`);
+    }
+  };
+
+  const handleAdminSeedStarterPackages = async () => {
+    if (!isAdmin) return;
+    try {
+      const batch = writeBatch(db);
+      STARTER_AD_PACKAGES.forEach((pkg) => {
+        batch.set(doc(db, 'adPackages', pkg.id), {
+          name: pkg.name,
+          price: pkg.price,
+          durationDays: pkg.durationDays,
+          estimatedReach: pkg.estimatedReach,
+          features: pkg.features,
+          isActive: pkg.isActive,
+          sortOrder: pkg.sortOrder,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      });
+      batch.set(
+        doc(db, 'settings', 'paymentConfig'),
+        buildPaymentConfigDoc({ packagesInitialized: true }),
         { merge: true },
       );
-      showToast('পেমেন্ট গেটওয়ে সেটিংস সংরক্ষণ করা হয়েছে।');
+      await batch.commit();
+      showToast('স্টার্টার অ্যাড প্যাকেজগুলো ডাটাবেসে যুক্ত হয়েছে!');
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, 'adPackages');
+    }
+  };
+
+  const handleAdminToggleAllowCustomBudget = async (allow: boolean) => {
+    if (!isAdmin) return;
+    try {
+      await setDoc(
+        doc(db, 'settings', 'paymentConfig'),
+        buildPaymentConfigDoc({ allowCustomAdBudget: allow }),
+        { merge: true },
+      );
+      showToast(allow ? 'কাস্টম বাজেট অপশন চালু করা হয়েছে।' : 'কাস্টম বাজেট অপশন বন্ধ করা হয়েছে।');
     } catch (err) {
       handleFirestoreError(err, OperationType.WRITE, 'settings/paymentConfig');
     }
@@ -2432,6 +2621,8 @@ function BondhumelaApp() {
           groups={groups}
           marketplaceItems={marketplaceItems}
           ads={ads}
+          adPackages={adPackages}
+          adPackagesLoading={adPackagesLoading}
           reports={reports}
           announcements={announcements}
           paymentConfig={paymentConfig}
@@ -2453,6 +2644,11 @@ function BondhumelaApp() {
           onUpdateAdStatus={handleAdminUpdateAdStatus}
           onDeleteAd={handleDeleteAd}
           onSavePaymentConfig={handleAdminSavePaymentConfig}
+          onSaveAdPackage={handleAdminSaveAdPackage}
+          onToggleAdPackageActive={handleAdminToggleAdPackageActive}
+          onDeleteAdPackage={handleAdminDeleteAdPackage}
+          onSeedStarterPackages={handleAdminSeedStarterPackages}
+          onToggleAllowCustomBudget={handleAdminToggleAllowCustomBudget}
         />
       );
     }
@@ -2721,6 +2917,8 @@ function BondhumelaApp() {
             myPages={pages.filter((p) => p.creatorId === currentUser.uid)}
             myGroups={groups.filter((g) => g.creatorId === currentUser.uid)}
             myProducts={marketplaceItems.filter((m) => m.sellerId === currentUser.uid)}
+            adPackages={adPackages}
+            adPackagesLoading={adPackagesLoading}
             paymentConfig={paymentConfig}
             loading={adsLoading}
             onCreateAd={handleCreateAd}

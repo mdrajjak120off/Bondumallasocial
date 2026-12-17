@@ -52,6 +52,9 @@ export const LIMITS = {
   AD_DESC_MAX: 600,
   AD_CTA_MAX: 40,
   AD_NOTE_MAX: 300,
+  AD_PACKAGE_NAME_MAX: 80,
+  AD_PACKAGE_REACH_MAX: 80,
+  AD_FEATURE_MAX: 120,
   TRX_ID_MAX: 80,
   PAYMENT_NUMBER_MAX: 120,
 } as const;
@@ -207,8 +210,61 @@ export interface PaymentConfig {
   upayType: string;
   bankDetails: string;
   instructions: string;
+  allowCustomAdBudget?: boolean;
+  packagesInitialized?: boolean;
   updatedAtMs: number;
 }
+
+export interface AdPackage {
+  id: string;
+  name: string;
+  price: number;
+  durationDays: number;
+  estimatedReach: string;
+  features: string[];
+  isActive: boolean;
+  sortOrder: number;
+  createdAtMs: number;
+  updatedAtMs: number;
+}
+
+export const STARTER_AD_PACKAGES: Omit<AdPackage, 'createdAtMs' | 'updatedAtMs'>[] = [
+  {
+    id: 'starter_boost',
+    name: 'স্টার্টার বুস্ট',
+    price: 100,
+    durationDays: 1,
+    estimatedReach: '২,০০০+ রিচ',
+    features: ['মেইন ফিডে স্পন্সরড কার্ড', 'স্ট্যান্ডার্ড ডিসপ্লে'],
+    isActive: true,
+    sortOrder: 1,
+  },
+  {
+    id: 'popular_promotion',
+    name: 'পপুলার প্রোমোশন',
+    price: 250,
+    durationDays: 3,
+    estimatedReach: '৫,০০০+ রিচ',
+    features: ['মেইন ফিডে স্পন্সরড কার্ড', 'হাইলাইটেড ব্যাজ', 'প্রায়োরিটি ডিসপ্লে'],
+    isActive: true,
+    sortOrder: 2,
+  },
+  {
+    id: 'mega_campaign',
+    name: 'মেগা ক্যাম্পেইন',
+    price: 500,
+    durationDays: 7,
+    estimatedReach: '১৫,০০০+ রিচ',
+    features: [
+      'মেইন ফিডে স্পন্সরড কার্ড',
+      'হাইলাইটেড ব্যাজ',
+      'প্রায়োরিটি ডিসপ্লে',
+      'সর্বোচ্চ রিচ বুস্ট',
+    ],
+    isActive: true,
+    sortOrder: 3,
+  },
+];
 
 export interface AdCampaign {
   id: string;
@@ -223,6 +279,8 @@ export interface AdCampaign {
   description: string;
   mediaUrl: string;
   mediaType: 'image' | 'video' | 'none';
+  packageId?: string;
+  packageName?: string;
   budget: number;
   durationDays: number;
   paymentMethod: PaymentMethod;

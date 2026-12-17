@@ -644,6 +644,8 @@
         "upayType": { "type": "string", "maxLength": 40 },
         "bankDetails": { "type": "string", "maxLength": 600 },
         "instructions": { "type": "string", "maxLength": 600 },
+        "allowCustomAdBudget": { "type": "boolean" },
+        "packagesInitialized": { "type": "boolean" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": [
@@ -657,6 +659,33 @@
         "upayType",
         "bankDetails",
         "instructions",
+        "updatedAt"
+      ]
+    },
+    "AdPackage": {
+      "title": "AdPackage",
+      "description": "Admin-managed ad pricing tier/package displayed in Ads Manager.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "price": { "type": "number" },
+        "durationDays": { "type": "integer" },
+        "estimatedReach": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "features": { "type": "array" },
+        "isActive": { "type": "boolean" },
+        "sortOrder": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "name",
+        "price",
+        "durationDays",
+        "estimatedReach",
+        "features",
+        "isActive",
+        "sortOrder",
+        "createdAt",
         "updatedAt"
       ]
     },
@@ -676,6 +705,8 @@
         "description": { "type": "string", "maxLength": 600 },
         "mediaUrl": { "type": "string", "maxLength": 220000 },
         "mediaType": { "type": "string", "enum": ["image", "video", "none"] },
+        "packageId": { "type": "string", "maxLength": 128 },
+        "packageName": { "type": "string", "maxLength": 80 },
         "budget": { "type": "number" },
         "durationDays": { "type": "integer" },
         "paymentMethod": { "type": "string", "enum": ["bkash", "nagad", "rocket", "upay", "card_bank"] },
@@ -800,6 +831,10 @@
     "/ads/{adId}": {
       "schema": { "$ref": "#/entities/AdCampaign" },
       "description": "Sponsored ad campaigns and payment verifications."
+    },
+    "/adPackages/{packageId}": {
+      "schema": { "$ref": "#/entities/AdPackage" },
+      "description": "Admin-managed ad pricing packages."
     },
     "/settings/{docId}": {
       "schema": { "$ref": "#/entities/PaymentConfig" },

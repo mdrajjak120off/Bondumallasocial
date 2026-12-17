@@ -5,10 +5,15 @@ import {
   Check,
   CheckCircle2,
   Database,
+  Eye,
+  EyeOff,
   Megaphone,
+  Pencil,
+  Plus,
   Search,
   ShieldAlert,
   Sparkles,
+  Tag,
   Trash2,
   Unlock,
   Wallet,
@@ -16,6 +21,7 @@ import {
 } from 'lucide-react';
 import {
   AdCampaign,
+  AdPackage,
   Announcement,
   Community,
   LIMITS,
@@ -30,6 +36,16 @@ import { formatBanglaTime, toBanglaDigits } from '../lib/bangla';
 import { UserAvatar } from './Avatar';
 import { PAYMENT_METHOD_LABELS } from './AdsManagerView';
 
+export interface AdPackageFormPayload {
+  name: string;
+  price: number;
+  durationDays: number;
+  estimatedReach: string;
+  features: string[];
+  isActive: boolean;
+  sortOrder: number;
+}
+
 interface AdminPanelProps {
   currentUser: UserProfile;
   users: UserProfile[];
@@ -39,6 +55,8 @@ interface AdminPanelProps {
   groups: Community[];
   marketplaceItems: MarketplaceItem[];
   ads: AdCampaign[];
+  adPackages: AdPackage[];
+  adPackagesLoading: boolean;
   reports: ReportItem[];
   announcements: Announcement[];
   paymentConfig: PaymentConfig;
@@ -64,6 +82,11 @@ interface AdminPanelProps {
   ) => Promise<void>;
   onDeleteAd: (ad: AdCampaign) => Promise<void>;
   onSavePaymentConfig: (config: Omit<PaymentConfig, 'updatedAtMs'>) => Promise<void>;
+  onSaveAdPackage: (payload: AdPackageFormPayload, existing?: AdPackage) => Promise<void>;
+  onToggleAdPackageActive: (pkg: AdPackage) => Promise<void>;
+  onDeleteAdPackage: (pkg: AdPackage) => Promise<void>;
+  onSeedStarterPackages: () => Promise<void>;
+  onToggleAllowCustomBudget: (allow: boolean) => Promise<void>;
 }
 
 type AdminTab =
@@ -72,6 +95,7 @@ type AdminTab =
   | 'content'
   | 'marketplace'
   | 'ads'
+  | 'ad-pricing'
   | 'payment-settings';
 
 export function AdminPanel({
@@ -83,6 +107,8 @@ export function AdminPanel({
   groups,
   marketplaceItems,
   ads,
+  adPackages,
+  adPackagesLoading,
   reports,
   announcements,
   paymentConfig,
@@ -104,6 +130,11 @@ export function AdminPanel({
   onUpdateAdStatus,
   onDeleteAd,
   onSavePaymentConfig,
+  onSaveAdPackage,
+  onToggleAdPackageActive,
+  onDeleteAdPackage,
+  onSeedStarterPackages,
+  onToggleAllowCustomBudget,
 }: AdminPanelProps) {
   const [tab, setTab] = useState<AdminTab>('overview');
   const [contentSubTab, setContentSubTab] = useState<
@@ -117,6 +148,19 @@ export function AdminPanel({
   const [annBody, setAnnBody] = useState('');
   const [busy, setBusy] = useState(false);
   const [statusMsg, setStatusMsg] = useState('');
+  const [errorMsg, setErrorMsg] = useState('');
+
+  // Ad package pricing form state
+  const [editingPkg, setEditingPkg] = useState<AdPackage | null>(null);
+  const [pkgName, setPkgName] = useState('');
+  const [pkgPrice, setPkgPrice] = useState('100');
+  const [pkgDuration, setPkgDuration] = useState('1');
+  const [pkgReach, setPkgReach] = useState('২,০০০+ রিচ');
+  const [pkgFeaturesText, setPkgFeaturesText] = useState(
+    'মেইন ফিডে স্পন্সরড কার্ড\nহাইলাইটেড ব্যাজ',
+  );
+  const [pkgSortOrder, setPkgSortOrder] = useState('1');
+  const [pkgActive, setPkgActive] = useState(true);
 
   // Payment settings form state
   const [bkashNumber, setBkashNumber] = useState(paymentConfig.bkashNumber);
@@ -183,10 +227,95 @@ export function AdminPanel({
     }
   };
 
+  const resetPackageForm = () => {
+    setEditingPkg(null);
+    setPkgName('');
+    setPkgPrice('100');
+    setPkgDuration('1');
+    setPkgReach('২,০০০+ রিচ');
+    setPkgFeaturesText('মেইন ফিডে স্পন্সরড কার্ড\nহাইলাইটেড ব্যাজ');
+    setPkgSortOrder(String(adPackages.length + 1));
+    setPkgActive(true);
+  };
+
+  const startEditPackage = (pkg: AdPackage) => {
+    setEditingPkg(pkg);
+    setPkgName(pkg.name);
+    setPkgPrice(String(pkg.price));
+    setPkgDuration(String(pkg.durationDays));
+    setPkgReach(pkg.estimatedReach);
+    setPkgFeaturesText(pkg.features.join('\n'));
+    setPkgSortOrder(String(pkg.sortOrder || 1));
+    setPkgActive(pkg.isActive);
+    setErrorMsg('');
+    setStatusMsg('');
+  };
+
+  const handleSaveAdPackageForm = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMsg('');
+    setStatusMsg('');
+
+    const cleanName = pkgName.trim().slice(0, LIMITS.AD_PACKAGE_NAME_MAX);
+    const price = Math.round(Number(pkgPrice.replace(/[^\d.]/g, '')));
+    const durationDays = Math.round(Number(pkgDuration.replace(/[^\d]/g, '')));
+    const cleanReach = pkgReach.trim().slice(0, LIMITS.AD_PACKAGE_REACH_MAX);
+    const sortOrder = Math.max(0, Math.min(1000, Math.round(Number(pkgSortOrder) || 1)));
+    const features = pkgFeaturesText
+      .split(/\n|,/)
+      .map((f) => f.trim().slice(0, LIMITS.AD_FEATURE_MAX))
+      .filter(Boolean)
+      .slice(0, 10);
+
+    if (!cleanName) {
+      setErrorMsg('প্যাকেজের নাম লিখুন (যেমন: স্টার্টার বুস্ট)।');
+      return;
+    }
+    if (!Number.isFinite(price) || price < 50 || price > 10000000) {
+      setErrorMsg('প্যাকেজের মূল্য ন্যূনতম ৳৫০ টাকা হতে হবে।');
+      return;
+    }
+    if (!Number.isFinite(durationDays) || durationDays < 1 || durationDays > 365) {
+      setErrorMsg('মেয়াদ ১ থেকে ৩৬৫ দিনের মধ্যে হতে হবে।');
+      return;
+    }
+    if (!cleanReach) {
+      setErrorMsg('আনুমানিক রিচ / ইম্প্রেশন লিখুন (যেমন: ৫,০০০+ রিচ)।');
+      return;
+    }
+
+    setBusy(true);
+    try {
+      await onSaveAdPackage(
+        {
+          name: cleanName,
+          price,
+          durationDays,
+          estimatedReach: cleanReach,
+          features: features.length > 0 ? features : ['মেইন ফিডে স্পন্সরড কার্ড'],
+          isActive: pkgActive,
+          sortOrder,
+        },
+        editingPkg || undefined,
+      );
+      setStatusMsg(
+        editingPkg
+          ? `"${cleanName}" প্যাকেজটি সফলভাবে আপডেট হয়েছে।`
+          : `"${cleanName}" নতুন প্যাকেজ যুক্ত হয়েছে।`,
+      );
+      resetPackageForm();
+    } catch (err: unknown) {
+      setErrorMsg(err instanceof Error ? err.message : 'প্যাকেজ সংরক্ষণ করা যায়নি।');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleSavePayments = async (e: React.FormEvent) => {
     e.preventDefault();
     setBusy(true);
     setStatusMsg('');
+    setErrorMsg('');
     try {
       await onSavePaymentConfig({
         bkashNumber: bkashNumber.trim().slice(0, LIMITS.PAYMENT_NUMBER_MAX),
@@ -199,6 +328,8 @@ export function AdminPanel({
         upayType: upayType.trim().slice(0, 40) || 'পার্সোনাল',
         bankDetails: bankDetails.trim().slice(0, 600),
         instructions: instructions.trim().slice(0, 600),
+        allowCustomAdBudget: paymentConfig.allowCustomAdBudget ?? true,
+        packagesInitialized: paymentConfig.packagesInitialized ?? false,
       });
       setStatusMsg('পেমেন্ট গেটওয়ে নম্বর ও নির্দেশনা সফলভাবে সংরক্ষণ করা হয়েছে।');
     } finally {
@@ -267,7 +398,7 @@ export function AdminPanel({
           </div>
         </div>
 
-        {/* 6 Main Tabs */}
+        {/* 7 Main Tabs */}
         <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-xl overflow-x-auto">
           {(
             [
@@ -276,6 +407,7 @@ export function AdminPanel({
               { id: 'content', label: `কনটেন্ট (${toBanglaDigits(openReports.length)})` },
               { id: 'marketplace', label: `মার্কেটপ্লেস (${toBanglaDigits(marketplaceItems.length)})` },
               { id: 'ads', label: `বিজ্ঞাপন (${toBanglaDigits(pendingAds.length)})` },
+              { id: 'ad-pricing', label: `অ্যাড প্রাইস লিস্ট (${toBanglaDigits(adPackages.length)})` },
               { id: 'payment-settings', label: 'পেমেন্ট সেটিংস' },
             ] as const
           ).map((item) => (
@@ -285,6 +417,7 @@ export function AdminPanel({
               onClick={() => {
                 setTab(item.id);
                 setStatusMsg('');
+                setErrorMsg('');
               }}
               className={`min-h-[40px] px-3 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors ${
                 tab === item.id ? 'bg-white text-blue-700 shadow-xs' : 'text-slate-600'
@@ -298,6 +431,11 @@ export function AdminPanel({
         {statusMsg && (
           <div className="rounded-xl bg-blue-50 border border-blue-200 px-3.5 py-2.5 text-xs text-blue-700 font-medium">
             {statusMsg}
+          </div>
+        )}
+        {errorMsg && (
+          <div className="rounded-xl bg-rose-50 border border-rose-200 px-3.5 py-2.5 text-xs text-rose-700 font-medium">
+            {errorMsg}
           </div>
         )}
       </div>
@@ -828,6 +966,11 @@ export function AdminPanel({
                   </div>
 
                   <div className="rounded-xl bg-slate-50 p-3 text-xs space-y-1 tabular-nums">
+                    {ad.packageName && (
+                      <p>
+                        প্যাকেজ: <strong className="text-blue-700">{ad.packageName}</strong>
+                      </p>
+                    )}
                     <p>
                       গেটওয়ে:{' '}
                       <strong className="text-slate-900">
@@ -903,7 +1046,311 @@ export function AdminPanel({
         </div>
       )}
 
-      {/* TAB 6: Bangladesh Payment Gateway Settings */}
+      {/* TAB 6: Dynamic Ad Pricing & Packages */}
+      {tab === 'ad-pricing' && (
+        <div className="space-y-4">
+          {/* Custom Budget Setting & Starter Seed Bar */}
+          <div className="bg-white rounded-2xl border border-slate-200/80 p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2 text-blue-700">
+                <Tag className="w-4 h-4" />
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900">
+                    অ্যাড প্রাইস ও প্যাকেজ লিস্ট
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    এখানে তৈরি ও সক্রিয় করা প্যাকেজগুলো ইউজারদের অ্যাডস ম্যানেজারে রিয়েল-টাইমে দেখাবে।
+                  </p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() =>
+                  onToggleAllowCustomBudget(!(paymentConfig.allowCustomAdBudget ?? true))
+                }
+                className={`min-h-[38px] px-3.5 rounded-xl text-xs font-semibold border transition-colors ${
+                  paymentConfig.allowCustomAdBudget ?? true
+                    ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                    : 'bg-slate-100 text-slate-700 border-slate-200'
+                }`}
+              >
+                কাস্টম বাজেট:{' '}
+                {(paymentConfig.allowCustomAdBudget ?? true) ? 'চালু আছে' : 'বন্ধ আছে'}
+              </button>
+            </div>
+
+            {adPackages.length === 0 && !adPackagesLoading && (
+              <div className="rounded-xl bg-blue-50 border border-blue-200 p-3.5 flex flex-wrap items-center justify-between gap-3">
+                <p className="text-xs text-blue-900 font-medium">
+                  এখনো ডাটাবেসে কোনো অ্যাড প্যাকেজ যুক্ত করা হয়নি। চাইলে ১ ক্লিকে স্টার্টার ৩টি প্যাকেজ যুক্ত করতে পারেন অথবা নিচ থেকে নতুন প্যাকেজ তৈরি করুন।
+                </p>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={async () => {
+                    setBusy(true);
+                    setErrorMsg('');
+                    try {
+                      await onSeedStarterPackages();
+                      setStatusMsg('ডিফল্ট স্টার্টার প্যাকেজগুলো যুক্ত করা হয়েছে।');
+                    } finally {
+                      setBusy(false);
+                    }
+                  }}
+                  className="min-h-[38px] px-3.5 rounded-xl bg-blue-600 text-white text-xs font-semibold hover:bg-blue-700 shrink-0"
+                >
+                  ডিফল্ট স্টার্টার প্যাকেজ যুক্ত করুন
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* Create / Edit Package Form */}
+          <form
+            onSubmit={handleSaveAdPackageForm}
+            className="bg-white rounded-2xl border border-slate-200/80 p-4 sm:p-5 space-y-3.5"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <h4 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                <Plus className="w-4 h-4 text-blue-600" />
+                <span>
+                  {editingPkg
+                    ? `প্যাকেজ সম্পাদনা: ${editingPkg.name}`
+                    : 'নতুন প্রাইসিং প্যাকেজ যোগ করুন'}
+                </span>
+              </h4>
+              {editingPkg && (
+                <button
+                  type="button"
+                  onClick={resetPackageForm}
+                  className="text-xs font-semibold text-slate-500 hover:text-slate-800"
+                >
+                  নতুন প্যাকেজ ফর্ম
+                </button>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  প্যাকেজের নাম *
+                </label>
+                <input
+                  type="text"
+                  value={pkgName}
+                  onChange={(e) => setPkgName(e.target.value)}
+                  maxLength={LIMITS.AD_PACKAGE_NAME_MAX}
+                  placeholder="যেমন: স্টার্টার বুস্ট, পপুলার প্রোমোশন"
+                  className="w-full min-h-[42px] rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  আনুমানিক রিচ / ইম্প্রেশন *
+                </label>
+                <input
+                  type="text"
+                  value={pkgReach}
+                  onChange={(e) => setPkgReach(e.target.value)}
+                  maxLength={LIMITS.AD_PACKAGE_REACH_MAX}
+                  placeholder="যেমন: ৫,০০০+ রিচ"
+                  className="w-full min-h-[42px] rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  প্যাকেজ মূল্য (BDT ৳) *
+                </label>
+                <input
+                  type="number"
+                  min={50}
+                  max={10000000}
+                  value={pkgPrice}
+                  onChange={(e) => setPkgPrice(e.target.value)}
+                  className="w-full min-h-[42px] rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900 tabular-nums"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    মেয়াদ (দিন) *
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={365}
+                    value={pkgDuration}
+                    onChange={(e) => setPkgDuration(e.target.value)}
+                    className="w-full min-h-[42px] rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900 tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    ক্রম (Order)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={1000}
+                    value={pkgSortOrder}
+                    onChange={(e) => setPkgSortOrder(e.target.value)}
+                    className="w-full min-h-[42px] rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900 tabular-nums"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                প্যাকেজের সুবিধা ও প্লেসমেন্ট (প্রতি লাইনে একটি লিখুন)
+              </label>
+              <textarea
+                value={pkgFeaturesText}
+                onChange={(e) => setPkgFeaturesText(e.target.value)}
+                rows={3}
+                placeholder={'মেইন ফিডে স্পন্সরড কার্ড\nহাইলাইটেড ব্যাজ\nপ্রায়োরিটি ডিসপ্লে'}
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-sm text-slate-900"
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+              <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={pkgActive}
+                  onChange={(e) => setPkgActive(e.target.checked)}
+                  className="w-4 h-4 rounded border-slate-300 text-blue-600"
+                />
+                <span>প্যাকেজটি ইউজারদের জন্য সক্রিয় রাখুন</span>
+              </label>
+
+              <div className="flex items-center gap-2">
+                {editingPkg && (
+                  <button
+                    type="button"
+                    onClick={resetPackageForm}
+                    className="min-h-[42px] px-4 rounded-xl bg-slate-100 text-slate-700 text-xs font-semibold hover:bg-slate-200"
+                  >
+                    বাতিল
+                  </button>
+                )}
+                <button
+                  type="submit"
+                  disabled={busy}
+                  className="min-h-[42px] px-5 rounded-xl bg-blue-600 text-white text-xs sm:text-sm font-semibold hover:bg-blue-700 disabled:opacity-50"
+                >
+                  {busy
+                    ? 'সংরক্ষণ হচ্ছে...'
+                    : editingPkg
+                      ? 'পরিবর্তন সংরক্ষণ করুন'
+                      : 'প্যাকেজ যুক্ত করুন'}
+                </button>
+              </div>
+            </div>
+          </form>
+
+          {/* Packages List */}
+          <div className="bg-white rounded-2xl border border-slate-200/80 p-4 space-y-3">
+            <h4 className="text-sm font-bold text-slate-900">
+              বর্তমান অ্যাড প্যাকেজসমূহ ({toBanglaDigits(adPackages.length)})
+            </h4>
+
+            {adPackagesLoading ? (
+              <p className="text-sm text-slate-500 py-6 text-center">প্যাকেজ লোড হচ্ছে...</p>
+            ) : adPackages.length === 0 ? (
+              <p className="text-sm text-slate-500 py-4 text-center">
+                ডাটাবেসে এখনো কোনো প্যাকেজ সংরক্ষিত নেই।
+              </p>
+            ) : (
+              <div className="divide-y divide-slate-100">
+                {adPackages.map((pkg) => (
+                  <div key={pkg.id} className="py-3.5 first:pt-0 last:pb-0 space-y-2">
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div>
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <h5 className="text-sm font-bold text-slate-900">{pkg.name}</h5>
+                          <span
+                            className={`text-[11px] font-bold ${
+                              pkg.isActive ? 'text-emerald-700' : 'text-slate-400'
+                            }`}
+                          >
+                            {pkg.isActive ? '· সক্রিয়' : '· নিষ্ক্রিয় (লুকানো)'}
+                          </span>
+                        </div>
+                        <p className="text-xs text-slate-600 mt-0.5 tabular-nums">
+                          মূল্য: <strong className="text-blue-700">৳ {toBanglaDigits(pkg.price)}</strong>{' '}
+                          · মেয়াদ: <strong>{toBanglaDigits(pkg.durationDays)} দিন</strong> · রিচ:{' '}
+                          <strong>{pkg.estimatedReach}</strong>
+                        </p>
+                      </div>
+
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => onToggleAdPackageActive(pkg)}
+                          className={`min-h-[36px] px-2.5 rounded-xl text-xs font-semibold flex items-center gap-1 ${
+                            pkg.isActive
+                              ? 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                              : 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
+                          }`}
+                        >
+                          {pkg.isActive ? (
+                            <>
+                              <EyeOff className="w-3.5 h-3.5" />
+                              <span>লুকান</span>
+                            </>
+                          ) : (
+                            <>
+                              <Eye className="w-3.5 h-3.5" />
+                              <span>সক্রিয় করুন</span>
+                            </>
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => startEditPackage(pkg)}
+                          className="min-h-[36px] px-2.5 rounded-xl bg-blue-50 text-blue-700 text-xs font-semibold hover:bg-blue-100 flex items-center gap-1"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                          <span>এডিট</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onDeleteAdPackage(pkg)}
+                          aria-label="প্যাকেজ মুছুন"
+                          className="min-w-[36px] min-h-[36px] rounded-xl bg-rose-50 text-rose-700 hover:bg-rose-100 flex items-center justify-center"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+
+                    {pkg.features.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5">
+                        {pkg.features.map((feat, i) => (
+                          <span
+                            key={i}
+                            className="text-[11px] bg-slate-50 border border-slate-200/80 text-slate-700 px-2.5 py-0.5 rounded-lg"
+                          >
+                            ✓ {feat}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* TAB 7: Bangladesh Payment Gateway Settings */}
       {tab === 'payment-settings' && (
         <form
           onSubmit={handleSavePayments}
