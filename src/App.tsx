@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BrowserRouter,
   Link,
@@ -12,6 +12,7 @@ import {
   deleteUser,
   onAuthStateChanged,
   signOut,
+  updatePassword,
   User,
 } from 'firebase/auth';
 import {
@@ -37,14 +38,18 @@ import {
   Bell,
   FileText,
   Film,
+  HelpCircle,
   Home,
   Megaphone,
   Menu,
   MessageCircle,
+  Moon,
   PlusSquare,
   Search,
+  Settings,
   Shield,
   ShoppingBag,
+  Sun,
   Users,
   UserX,
 } from 'lucide-react';
@@ -62,27 +67,27 @@ import {
   getProfilePath,
   makeSafeId,
   resolveProfileByParam,
-  toBanglaDigits,
 } from './lib/bangla';
-import {
-  SAMPLE_ANNOUNCEMENT,
-  SAMPLE_COMMENTS,
-  SAMPLE_POSTS,
-  SAMPLE_USERS,
-} from './data/sampleData';
+import { LanguageProvider, useLanguage } from './lib/i18n';
 import {
   AdCampaign,
   AdPackage,
+  AdminRevenueEntry,
   Announcement,
   CommentItem,
   Community,
   CreatorSettings,
+  DEFAULT_MONETIZATION_CONFIG,
+  DEFAULT_USER_SETTINGS,
   FanEngagementTools,
   Friendship,
+  LanguageCode,
   LIMITS,
   LinkedAccounts,
   MarketplaceItem,
   ModerationRuleSettings,
+  MonetizationApplication,
+  MonetizationConfig,
   MonetizationSettings,
   NavTab,
   NotificationItem,
@@ -98,14 +103,21 @@ import {
   SupportTicket,
   SupportTicketCategory,
   UserBlock,
+  UserPrivateInfo,
   UserProfile,
+  UserSettings,
+  VerificationIdentityType,
+  VerificationRequest,
+  WithdrawalMethod,
+  WithdrawalRequest,
 } from './types/social';
-import { BrandMark, UserAvatar } from './components/Avatar';
+import { BrandMark, UserAvatar, VerifiedBadge } from './components/Avatar';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { AuthView } from './components/AuthView';
 import { ComposePostPayload, ComposeView } from './components/ComposeView';
 import { PostCard } from './components/PostCard';
 import { PostDetailsView } from './components/PostDetailsView';
+import { PostLikesModal } from './components/PostLikesModal';
 import { FriendsView } from './components/FriendsView';
 import { ChatView } from './components/ChatView';
 import { NotificationsView } from './components/NotificationsView';
@@ -113,6 +125,8 @@ import { ProfileView } from './components/ProfileView';
 import { SearchView } from './components/SearchView';
 import { AdminPanel, AdPackageFormPayload } from './components/AdminPanel';
 import { MenuView } from './components/MenuView';
+import { SettingsPrivacyView } from './components/SettingsPrivacyView';
+import { HelpSupportView } from './components/HelpSupportView';
 import { ReportModal } from './components/ReportModal';
 import { ShareModal } from './components/ShareModal';
 import { CommunityFormPayload, CommunitySpaceView } from './components/CommunitySpaceView';
@@ -145,7 +159,7 @@ const TAB_TO_PATH: Record<NavTab, string> = {
 function mapUserDoc(uid: string, data: Record<string, unknown>): UserProfile {
   return {
     uid,
-    displayName: String(data.displayName || 'সদস্য'),
+    displayName: String(data.displayName || 'Member'),
     nameLower: String(data.nameLower || data.displayName || '').toLowerCase(),
     bio: String(data.bio || ''),
     city: String(data.city || ''),
@@ -153,6 +167,18 @@ function mapUserDoc(uid: string, data: Record<string, unknown>): UserProfile {
     coverUrl: String(data.coverUrl || ''),
     isBlocked: Boolean(data.isBlocked),
     isSample: Boolean(data.isSample),
+    isVerified: Boolean(data.isVerified),
+    monetizationStatus: (data.monetizationStatus === 'pending' ||
+    data.monetizationStatus === 'approved' ||
+    data.monetizationStatus === 'rejected'
+      ? data.monetizationStatus
+      : 'none') as UserProfile['monetizationStatus'],
+    walletBalance: Number(data.walletBalance || 0),
+    isProfileLocked: Boolean(data.isProfileLocked),
+    work: String(data.work || ''),
+    education: String(data.education || ''),
+    relationshipStatus: String(data.relationshipStatus || ''),
+    settings: (data.settings as UserSettings) || undefined,
     createdAtMs: tsToMs(data.createdAt),
     updatedAtMs: tsToMs(data.updatedAt),
   };
@@ -174,6 +200,8 @@ function mapPostDoc(id: string, data: Record<string, unknown>): Post {
     sadCount: Number(data.sadCount || 0),
     commentCount: Number(data.commentCount || 0),
     shareCount: Number(data.shareCount || 0),
+    viewCount: Number(data.viewCount || 0),
+    mentions: Array.isArray(data.mentions) ? (data.mentions as string[]) : [],
     sharedPost: (data.sharedPost as Post['sharedPost']) || null,
     communityId: String(data.communityId || ''),
     communityName: String(data.communityName || ''),
@@ -197,15 +225,23 @@ interface ProfileRouteProps {
   friendships: Friendship[];
   blockedIds: Set<string>;
   posts: Post[];
+  shorts: ShortVideo[];
+  likedShortIds: Record<string, boolean>;
   usersMap: Record<string, UserProfile>;
   myReactions: Record<string, ReactionType>;
   commentsByPost: Record<string, CommentItem[]>;
   creatorSettingsMap: Record<string, CreatorSettings>;
+  hideReactionCounts?: boolean;
+  sponsoredAd?: AdCampaign | null;
+  onAdEvent?: (ad: AdCampaign, post: Post) => void;
   onBack: () => void;
   onUpdateProfile: (updates: {
     displayName: string;
     bio: string;
     city: string;
+    work?: string;
+    education?: string;
+    relationshipStatus?: string;
     photoUrl: string;
     coverUrl: string;
   }) => Promise<void>;
@@ -230,8 +266,16 @@ interface ProfileRouteProps {
   onEditComment: (postId: string, commentId: string, text: string) => Promise<void>;
   onDeleteComment: (post: Post, comment: CommentItem) => Promise<void>;
   onShare: (post: Post) => void;
+  onOpenLikesList?: (post: Post) => void;
+  onViewPost?: (post: Post) => void;
+  onToggleShortLike?: (short: ShortVideo) => Promise<void>;
+  onOpenShortComments?: (short: ShortVideo) => Promise<void>;
+  onShareShort?: (short: ShortVideo) => Promise<void>;
+  onDeleteShort?: (short: ShortVideo) => Promise<void>;
+  onOpenShortsTab?: () => void;
   onOpenCommunity: (communityId: string, communityType?: 'page' | 'group') => void;
   onOpenCreatorDashboard: () => void;
+  onOpenSettings: () => void;
 }
 
 function ProfileRoute({
@@ -241,10 +285,15 @@ function ProfileRoute({
   friendships,
   blockedIds,
   posts,
+  shorts,
+  likedShortIds,
   usersMap,
   myReactions,
   commentsByPost,
   creatorSettingsMap,
+  hideReactionCounts = false,
+  sponsoredAd = null,
+  onAdEvent,
   onBack,
   onUpdateProfile,
   onSendRequest,
@@ -262,9 +311,19 @@ function ProfileRoute({
   onEditComment,
   onDeleteComment,
   onShare,
+  onOpenLikesList,
+  onViewPost,
+  onToggleShortLike,
+  onOpenShortComments,
+  onShareShort,
+  onDeleteShort,
+  onOpenShortsTab,
   onOpenCommunity,
   onOpenCreatorDashboard,
+  onOpenSettings,
 }: ProfileRouteProps) {
+  const { language } = useLanguage();
+  const isBn = language === 'bn';
   const { username } = useParams<{ username: string }>();
   const localProfile = useMemo(
     () => resolveProfileByParam(username, users),
@@ -287,7 +346,7 @@ function ProfileRoute({
       decoded = username;
     }
     const cleanId = decoded.trim();
-    if (!cleanId || cleanId.startsWith('sample_')) {
+    if (!cleanId) {
       setLookupLoading(false);
       return;
     }
@@ -317,27 +376,31 @@ function ProfileRoute({
 
   if (lookupLoading && !targetProfile) {
     return (
-      <div className="bg-white rounded-2xl border border-slate-200/80 p-8 text-center text-sm text-slate-500">
-        প্রোফাইল লোড হচ্ছে...
+      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-8 text-center text-sm text-slate-500 dark:text-slate-400">
+        {isBn ? 'প্রোফাইল লোড হচ্ছে...' : 'Loading profile...'}
       </div>
     );
   }
 
   if (!targetProfile || (blockedIds.has(targetProfile.uid) && targetProfile.uid !== currentUser.uid)) {
     return (
-      <div className="bg-white rounded-2xl border border-slate-200/80 p-8 text-center space-y-3">
-        <UserX className="w-8 h-8 text-slate-300 mx-auto" />
+      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-8 text-center space-y-3">
+        <UserX className="w-8 h-8 text-slate-300 dark:text-slate-600 mx-auto" />
         <div className="space-y-1">
-          <h2 className="text-base font-bold text-slate-900">প্রোফাইল পাওয়া যায়নি</h2>
-          <p className="text-xs text-slate-500">
-            এই অ্যাকাউন্টটি মুছে ফেলা হয়েছে অথবা প্রোফাইল লিঙ্কটি সঠিক নয়।
+          <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">
+            {isBn ? 'প্রোফাইল পাওয়া যায়নি' : 'Profile not found'}
+          </h2>
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            {isBn
+              ? 'এই অ্যাকাউন্টটি মুছে ফেলা হয়েছে অথবা প্রোফাইল লিঙ্কটি সঠিক নয়।'
+              : 'This account was deleted or the profile link is invalid.'}
           </p>
         </div>
         <Link
           to="/"
           className="inline-flex items-center justify-center min-h-[42px] px-4 rounded-xl bg-blue-600 text-white text-xs font-semibold hover:bg-blue-700"
         >
-          হোম ফিডে ফিরে যান
+          {isBn ? 'হোম ফিডে ফিরে যান' : 'Back to Home Feed'}
         </Link>
       </div>
     );
@@ -353,6 +416,8 @@ function ProfileRoute({
       isAdmin={isAdmin}
       friendship={rel}
       posts={posts}
+      shorts={shorts}
+      likedShortIds={likedShortIds}
       usersMap={usersMap}
       myReactions={myReactions}
       commentsByPost={commentsByPost}
@@ -373,13 +438,26 @@ function ProfileRoute({
       onEditComment={onEditComment}
       onDeleteComment={onDeleteComment}
       onShare={onShare}
+      onOpenLikesList={onOpenLikesList}
+      onViewPost={onViewPost}
+      onToggleShortLike={onToggleShortLike}
+      onOpenShortComments={onOpenShortComments}
+      onShareShort={onShareShort}
+      onDeleteShort={onDeleteShort}
+      onOpenShortsTab={onOpenShortsTab}
       onOpenCommunity={onOpenCommunity}
       onOpenCreatorDashboard={
         targetProfile.uid === currentUser.uid ? onOpenCreatorDashboard : undefined
       }
+      onOpenSettings={
+        targetProfile.uid === currentUser.uid ? onOpenSettings : undefined
+      }
       linkedAccounts={creatorSettingsMap[targetProfile.uid]?.linkedAccounts}
       moderationRules={creatorSettingsMap[currentUser.uid]?.moderation}
       topFanIds={creatorSettingsMap[targetProfile.uid]?.fanTools.topFanIds}
+      hideReactionCounts={hideReactionCounts}
+      sponsoredAd={sponsoredAd}
+      onAdEvent={onAdEvent}
     />
   );
 }
@@ -387,7 +465,6 @@ function ProfileRoute({
 interface PostDetailsRouteProps {
   posts: Post[];
   myOwnPostsAndDrafts: Post[];
-  localSamplePosts: Post[];
   usersMap: Record<string, UserProfile>;
   blockedIds: Set<string>;
   currentUser: UserProfile;
@@ -395,6 +472,9 @@ interface PostDetailsRouteProps {
   myReactions: Record<string, ReactionType>;
   commentsByPost: Record<string, CommentItem[]>;
   creatorSettingsMap: Record<string, CreatorSettings>;
+  hideReactionCounts?: boolean;
+  sponsoredAd?: AdCampaign | null;
+  onAdEvent?: (ad: AdCampaign, post: Post) => void;
   onHydrateReaction: (postId: string, type: ReactionType) => void;
   onOpenProfile: (uid: string) => void;
   onReact: (post: Post, type: ReactionType) => Promise<void>;
@@ -413,13 +493,14 @@ interface PostDetailsRouteProps {
   }) => void;
   onBlockUser: (targetUid: string, targetName: string) => Promise<void>;
   onShare: (post: Post) => void;
+  onOpenLikesList?: (post: Post) => void;
+  onViewPost?: (post: Post) => void;
   onOpenCommunity: (communityId: string, communityType?: 'page' | 'group') => void;
 }
 
 function PostDetailsRoute({
   posts,
   myOwnPostsAndDrafts,
-  localSamplePosts,
   usersMap,
   blockedIds,
   currentUser,
@@ -427,6 +508,9 @@ function PostDetailsRoute({
   myReactions,
   commentsByPost,
   creatorSettingsMap,
+  hideReactionCounts = false,
+  sponsoredAd = null,
+  onAdEvent,
   onHydrateReaction,
   onOpenProfile,
   onReact,
@@ -439,6 +523,8 @@ function PostDetailsRoute({
   onReport,
   onBlockUser,
   onShare,
+  onOpenLikesList,
+  onViewPost,
   onOpenCommunity,
 }: PostDetailsRouteProps) {
   const { postId } = useParams<{ postId: string }>();
@@ -456,10 +542,9 @@ function PostDetailsRoute({
     return (
       posts.find((p) => p.id === decodedPostId) ||
       myOwnPostsAndDrafts.find((p) => p.id === decodedPostId) ||
-      localSamplePosts.find((p) => p.id === decodedPostId) ||
       null
     );
-  }, [decodedPostId, posts, myOwnPostsAndDrafts, localSamplePosts]);
+  }, [decodedPostId, posts, myOwnPostsAndDrafts]);
 
   const [fetchedPost, setFetchedPost] = useState<Post | null>(null);
   const [fetchedAuthor, setFetchedAuthor] = useState<UserProfile | undefined>(undefined);
@@ -467,7 +552,7 @@ function PostDetailsRoute({
 
   useEffect(() => {
     setFetchedPost(null);
-    if (!decodedPostId || localPost || decodedPostId.startsWith('sample_')) {
+    if (!decodedPostId || localPost) {
       setLoading(false);
       return;
     }
@@ -508,7 +593,7 @@ function PostDetailsRoute({
   }, [activePost?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
-    if (!activePost || activePost.id.startsWith('sample_') || myReactions[activePost.id]) return;
+    if (!activePost || myReactions[activePost.id]) return;
     let active = true;
     getDoc(doc(db, `posts/${activePost.id}/reactions`, currentUser.uid))
       .then((rSnap) => {
@@ -526,7 +611,7 @@ function PostDetailsRoute({
 
   useEffect(() => {
     setFetchedAuthor(undefined);
-    if (!activePost || usersMap[activePost.authorId] || activePost.authorId.startsWith('sample_')) {
+    if (!activePost || usersMap[activePost.authorId]) {
       return;
     }
     let active = true;
@@ -552,8 +637,10 @@ function PostDetailsRoute({
       post={visiblePost}
       loading={loading && !visiblePost}
       authorProfile={visiblePost ? usersMap[visiblePost.authorId] || fetchedAuthor : undefined}
+      usersMap={usersMap}
       currentUser={currentUser}
       isAdmin={isAdmin}
+      canModerate={isAdmin}
       myReaction={visiblePost ? myReactions[visiblePost.id] || null : null}
       comments={visiblePost ? commentsByPost[visiblePost.id] || [] : []}
       moderationRules={
@@ -562,6 +649,9 @@ function PostDetailsRoute({
           : undefined
       }
       topFanIds={visiblePost ? creatorSettingsMap[visiblePost.authorId]?.fanTools.topFanIds : undefined}
+      hideReactionCounts={hideReactionCounts}
+      sponsoredAd={sponsoredAd}
+      onAdEvent={onAdEvent}
       onOpenProfile={onOpenProfile}
       onReact={onReact}
       onEditPost={onEditPost}
@@ -573,6 +663,8 @@ function PostDetailsRoute({
       onReport={onReport}
       onBlockUser={onBlockUser}
       onShare={onShare}
+      onOpenLikesList={onOpenLikesList}
+      onViewPost={onViewPost}
       onOpenCommunity={onOpenCommunity}
     />
   );
@@ -586,11 +678,19 @@ interface CommunityRouteProps {
   isAdmin: boolean;
   posts: Post[];
   usersMap: Record<string, UserProfile>;
+  allUsers: UserProfile[];
   myReactions: Record<string, ReactionType>;
   commentsByPost: Record<string, CommentItem[]>;
+  hideReactionCounts?: boolean;
+  sponsoredAds?: AdCampaign[];
+  onAdEvent?: (ad: AdCampaign, post: Post) => void;
   onSelect: (communityId: string | null) => void;
   onCreate: (payload: CommunityFormPayload) => Promise<void>;
   onUpdate: (community: Community, payload: CommunityFormPayload) => Promise<void>;
+  onUpdateRoles: (
+    community: Community,
+    roles: { admins?: string[]; editors?: string[]; moderators?: string[] },
+  ) => Promise<void>;
   onToggleJoin: (community: Community) => Promise<void>;
   onDelete: (community: Community) => Promise<void>;
   onCreatePost: (community: Community, payload: ComposePostPayload) => Promise<void>;
@@ -611,6 +711,8 @@ interface CommunityRouteProps {
   }) => void;
   onBlockUser: (targetUid: string, targetName: string) => Promise<void>;
   onShare: (post: Post) => void;
+  onOpenLikesList?: (post: Post) => void;
+  onViewPost?: (post: Post) => void;
   onOpenCommunity: (communityId: string, communityType?: 'page' | 'group') => void;
 }
 
@@ -622,11 +724,16 @@ function CommunityRoute({
   isAdmin,
   posts,
   usersMap,
+  allUsers,
   myReactions,
   commentsByPost,
+  hideReactionCounts = false,
+  sponsoredAds = [],
+  onAdEvent,
   onSelect,
   onCreate,
   onUpdate,
+  onUpdateRoles,
   onToggleJoin,
   onDelete,
   onCreatePost,
@@ -641,6 +748,8 @@ function CommunityRoute({
   onReport,
   onBlockUser,
   onShare,
+  onOpenLikesList,
+  onViewPost,
   onOpenCommunity,
 }: CommunityRouteProps) {
   const { pageId, groupId } = useParams<{ pageId?: string; groupId?: string }>();
@@ -664,11 +773,16 @@ function CommunityRoute({
       isAdmin={isAdmin}
       posts={posts}
       usersMap={usersMap}
+      allUsers={allUsers}
       myReactions={myReactions}
       commentsByPost={commentsByPost}
+      hideReactionCounts={hideReactionCounts}
+      sponsoredAds={sponsoredAds}
+      onAdEvent={onAdEvent}
       onSelect={onSelect}
       onCreate={onCreate}
       onUpdate={onUpdate}
+      onUpdateRoles={onUpdateRoles}
       onToggleJoin={onToggleJoin}
       onDelete={onDelete}
       onCreatePost={onCreatePost}
@@ -683,6 +797,8 @@ function CommunityRoute({
       onReport={onReport}
       onBlockUser={onBlockUser}
       onShare={onShare}
+      onOpenLikesList={onOpenLikesList}
+      onViewPost={onViewPost}
       onOpenCommunity={onOpenCommunity}
     />
   );
@@ -725,16 +841,16 @@ function ChatRoute({
 
 const DEFAULT_PAYMENT_CONFIG: PaymentConfig = {
   bkashNumber: '',
-  bkashType: 'পার্সোনাল / মার্চেন্ট',
+  bkashType: 'Personal / Merchant',
   nagadNumber: '',
-  nagadType: 'পার্সোনাল / মার্চেন্ট',
+  nagadType: 'Personal / Merchant',
   rocketNumber: '',
-  rocketType: 'পার্সোনাল / মার্চেন্ট',
+  rocketType: 'Personal / Merchant',
   upayNumber: '',
-  upayType: 'পার্সোনাল / মার্চেন্ট',
+  upayType: 'Personal / Merchant',
   bankDetails: '',
   instructions:
-    'বিজ্ঞাপনের বাজেট অনুযায়ী Send Money বা Payment সম্পন্ন করে সঠিক প্রেরকের নম্বর ও Transaction ID (TrxID) নিচে দিন।',
+    'Complete Send Money or Payment for your ad budget and provide the sender number and Transaction ID (TrxID) below.',
   allowCustomAdBudget: true,
   packagesInitialized: false,
   updatedAtMs: 0,
@@ -743,12 +859,14 @@ const DEFAULT_PAYMENT_CONFIG: PaymentConfig = {
 function BondhumelaApp() {
   const navigate = useNavigate();
   const location = useLocation();
+  const { t, language, setLanguage, formatNumber } = useLanguage();
+  const isBn = language === 'bn';
 
   const [authReady, setAuthReady] = useState(false);
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
   const [currentUser, setCurrentUser] = useState<UserProfile | null>(null);
+  const [userPrivateInfo, setUserPrivateInfo] = useState<UserPrivateInfo | null>(null);
   const [isAdmin, setIsAdmin] = useState(false);
-  const [isSeeded, setIsSeeded] = useState(false);
 
   const [dbUsers, setDbUsers] = useState<UserProfile[]>([]);
   const [dbPosts, setDbPosts] = useState<Post[]>([]);
@@ -757,6 +875,7 @@ function BondhumelaApp() {
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [blockedUsers, setBlockedUsers] = useState<UserBlock[]>([]);
   const [reports, setReports] = useState<ReportItem[]>([]);
+  const [myReports, setMyReports] = useState<ReportItem[]>([]);
 
   const [pages, setPages] = useState<Community[]>([]);
   const [pagesLoading, setPagesLoading] = useState(true);
@@ -779,6 +898,15 @@ function BondhumelaApp() {
   const [adPackagesLoading, setAdPackagesLoading] = useState(true);
   const [paymentConfig, setPaymentConfig] = useState<PaymentConfig>(DEFAULT_PAYMENT_CONFIG);
 
+  const [monetizationConfig, setMonetizationConfig] = useState<MonetizationConfig>({
+    ...DEFAULT_MONETIZATION_CONFIG,
+    updatedAtMs: 0,
+  });
+  const [monetizationApps, setMonetizationApps] = useState<MonetizationApplication[]>([]);
+  const [withdrawalRequests, setWithdrawalRequests] = useState<WithdrawalRequest[]>([]);
+  const [verificationRequests, setVerificationRequests] = useState<VerificationRequest[]>([]);
+  const [adminRevenueEntries, setAdminRevenueEntries] = useState<AdminRevenueEntry[]>([]);
+
   const [myOwnPostsAndDrafts, setMyOwnPostsAndDrafts] = useState<Post[]>([]);
   const [creatorSettingsMap, setCreatorSettingsMap] = useState<Record<string, CreatorSettings>>({});
   const [sentInvites, setSentInvites] = useState<PageInvite[]>([]);
@@ -787,11 +915,31 @@ function BondhumelaApp() {
 
   const [myReactions, setMyReactions] = useState<Record<string, ReactionType>>({});
   const [commentsByPost, setCommentsByPost] = useState<Record<string, CommentItem[]>>({});
-  const [localSamplePosts, setLocalSamplePosts] = useState<Post[]>(SAMPLE_POSTS);
-  const [localSampleComments, setLocalSampleComments] =
-    useState<Record<string, CommentItem[]>>(SAMPLE_COMMENTS);
 
   const [shareTarget, setShareTarget] = useState<Post | null>(null);
+  const [likesModalPost, setLikesModalPost] = useState<Post | null>(null);
+
+  const [localDarkPref, setLocalDarkPref] = useState<'light' | 'dark' | 'system'>(() => {
+    try {
+      const saved = localStorage.getItem('bondhumela_dark_mode');
+      if (saved === 'dark' || saved === 'light' || saved === 'system') return saved;
+    } catch {
+      // ignore storage errors
+    }
+    return 'light';
+  });
+  const [sessionMinutesToday, setSessionMinutesToday] = useState<number>(() => {
+    try {
+      const todayKey = `bondhumela_time_${new Date().toISOString().slice(0, 10)}`;
+      return Number(localStorage.getItem(todayKey) || 0);
+    } catch {
+      return 0;
+    }
+  });
+  const viewedPostIdsRef = useRef<Set<string>>(new Set());
+  const viewedShortIdsRef = useRef<Set<string>>(new Set());
+  const recordedAdEventsRef = useRef<Set<string>>(new Set());
+  const timeLimitAlertedRef = useRef(false);
 
   // Redirect legacy /?post=ID links cleanly to /post/ID
   useEffect(() => {
@@ -853,7 +1001,7 @@ function BondhumelaApp() {
         const fallbackName = (
           firebaseUser!.displayName ||
           firebaseUser!.email?.split('@')[0] ||
-          'নতুন বন্ধু'
+          'New Friend'
         )
           .trim()
           .slice(0, LIMITS.DISPLAY_NAME_MAX);
@@ -909,11 +1057,8 @@ function BondhumelaApp() {
           Boolean(firebaseUser!.emailVerified) &&
           (firebaseUser!.email === ADMIN_EMAIL || adminSnap.exists());
 
-        const seedSnap = await getDoc(doc(db, 'meta', 'seedStatus'));
-
         if (!cancelled) {
           setIsAdmin(adminCheck);
-          setIsSeeded(seedSnap.exists() && Boolean(seedSnap.data()?.seeded));
         }
       } catch (err) {
         handleFirestoreError(err, OperationType.GET, `users/${uid}`);
@@ -927,20 +1072,7 @@ function BondhumelaApp() {
       doc(db, 'users', uid),
       (docSnap) => {
         if (docSnap.exists()) {
-          const d = docSnap.data();
-          setCurrentUser({
-            uid: docSnap.id,
-            displayName: String(d.displayName || 'বন্ধু'),
-            nameLower: String(d.nameLower || d.displayName || '').toLowerCase(),
-            bio: String(d.bio || ''),
-            city: String(d.city || ''),
-            photoUrl: String(d.photoUrl || ''),
-            coverUrl: String(d.coverUrl || ''),
-            isBlocked: Boolean(d.isBlocked),
-            isSample: Boolean(d.isSample),
-            createdAtMs: tsToMs(d.createdAt),
-            updatedAtMs: tsToMs(d.updatedAt),
-          });
+          setCurrentUser(mapUserDoc(docSnap.id, docSnap.data()));
         }
       },
       (err) => handleFirestoreError(err, OperationType.GET, `users/${uid}`),
@@ -1090,7 +1222,7 @@ function BondhumelaApp() {
           return {
             blockerId: String(data.blockerId || verifiedUid),
             blockedUserId: String(data.blockedUserId || d.id),
-            blockedName: String(data.blockedName || 'সদস্য'),
+            blockedName: String(data.blockedName || 'Member'),
             createdAtMs: tsToMs(data.createdAt),
           };
         });
@@ -1134,6 +1266,14 @@ function BondhumelaApp() {
         memberCount: Number(data.memberCount || 0),
         admins: Array.isArray(data.admins) ? (data.admins as string[]) : [],
         editors: Array.isArray(data.editors) ? (data.editors as string[]) : [],
+        moderators: Array.isArray(data.moderators) ? (data.moderators as string[]) : [],
+        isVerified: Boolean(data.isVerified),
+        monetizationStatus: (data.monetizationStatus === 'pending' ||
+        data.monetizationStatus === 'approved' ||
+        data.monetizationStatus === 'rejected'
+          ? data.monetizationStatus
+          : 'none') as Community['monetizationStatus'],
+        walletBalance: Number(data.walletBalance || 0),
         createdAtMs: tsToMs(data.createdAt),
         updatedAtMs: tsToMs(data.updatedAt),
       };
@@ -1200,6 +1340,8 @@ function BondhumelaApp() {
               likeCount: Number(data.likeCount || 0),
               commentCount: Number(data.commentCount || 0),
               shareCount: Number(data.shareCount || 0),
+              viewCount: Number(data.viewCount || 0),
+              mentions: Array.isArray(data.mentions) ? (data.mentions as string[]) : [],
               createdAtMs: tsToMs(data.createdAt),
               updatedAtMs: tsToMs(data.updatedAt),
             };
@@ -1300,7 +1442,7 @@ function BondhumelaApp() {
         targetType: (data.targetType || 'post') as AdCampaign['targetType'],
         targetId: String(data.targetId || ''),
         targetUrl: String(data.targetUrl || ''),
-        ctaLabel: String(data.ctaLabel || 'বিস্তারিত দেখুন'),
+        ctaLabel: String(data.ctaLabel || ''),
         description: String(data.description || ''),
         mediaUrl: String(data.mediaUrl || ''),
         mediaType: (data.mediaType || 'none') as AdCampaign['mediaType'],
@@ -1415,13 +1557,13 @@ function BondhumelaApp() {
           const d = snap.data();
           setPaymentConfig({
             bkashNumber: String(d.bkashNumber || ''),
-            bkashType: String(d.bkashType || 'পার্সোনাল / মার্চেন্ট'),
+            bkashType: String(d.bkashType || DEFAULT_PAYMENT_CONFIG.bkashType),
             nagadNumber: String(d.nagadNumber || ''),
-            nagadType: String(d.nagadType || 'পার্সোনাল / মার্চেন্ট'),
+            nagadType: String(d.nagadType || DEFAULT_PAYMENT_CONFIG.nagadType),
             rocketNumber: String(d.rocketNumber || ''),
-            rocketType: String(d.rocketType || 'পার্সোনাল / মার্চেন্ট'),
+            rocketType: String(d.rocketType || DEFAULT_PAYMENT_CONFIG.rocketType),
             upayNumber: String(d.upayNumber || ''),
-            upayType: String(d.upayType || 'পার্সোনাল / মার্চেন্ট'),
+            upayType: String(d.upayType || DEFAULT_PAYMENT_CONFIG.upayType),
             bankDetails: String(d.bankDetails || ''),
             instructions: String(d.instructions || DEFAULT_PAYMENT_CONFIG.instructions),
             allowCustomAdBudget:
@@ -1469,38 +1611,8 @@ function BondhumelaApp() {
       myPostsQ,
       (snap) => {
         const list: Post[] = snap.docs
-          .map((d) => {
-            const data = d.data();
-            return {
-              id: d.id,
-              authorId: String(data.authorId || ''),
-              authorName: String(data.authorName || ''),
-              authorPhoto: String(data.authorPhoto || ''),
-              text: String(data.text || ''),
-              photoUrl: String(data.photoUrl || ''),
-              visibility: (data.visibility === 'draft' ? 'draft' : 'public') as Post['visibility'],
-              likeCount: Number(data.likeCount || 0),
-              loveCount: Number(data.loveCount || 0),
-              hahaCount: Number(data.hahaCount || 0),
-              wowCount: Number(data.wowCount || 0),
-              sadCount: Number(data.sadCount || 0),
-              commentCount: Number(data.commentCount || 0),
-              shareCount: Number(data.shareCount || 0),
-              sharedPost: data.sharedPost || null,
-              communityId: String(data.communityId || ''),
-              communityName: String(data.communityName || ''),
-              communityType: (data.communityType === 'page' || data.communityType === 'group'
-                ? data.communityType
-                : '') as Post['communityType'],
-              linkUrl: String(data.linkUrl || ''),
-              linkType: (data.linkType || '') as Post['linkType'],
-              isBranded: Boolean(data.isBranded),
-              brandPartnerName: String(data.brandPartnerName || ''),
-              isSample: Boolean(data.isSample),
-              createdAtMs: tsToMs(data.createdAt),
-              updatedAtMs: tsToMs(data.updatedAt),
-            };
-          })
+          .map((d) => mapPostDoc(d.id, d.data()))
+          .filter((p) => !p.isSample)
           .sort((a, b) => b.createdAtMs - a.createdAtMs);
         setMyOwnPostsAndDrafts(list);
       },
@@ -1630,6 +1742,7 @@ function BondhumelaApp() {
               category: String(data.category || 'other') as SupportTicketCategory,
               subject: String(data.subject || ''),
               message: String(data.message || ''),
+              screenshotUrl: data.screenshotUrl ? String(data.screenshotUrl) : undefined,
               status: (data.status === 'in_review' || data.status === 'resolved'
                 ? data.status
                 : 'open') as SupportTicket['status'],
@@ -1650,6 +1763,213 @@ function BondhumelaApp() {
       unsubSentInvites();
       unsubReceivedInvites();
       unsubTickets();
+    };
+  }, [verifiedUid, isAdmin]);
+
+  // Monetization, Verification, Withdrawals, Revenue, Private Info, Dark Mode & Session Time listeners
+  useEffect(() => {
+    if (!verifiedUid) {
+      setUserPrivateInfo(null);
+      setMonetizationApps([]);
+      setWithdrawalRequests([]);
+      setVerificationRequests([]);
+      setAdminRevenueEntries([]);
+      return;
+    }
+
+    const unsubPrivate = onSnapshot(
+      doc(db, `users/${verifiedUid}/private`, 'info'),
+      (snap) => {
+        if (snap.exists()) {
+          const d = snap.data();
+          setUserPrivateInfo({
+            uid: String(d.uid || verifiedUid),
+            email: String(d.email || ''),
+            contactEmail: d.contactEmail ? String(d.contactEmail) : '',
+            phone: d.phone ? String(d.phone) : '',
+            birthday: d.birthday ? String(d.birthday) : '',
+            country: d.country ? String(d.country) : '',
+            createdAtMs: tsToMs(d.createdAt),
+            updatedAtMs: tsToMs(d.updatedAt),
+          });
+        } else {
+          setUserPrivateInfo(null);
+        }
+      },
+      (err) => handleFirestoreError(err, OperationType.GET, `users/${verifiedUid}/private/info`),
+    );
+
+    const unsubMonConfig = onSnapshot(
+      doc(db, 'settings', 'monetizationConfig'),
+      (snap) => {
+        if (snap.exists()) {
+          const d = snap.data();
+          setMonetizationConfig({
+            requiredFollowers: Number(d.requiredFollowers ?? DEFAULT_MONETIZATION_CONFIG.requiredFollowers),
+            requiredViews: Number(d.requiredViews ?? DEFAULT_MONETIZATION_CONFIG.requiredViews),
+            requiredPosts: Number(d.requiredPosts ?? DEFAULT_MONETIZATION_CONFIG.requiredPosts),
+            adRevenuePerEvent: Number(d.adRevenuePerEvent ?? DEFAULT_MONETIZATION_CONFIG.adRevenuePerEvent),
+            creatorSharePercent: Number(d.creatorSharePercent ?? 50),
+            minWithdrawalAmount: Number(d.minWithdrawalAmount ?? DEFAULT_MONETIZATION_CONFIG.minWithdrawalAmount),
+            updatedAtMs: tsToMs(d.updatedAt),
+          });
+        } else {
+          setMonetizationConfig({ ...DEFAULT_MONETIZATION_CONFIG, updatedAtMs: 0 });
+        }
+      },
+      (err) => handleFirestoreError(err, OperationType.GET, 'settings/monetizationConfig'),
+    );
+
+    const appsQ = isAdmin
+      ? query(
+          collection(db, 'monetizationApplications'),
+          where('status', 'in', ['pending', 'approved', 'rejected']),
+          limit(60),
+        )
+      : query(
+          collection(db, 'monetizationApplications'),
+          where('applicantId', '==', verifiedUid),
+          limit(30),
+        );
+    const unsubApps = onSnapshot(
+      appsQ,
+      (snap) => {
+        const list: MonetizationApplication[] = snap.docs
+          .map((d) => {
+            const data = d.data();
+            return {
+              id: d.id,
+              applicantId: String(data.applicantId || ''),
+              applicantName: String(data.applicantName || ''),
+              applicantPhoto: String(data.applicantPhoto || ''),
+              targetType: (data.targetType === 'page' ? 'page' : 'profile') as 'profile' | 'page',
+              targetId: String(data.targetId || ''),
+              targetName: String(data.targetName || ''),
+              followersCount: Number(data.followersCount || 0),
+              viewsCount: Number(data.viewsCount || 0),
+              postsCount: Number(data.postsCount || 0),
+              status: (data.status || 'pending') as MonetizationApplication['status'],
+              adminNote: String(data.adminNote || ''),
+              createdAtMs: tsToMs(data.createdAt),
+              updatedAtMs: tsToMs(data.updatedAt),
+            };
+          })
+          .sort((a, b) => b.createdAtMs - a.createdAtMs);
+        setMonetizationApps(list);
+      },
+      (err) => handleFirestoreError(err, OperationType.LIST, 'monetizationApplications'),
+    );
+
+    const withdrawalsQ = isAdmin
+      ? query(
+          collection(db, 'withdrawalRequests'),
+          where('status', 'in', ['pending', 'approved', 'paid', 'rejected']),
+          limit(60),
+        )
+      : query(collection(db, 'withdrawalRequests'), where('userId', '==', verifiedUid), limit(30));
+    const unsubWithdrawals = onSnapshot(
+      withdrawalsQ,
+      (snap) => {
+        const list: WithdrawalRequest[] = snap.docs
+          .map((d) => {
+            const data = d.data();
+            return {
+              id: d.id,
+              userId: String(data.userId || ''),
+              userName: String(data.userName || ''),
+              userPhoto: String(data.userPhoto || ''),
+              targetType: (data.targetType === 'page' ? 'page' : 'profile') as 'profile' | 'page',
+              targetId: String(data.targetId || ''),
+              amount: Number(data.amount || 0),
+              method: (data.method || 'bkash') as WithdrawalMethod,
+              accountNumber: String(data.accountNumber || ''),
+              accountDetails: String(data.accountDetails || ''),
+              status: (data.status || 'pending') as WithdrawalRequest['status'],
+              adminNote: String(data.adminNote || ''),
+              createdAtMs: tsToMs(data.createdAt),
+              updatedAtMs: tsToMs(data.updatedAt),
+            };
+          })
+          .sort((a, b) => b.createdAtMs - a.createdAtMs);
+        setWithdrawalRequests(list);
+      },
+      (err) => handleFirestoreError(err, OperationType.LIST, 'withdrawalRequests'),
+    );
+
+    const verifQ = isAdmin
+      ? query(
+          collection(db, 'verificationRequests'),
+          where('status', 'in', ['pending', 'approved', 'rejected']),
+          limit(60),
+        )
+      : query(collection(db, 'verificationRequests'), where('userId', '==', verifiedUid), limit(30));
+    const unsubVerif = onSnapshot(
+      verifQ,
+      (snap) => {
+        const list: VerificationRequest[] = snap.docs
+          .map((d) => {
+            const data = d.data();
+            return {
+              id: d.id,
+              userId: String(data.userId || ''),
+              userName: String(data.userName || ''),
+              userPhoto: String(data.userPhoto || ''),
+              targetType: (data.targetType === 'page' ? 'page' : 'profile') as 'profile' | 'page',
+              targetId: String(data.targetId || ''),
+              targetName: String(data.targetName || ''),
+              identityType: (data.identityType || 'nid') as VerificationIdentityType,
+              fullName: String(data.fullName || ''),
+              documentNumber: String(data.documentNumber || ''),
+              documentImageUrl: String(data.documentImageUrl || ''),
+              status: (data.status || 'pending') as VerificationRequest['status'],
+              adminNote: String(data.adminNote || ''),
+              createdAtMs: tsToMs(data.createdAt),
+              updatedAtMs: tsToMs(data.updatedAt),
+            };
+          })
+          .sort((a, b) => b.createdAtMs - a.createdAtMs);
+        setVerificationRequests(list);
+      },
+      (err) => handleFirestoreError(err, OperationType.LIST, 'verificationRequests'),
+    );
+
+    const revQ = isAdmin
+      ? query(collection(db, 'adminRevenue'), where('totalAmount', '>', 0), limit(80))
+      : query(collection(db, 'adminRevenue'), where('creatorId', '==', verifiedUid), limit(60));
+    const unsubRev = onSnapshot(
+      revQ,
+      (snap) => {
+        const list: AdminRevenueEntry[] = snap.docs
+          .map((d) => {
+            const data = d.data();
+            return {
+              id: d.id,
+              creatorId: String(data.creatorId || ''),
+              creatorName: String(data.creatorName || ''),
+              targetType: (data.targetType === 'page' ? 'page' : 'profile') as 'profile' | 'page',
+              targetId: String(data.targetId || ''),
+              contentType: (data.contentType === 'short' ? 'short' : 'post') as 'post' | 'short',
+              contentId: String(data.contentId || ''),
+              adId: String(data.adId || ''),
+              totalAmount: Number(data.totalAmount || 0),
+              creatorShare: Number(data.creatorShare || 0),
+              adminShare: Number(data.adminShare || 0),
+              createdAtMs: tsToMs(data.createdAt),
+            };
+          })
+          .sort((a, b) => b.createdAtMs - a.createdAtMs);
+        setAdminRevenueEntries(list);
+      },
+      (err) => handleFirestoreError(err, OperationType.LIST, 'adminRevenue'),
+    );
+
+    return () => {
+      unsubPrivate();
+      unsubMonConfig();
+      unsubApps();
+      unsubWithdrawals();
+      unsubVerif();
+      unsubRev();
     };
   }, [verifiedUid, isAdmin]);
 
@@ -1677,17 +1997,21 @@ function BondhumelaApp() {
     };
   }, [verifiedUid, shorts]);
 
-  // Admin-only reports listener
+  // Reports listener (Admin gets all reports; regular users get their own submitted reports)
   useEffect(() => {
-    if (!verifiedUid || !isAdmin) {
+    if (!verifiedUid) {
       setReports([]);
+      setMyReports([]);
       return;
     }
-    const q = query(
-      collection(db, 'reports'),
-      where('status', 'in', ['open', 'resolved', 'dismissed']),
-      limit(50),
-    );
+    const q = isAdmin
+      ? query(
+          collection(db, 'reports'),
+          where('status', 'in', ['open', 'resolved', 'dismissed']),
+          limit(60),
+        )
+      : query(collection(db, 'reports'), where('reporterId', '==', verifiedUid), limit(40));
+
     const unsub = onSnapshot(
       q,
       (snap) => {
@@ -1710,12 +2034,77 @@ function BondhumelaApp() {
             };
           })
           .sort((a, b) => b.createdAtMs - a.createdAtMs);
-        setReports(list);
+        if (isAdmin) {
+          setReports(list);
+          setMyReports(list.filter((r) => r.reporterId === verifiedUid));
+        } else {
+          setReports([]);
+          setMyReports(list);
+        }
       },
       (err) => handleFirestoreError(err, OperationType.LIST, 'reports'),
     );
     return unsub;
   }, [verifiedUid, isAdmin]);
+
+  // Sync Dark Mode with user preference & OS media query
+  const effectiveDarkPref = currentUser?.settings?.preferences?.darkMode || localDarkPref;
+  const [systemPrefersDark, setSystemPrefersDark] = useState<boolean>(() =>
+    typeof window !== 'undefined' && window.matchMedia
+      ? window.matchMedia('(prefers-color-scheme: dark)').matches
+      : false,
+  );
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return;
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    const onChange = (e: MediaQueryListEvent) => setSystemPrefersDark(e.matches);
+    mq.addEventListener?.('change', onChange);
+    return () => mq.removeEventListener?.('change', onChange);
+  }, []);
+  const isDarkActive =
+    effectiveDarkPref === 'dark' || (effectiveDarkPref === 'system' && systemPrefersDark);
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark', isDarkActive);
+  }, [isDarkActive]);
+
+  // Sync user saved language preference once loaded
+  const savedLang = currentUser?.settings?.preferences?.language;
+  useEffect(() => {
+    if (savedLang) {
+      setLanguage(savedLang);
+    }
+  }, [savedLang]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Track daily active session minutes for Your Time on Bondhumela
+  useEffect(() => {
+    if (!verifiedUid) return;
+    const interval = window.setInterval(() => {
+      if (document.visibilityState !== 'visible') return;
+      const todayKey = `bondhumela_time_${new Date().toISOString().slice(0, 10)}`;
+      setSessionMinutesToday((prev) => {
+        const next = prev + 1;
+        try {
+          localStorage.setItem(todayKey, String(next));
+        } catch {
+          // ignore
+        }
+        return next;
+      });
+    }, 60000);
+    return () => window.clearInterval(interval);
+  }, [verifiedUid]);
+
+  useEffect(() => {
+    const dailyLimit = currentUser?.settings?.preferences?.dailyTimeLimitMins || 0;
+    if (dailyLimit > 0 && sessionMinutesToday >= dailyLimit && !timeLimitAlertedRef.current) {
+      timeLimitAlertedRef.current = true;
+      showToast(
+        isBn
+          ? `আপনার দৈনিক ${formatNumber(dailyLimit)} মিনিটের ব্যবহার সীমা পূর্ণ হয়েছে।`
+          : `You have reached your daily limit of ${formatNumber(dailyLimit)} minutes.`,
+      );
+    }
+  }, [sessionMinutesToday, currentUser?.settings?.preferences?.dailyTimeLimitMins, showToast, isBn, formatNumber]);
 
   // Load user's reactions for Firestore posts in one lightweight fetch pass when dbPosts changes
   useEffect(() => {
@@ -1745,16 +2134,15 @@ function BondhumelaApp() {
     };
   }, [verifiedUid, dbPosts]);
 
-  // Merge Firestore data with built-in 10 sample users & 15 sample posts (if not seeded yet)
+  // Real Firestore users & posts only (zero dummy/demo data)
   const users = useMemo(() => {
     const map = new Map<string, UserProfile>();
-    if (!isSeeded) {
-      SAMPLE_USERS.forEach((u) => map.set(u.uid, u));
-    }
-    dbUsers.forEach((u) => map.set(u.uid, u));
-    if (currentUser) map.set(currentUser.uid, currentUser);
+    dbUsers
+      .filter((u) => !u.isSample)
+      .forEach((u) => map.set(u.uid, u));
+    if (currentUser && !currentUser.isSample) map.set(currentUser.uid, currentUser);
     return Array.from(map.values());
-  }, [dbUsers, currentUser, isSeeded]);
+  }, [dbUsers, currentUser]);
 
   const usersMap = useMemo(() => {
     const record: Record<string, UserProfile> = {};
@@ -1764,33 +2152,24 @@ function BondhumelaApp() {
     return record;
   }, [users]);
 
+  const usersMapInstance = useMemo(
+    () => new Map(users.map((u) => [u.uid, u])),
+    [users],
+  );
+
   const blockedIds = useMemo(
     () => new Set(blockedUsers.map((b) => b.blockedUserId)),
     [blockedUsers],
   );
 
   const posts = useMemo(() => {
-    const dbIds = new Set(dbPosts.map((p) => p.id));
-    const combined = isSeeded
-      ? dbPosts
-      : [...dbPosts, ...localSamplePosts.filter((sp) => !dbIds.has(sp.id))];
-    return combined
-      .filter((p) => !blockedIds.has(p.authorId))
+    return dbPosts
+      .filter((p) => !p.isSample && !blockedIds.has(p.authorId))
       .sort((a, b) => b.createdAtMs - a.createdAtMs);
-  }, [dbPosts, localSamplePosts, isSeeded, blockedIds]);
+  }, [dbPosts, blockedIds]);
 
-  const announcements = useMemo(() => {
-    if (dbAnnouncements.length > 0) return dbAnnouncements;
-    return isSeeded ? [] : [SAMPLE_ANNOUNCEMENT];
-  }, [dbAnnouncements, isSeeded]);
-
-  const mergedCommentsByPost = useMemo(() => {
-    const out: Record<string, CommentItem[]> = { ...localSampleComments };
-    Object.entries(commentsByPost).forEach(([postId, list]) => {
-      out[postId] = list;
-    });
-    return out;
-  }, [localSampleComments, commentsByPost]);
+  const announcements = dbAnnouncements;
+  const mergedCommentsByPost = commentsByPost;
 
   // Handlers
   const sendNotification = async (
@@ -1799,7 +2178,7 @@ function BondhumelaApp() {
     title: string,
     postId = '',
   ) => {
-    if (!currentUser || recipientId === currentUser.uid || recipientId.startsWith('sample_')) {
+    if (!currentUser || recipientId === currentUser.uid) {
       return;
     }
     const id = makeSafeId('notif');
@@ -1827,6 +2206,10 @@ function BondhumelaApp() {
     if (!currentUser || currentUser.isBlocked) return;
     const postId = makeSafeId('post');
     const visibility = payload.visibility === 'draft' && !community ? 'draft' : 'public';
+    const cleanMentions = Array.from(
+      new Set((payload.mentions || []).filter((id) => typeof id === 'string' && id.trim().length > 0)),
+    ).slice(0, 20);
+
     try {
       const docBody: Record<string, unknown> = {
         authorId: currentUser.uid,
@@ -1842,6 +2225,8 @@ function BondhumelaApp() {
         sadCount: 0,
         commentCount: 0,
         shareCount: 0,
+        viewCount: 0,
+        mentions: cleanMentions,
         isBranded: Boolean(payload.isBranded),
         brandPartnerName: payload.isBranded
           ? (payload.brandPartnerName || '').slice(0, LIMITS.BRAND_PARTNER_MAX)
@@ -1863,11 +2248,21 @@ function BondhumelaApp() {
       }
 
       await setDoc(doc(db, 'posts', postId), docBody);
-      showToast(
-        visibility === 'draft'
-          ? 'পোস্টটি ড্রাফট হিসেবে সংরক্ষণ করা হয়েছে।'
-          : 'আপনার পোস্টটি প্রকাশিত হয়েছে।',
-      );
+      if (visibility === 'public' && cleanMentions.length > 0) {
+        await Promise.all(
+          cleanMentions.map((uid) =>
+            sendNotification(
+              uid,
+              'mention',
+              isBn
+                ? `${currentUser.displayName} আপনাকে একটি পোস্টে মেনশন করেছেন`
+                : `${currentUser.displayName} mentioned you in a post`,
+              postId,
+            ),
+          ),
+        );
+      }
+      showToast(visibility === 'draft' ? t('draftSaved') : t('postCreated'));
     } catch (err) {
       handleFirestoreError(err, OperationType.CREATE, `posts/${postId}`);
     }
@@ -1887,18 +2282,13 @@ function BondhumelaApp() {
     ta.select();
     const ok = document.execCommand('copy');
     document.body.removeChild(ta);
-    if (!ok) throw new Error('কপি করা যায়নি');
+    if (!ok) throw new Error(isBn ? 'কপি করা যায়নি' : 'Could not copy');
   };
-
-  const isFirestorePost = (postId: string, postObj?: Post) =>
-    dbPosts.some((p) => p.id === postId) ||
-    myOwnPostsAndDrafts.some((p) => p.id === postId) ||
-    (postObj ? !postObj.isSample && !postId.startsWith('sample_') : !postId.startsWith('sample_'));
 
   const handleCopyPostLink = async (post: Post) => {
     const shareUrl = `${window.location.origin}/post/${encodeURIComponent(post.id)}`;
     await copyTextWithFallback(shareUrl);
-    showToast('পোস্টের লিঙ্ক কপি করা হয়েছে!');
+    showToast(t('postLinkCopied'));
   };
 
   const handleShareToFeed = async (post: Post, caption: string) => {
@@ -1909,7 +2299,7 @@ function BondhumelaApp() {
       post.sharedPost?.originalAuthor ||
       usersMap[post.authorId]?.displayName ||
       post.authorName ||
-      'সদস্য'
+      t('userBadge')
     ).slice(0, LIMITS.DISPLAY_NAME_MAX);
     const origContent = (post.sharedPost?.originalContent ?? post.text ?? '').slice(
       0,
@@ -1929,7 +2319,6 @@ function BondhumelaApp() {
       sharedPostPayload.originalPhotoUrl = origPhoto;
     }
 
-    const inFirestore = isFirestorePost(post.id, post);
     try {
       const batch = writeBatch(db);
       batch.set(doc(db, 'posts', newPostId), {
@@ -1946,30 +2335,20 @@ function BondhumelaApp() {
         sadCount: 0,
         commentCount: 0,
         shareCount: 0,
+        viewCount: 0,
         sharedPost: sharedPostPayload,
         isSample: false,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
 
-      if (inFirestore) {
-        batch.update(doc(db, 'posts', post.id), {
-          shareCount: increment(1),
-          updatedAt: serverTimestamp(),
-        });
-      }
+      batch.update(doc(db, 'posts', post.id), {
+        shareCount: increment(1),
+        updatedAt: serverTimestamp(),
+      });
 
       await batch.commit();
-
-      if (!inFirestore) {
-        setLocalSamplePosts((prev) =>
-          prev.map((p) =>
-            p.id === post.id ? { ...p, shareCount: Number(p.shareCount || 0) + 1 } : p,
-          ),
-        );
-      }
-
-      showToast('পোস্টটি আপনার ফিডে শেয়ার করা হয়েছে।');
+      showToast(isBn ? 'পোস্টটি আপনার ফিডে শেয়ার করা হয়েছে।' : 'Post shared to your feed.');
     } catch (err) {
       handleFirestoreError(err, OperationType.CREATE, `posts/${newPostId}`);
     }
@@ -2014,8 +2393,12 @@ function BondhumelaApp() {
       });
       showToast(
         mode === 'page'
-          ? 'নতুন পেজ সফলভাবে তৈরি হয়েছে!'
-          : 'নতুন গ্রুপ সফলভাবে তৈরি হয়েছে!',
+          ? isBn
+            ? 'নতুন পেজ সফলভাবে তৈরি হয়েছে!'
+            : 'New page created successfully!'
+          : isBn
+            ? 'নতুন গ্রুপ সফলভাবে তৈরি হয়েছে!'
+            : 'New group created successfully!',
       );
       navigate(
         mode === 'page'
@@ -2032,7 +2415,10 @@ function BondhumelaApp() {
     community: Community,
     payload: CommunityFormPayload,
   ) => {
-    if (!currentUser || community.creatorId !== currentUser.uid) return;
+    if (!currentUser) return;
+    const isCommunityAdmin =
+      community.creatorId === currentUser.uid || (community.admins || []).includes(currentUser.uid);
+    if (!isCommunityAdmin && !isAdmin) return;
     const colName = mode === 'page' ? 'pages' : 'groups';
     try {
       await updateDoc(doc(db, colName, community.id), {
@@ -2043,7 +2429,47 @@ function BondhumelaApp() {
         profileUrl: payload.profileUrl.slice(0, LIMITS.PHOTO_MAX),
         updatedAt: serverTimestamp(),
       });
-      showToast(mode === 'page' ? 'পেজের তথ্য আপডেট হয়েছে।' : 'গ্রুপের তথ্য আপডেট হয়েছে।');
+      showToast(
+        mode === 'page'
+          ? isBn
+            ? 'পেজের তথ্য আপডেট হয়েছে।'
+            : 'Page info updated.'
+          : isBn
+            ? 'গ্রুপের তথ্য আপডেট হয়েছে।'
+            : 'Group info updated.',
+      );
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `${colName}/${community.id}`);
+    }
+  };
+
+  const handleUpdateCommunityRoles = async (
+    mode: 'page' | 'group',
+    community: Community,
+    roles: { admins?: string[]; editors?: string[]; moderators?: string[] },
+  ) => {
+    if (!currentUser || currentUser.isBlocked) return;
+    const isCreator = community.creatorId === currentUser.uid;
+    const isCommAdmin = isCreator || (community.admins || []).includes(currentUser.uid);
+    if (!isCommAdmin && !isAdmin) return;
+
+    const colName = mode === 'page' ? 'pages' : 'groups';
+    const patch: Record<string, unknown> = {
+      updatedAt: serverTimestamp(),
+    };
+    if ((isCreator || isAdmin) && roles.admins !== undefined) {
+      patch.admins = Array.from(new Set(roles.admins)).slice(0, 50);
+    }
+    if (roles.editors !== undefined) {
+      patch.editors = Array.from(new Set(roles.editors)).slice(0, 50);
+    }
+    if (roles.moderators !== undefined) {
+      patch.moderators = Array.from(new Set(roles.moderators)).slice(0, 50);
+    }
+
+    try {
+      await updateDoc(doc(db, colName, community.id), patch);
+      showToast(isBn ? 'রোল ও টিম অ্যাক্সেস আপডেট করা হয়েছে।' : 'Roles & team access updated.');
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, `${colName}/${community.id}`);
     }
@@ -2068,11 +2494,19 @@ function BondhumelaApp() {
       showToast(
         mode === 'page'
           ? isMember
-            ? 'পেজ আনফলো করা হয়েছে।'
-            : 'পেজ ফলো করা হয়েছে!'
+            ? isBn
+              ? 'পেজ আনফলো করা হয়েছে।'
+              : 'Unfollowed page.'
+            : isBn
+              ? 'পেজ ফলো করা হয়েছে!'
+              : 'Following page!'
           : isMember
-            ? 'গ্রুপ থেকে প্রস্থান করেছেন।'
-            : 'গ্রুপে যোগ দিয়েছেন!',
+            ? isBn
+              ? 'গ্রুপ থেকে প্রস্থান করেছেন।'
+              : 'Left group.'
+            : isBn
+              ? 'গ্রুপে যোগ দিয়েছেন!'
+              : 'Joined group!',
       );
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, `${colName}/${community.id}`);
@@ -2085,7 +2519,15 @@ function BondhumelaApp() {
     const colName = mode === 'page' ? 'pages' : 'groups';
     try {
       await deleteDoc(doc(db, colName, community.id));
-      showToast(mode === 'page' ? 'পেজ মুছে ফেলা হয়েছে।' : 'গ্রুপ মুছে ফেলা হয়েছে।');
+      showToast(
+        mode === 'page'
+          ? isBn
+            ? 'পেজ মুছে ফেলা হয়েছে।'
+            : 'Page deleted.'
+          : isBn
+            ? 'গ্রুপ মুছে ফেলা হয়েছে।'
+            : 'Group deleted.',
+      );
     } catch (err) {
       handleFirestoreError(err, OperationType.DELETE, `${colName}/${community.id}`);
     }
@@ -2114,7 +2556,11 @@ function BondhumelaApp() {
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
-      showToast('আপনার পণ্যটি মার্কেটপ্লেসে প্রকাশিত হয়েছে!');
+      showToast(
+        isBn
+          ? 'আপনার পণ্যটি মার্কেটপ্লেসে প্রকাশিত হয়েছে!'
+          : 'Your listing has been published to Marketplace!',
+      );
     } catch (err) {
       handleFirestoreError(err, OperationType.CREATE, `marketplace/${itemId}`);
     }
@@ -2137,7 +2583,7 @@ function BondhumelaApp() {
         images: payload.images.slice(0, 4),
         updatedAt: serverTimestamp(),
       });
-      showToast('পণ্যের তথ্য আপডেট হয়েছে।');
+      showToast(isBn ? 'পণ্যের তথ্য আপডেট হয়েছে।' : 'Listing updated.');
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, `marketplace/${item.id}`);
     }
@@ -2151,7 +2597,15 @@ function BondhumelaApp() {
         status: nextStatus,
         updatedAt: serverTimestamp(),
       });
-      showToast(nextStatus === 'sold' ? 'পণ্যটি বিক্রিত হিসেবে চিহ্নিত হয়েছে।' : 'পণ্যটি পুনরায় সক্রিয় হয়েছে।');
+      showToast(
+        nextStatus === 'sold'
+          ? isBn
+            ? 'পণ্যটি বিক্রিত হিসেবে চিহ্নিত হয়েছে।'
+            : 'Listing marked as sold.'
+          : isBn
+            ? 'পণ্যটি পুনরায় সক্রিয় হয়েছে।'
+            : 'Listing reactivated.',
+      );
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, `marketplace/${item.id}`);
     }
@@ -2162,7 +2616,7 @@ function BondhumelaApp() {
     if (item.sellerId !== currentUser.uid && !isAdmin) return;
     try {
       await deleteDoc(doc(db, 'marketplace', item.id));
-      showToast('পণ্যটি মুছে ফেলা হয়েছে।');
+      showToast(isBn ? 'পণ্যটি মুছে ফেলা হয়েছে।' : 'Listing deleted.');
     } catch (err) {
       handleFirestoreError(err, OperationType.DELETE, `marketplace/${item.id}`);
     }
@@ -2198,7 +2652,11 @@ function BondhumelaApp() {
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
-      showToast('বিজ্ঞাপনটি যাচাইয়ের জন্য অ্যাডমিনের কাছে পাঠানো হয়েছে।');
+      showToast(
+        isBn
+          ? 'বিজ্ঞাপনটি যাচাইয়ের জন্য অ্যাডমিনের কাছে পাঠানো হয়েছে।'
+          : 'Ad campaign submitted for admin review.',
+      );
     } catch (err) {
       handleFirestoreError(err, OperationType.CREATE, `ads/${adId}`);
     }
@@ -2209,7 +2667,7 @@ function BondhumelaApp() {
     if (ad.advertiserId !== currentUser.uid && !isAdmin) return;
     try {
       await deleteDoc(doc(db, 'ads', ad.id));
-      showToast('বিজ্ঞাপনটি মুছে ফেলা হয়েছে।');
+      showToast(isBn ? 'বিজ্ঞাপনটি মুছে ফেলা হয়েছে।' : 'Ad campaign deleted.');
     } catch (err) {
       handleFirestoreError(err, OperationType.DELETE, `ads/${ad.id}`);
     }
@@ -2255,9 +2713,13 @@ function BondhumelaApp() {
     title: string;
     videoUrl: string;
     sourceType: 'upload' | 'youtube' | 'direct';
+    mentions?: string[];
   }) => {
     if (!currentUser || currentUser.isBlocked) return;
     const shortId = makeSafeId('short');
+    const cleanMentions = Array.from(
+      new Set((payload.mentions || []).filter((id) => typeof id === 'string' && id.trim().length > 0)),
+    ).slice(0, 20);
     try {
       await setDoc(doc(db, 'shorts', shortId), {
         authorId: currentUser.uid,
@@ -2269,14 +2731,147 @@ function BondhumelaApp() {
         likeCount: 0,
         commentCount: 0,
         shareCount: 0,
+        viewCount: 0,
+        mentions: cleanMentions,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
-      showToast('আপনার শর্টস ভিডিওটি প্রকাশিত হয়েছে!');
+      if (cleanMentions.length > 0) {
+        await Promise.all(
+          cleanMentions.map((uid) =>
+            sendNotification(
+              uid,
+              'mention',
+              isBn
+                ? `${currentUser.displayName} আপনাকে একটি শর্টসে মেনশন করেছেন`
+                : `${currentUser.displayName} mentioned you in a Short`,
+            ),
+          ),
+        );
+      }
+      showToast(isBn ? 'আপনার শর্টস ভিডিওটি প্রকাশিত হয়েছে!' : 'Your Short video has been published!');
     } catch (err) {
       handleFirestoreError(err, OperationType.CREATE, `shorts/${shortId}`);
     }
   };
+
+  const handleViewPost = useCallback(
+    (post: Post) => {
+      if (!currentUser || currentUser.isBlocked || post.visibility === 'draft') return;
+      if (viewedPostIdsRef.current.has(post.id)) return;
+      viewedPostIdsRef.current.add(post.id);
+      updateDoc(doc(db, 'posts', post.id), {
+        viewCount: increment(1),
+        updatedAt: serverTimestamp(),
+      }).catch(() => {
+        // non-blocking view increment
+      });
+    },
+    [currentUser],
+  );
+
+  const handleViewShort = useCallback(
+    (short: ShortVideo) => {
+      if (!currentUser || currentUser.isBlocked) return;
+      if (viewedShortIdsRef.current.has(short.id)) return;
+      viewedShortIdsRef.current.add(short.id);
+      updateDoc(doc(db, 'shorts', short.id), {
+        viewCount: increment(1),
+        updatedAt: serverTimestamp(),
+      }).catch(() => {
+        // non-blocking view increment
+      });
+    },
+    [currentUser],
+  );
+
+  const handleRecordAdRevenue = useCallback(
+    async (ad: AdCampaign, content: Post | ShortVideo, contentType: 'post' | 'short') => {
+      if (!currentUser || currentUser.isBlocked) return;
+      const dedupeKey = `${ad.id}_${content.id}`;
+      if (recordedAdEventsRef.current.has(dedupeKey)) return;
+
+      let targetType: 'profile' | 'page' = 'profile';
+      let targetId = content.authorId;
+      let creatorId = content.authorId;
+      let creatorName = content.authorName || t('userBadge');
+      let isMonetized = false;
+
+      if (
+        contentType === 'post' &&
+        'communityId' in content &&
+        content.communityId &&
+        content.communityType === 'page'
+      ) {
+        const pageObj = pages.find((p) => p.id === content.communityId);
+        if (pageObj && pageObj.monetizationStatus === 'approved') {
+          targetType = 'page';
+          targetId = pageObj.id;
+          creatorId = pageObj.creatorId;
+          creatorName = pageObj.name;
+          isMonetized = true;
+        }
+      }
+
+      if (!isMonetized) {
+        const author = usersMap[content.authorId];
+        if (author && author.monetizationStatus === 'approved') {
+          targetType = 'profile';
+          targetId = author.uid;
+          creatorId = author.uid;
+          creatorName = author.displayName;
+          isMonetized = true;
+        }
+      }
+
+      if (!isMonetized) return;
+
+      recordedAdEventsRef.current.add(dedupeKey);
+      const totalAmount = Math.min(20, Math.max(0.2, Number(monetizationConfig.adRevenuePerEvent || 2)));
+      const creatorShare = Number((totalAmount / 2).toFixed(2));
+      const adminShare = Number((totalAmount - creatorShare).toFixed(2));
+
+      try {
+        const batch = writeBatch(db);
+        const revId = makeSafeId('rev');
+        batch.set(doc(db, 'adminRevenue', revId), {
+          creatorId,
+          creatorName: creatorName.slice(0, LIMITS.DISPLAY_NAME_MAX),
+          targetType,
+          targetId,
+          contentType,
+          contentId: content.id,
+          adId: ad.id,
+          totalAmount,
+          creatorShare,
+          adminShare,
+          createdAt: serverTimestamp(),
+        });
+        batch.update(doc(db, targetType === 'page' ? 'pages' : 'users', targetId), {
+          walletBalance: increment(creatorShare),
+          updatedAt: serverTimestamp(),
+        });
+        await batch.commit();
+      } catch {
+        // non-blocking revenue split recording
+      }
+    },
+    [currentUser, pages, usersMap, monetizationConfig.adRevenuePerEvent],
+  );
+
+  const handlePostAdEvent = useCallback(
+    (ad: AdCampaign, post: Post) => {
+      void handleRecordAdRevenue(ad, post, 'post');
+    },
+    [handleRecordAdRevenue],
+  );
+
+  const handleShortAdEvent = useCallback(
+    (ad: AdCampaign, short: ShortVideo) => {
+      void handleRecordAdRevenue(ad, short, 'short');
+    },
+    [handleRecordAdRevenue],
+  );
 
   const handleToggleShortLike = async (short: ShortVideo) => {
     if (!currentUser || currentUser.isBlocked) return;
@@ -2363,7 +2958,7 @@ function BondhumelaApp() {
     if (short.authorId !== currentUser.uid && !isAdmin) return;
     try {
       await deleteDoc(doc(db, 'shorts', short.id));
-      showToast('শর্টস ভিডিওটি মুছে ফেলা হয়েছে।');
+      showToast(isBn ? 'শর্টস ভিডিওটি মুছে ফেলা হয়েছে।' : 'Short deleted.');
     } catch (err) {
       handleFirestoreError(err, OperationType.DELETE, `shorts/${short.id}`);
     }
@@ -2376,9 +2971,9 @@ function BondhumelaApp() {
         shareCount: increment(1),
         updatedAt: serverTimestamp(),
       });
-      showToast('শর্টস ভিডিওর লিঙ্ক কপি করা হয়েছে!');
+      showToast(t('copySuccess'));
     } catch {
-      showToast('লিঙ্ক কপি করা যায়নি।');
+      showToast(t('errorGeneric'));
     }
   };
 
@@ -2389,7 +2984,7 @@ function BondhumelaApp() {
         text: newText.slice(0, LIMITS.POST_TEXT_MAX),
         updatedAt: serverTimestamp(),
       });
-      showToast('পোস্ট আপডেট করা হয়েছে।');
+      showToast(t('postUpdated'));
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, `posts/${post.id}`);
     }
@@ -2422,7 +3017,7 @@ function BondhumelaApp() {
     }
     try {
       await updateDoc(doc(db, 'posts', post.id), patch);
-      showToast('কনটেন্ট লাইব্রেরি আপডেট হয়েছে।');
+      showToast(isBn ? 'কনটেন্ট লাইব্রেরি আপডেট হয়েছে।' : 'Content library updated.');
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, `posts/${post.id}`);
     }
@@ -2430,18 +3025,21 @@ function BondhumelaApp() {
 
   const handleDeletePost = async (post: Post) => {
     if (!currentUser) return;
-    if (post.authorId !== currentUser.uid && !isAdmin) return;
-
-    const inFirestore = isFirestorePost(post.id, post);
-    if (!inFirestore) {
-      setLocalSamplePosts((prev) => prev.filter((p) => p.id !== post.id));
-      showToast('পোস্ট মুছে ফেলা হয়েছে।');
-      return;
-    }
+    const comm =
+      post.communityId && post.communityType
+        ? (post.communityType === 'page' ? pages : groups).find((c) => c.id === post.communityId)
+        : undefined;
+    const isCommMod = Boolean(
+      comm &&
+        (comm.creatorId === currentUser.uid ||
+          (comm.admins || []).includes(currentUser.uid) ||
+          (comm.moderators || []).includes(currentUser.uid)),
+    );
+    if (post.authorId !== currentUser.uid && !isAdmin && !isCommMod) return;
 
     try {
       await deleteDoc(doc(db, 'posts', post.id));
-      showToast('পোস্ট মুছে ফেলা হয়েছে।');
+      showToast(t('postDeleted'));
     } catch (err) {
       handleFirestoreError(err, OperationType.DELETE, `posts/${post.id}`);
     }
@@ -2454,8 +3052,6 @@ function BondhumelaApp() {
     const isSame = prevType === type;
     const countKey = (t: ReactionType) => `${t}Count` as const;
 
-    const inFirestore = isFirestorePost(post.id, post);
-
     // Optimistic update
     setMyReactions((prev) => {
       const copy = { ...prev };
@@ -2463,19 +3059,6 @@ function BondhumelaApp() {
       else copy[post.id] = type;
       return copy;
     });
-
-    if (!inFirestore) {
-      setLocalSamplePosts((prev) =>
-        prev.map((p) => {
-          if (p.id !== post.id) return p;
-          const next = { ...p };
-          if (prevType) next[countKey(prevType)] = Math.max(0, next[countKey(prevType)] - 1);
-          if (!isSame) next[countKey(type)] += 1;
-          return next;
-        }),
-      );
-      return;
-    }
 
     try {
       const batch = writeBatch(db);
@@ -2516,7 +3099,9 @@ function BondhumelaApp() {
         await sendNotification(
           post.authorId,
           'reaction',
-          `${currentUser.displayName} আপনার পোস্টে প্রতিক্রিয়া জানিয়েছেন`,
+          isBn
+            ? `${currentUser.displayName} আপনার পোস্টে প্রতিক্রিয়া জানিয়েছেন`
+            : `${currentUser.displayName} reacted to your post`,
           post.id,
         );
       }
@@ -2526,9 +3111,6 @@ function BondhumelaApp() {
   };
 
   const handleLoadComments = async (postId: string) => {
-    const inFirestore = isFirestorePost(postId);
-    if (!inFirestore) return;
-
     const path = `posts/${postId}/comments`;
     try {
       const q = query(collection(db, path), orderBy('createdAt', 'asc'), limit(60));
@@ -2556,29 +3138,6 @@ function BondhumelaApp() {
   const handleAddComment = async (post: Post, text: string, parentCommentId = '') => {
     if (!currentUser || currentUser.isBlocked) return;
     const commentId = makeSafeId('cmt');
-    const inFirestore = isFirestorePost(post.id, post);
-
-    if (!inFirestore) {
-      const newC: CommentItem = {
-        id: commentId,
-        postId: post.id,
-        authorId: currentUser.uid,
-        authorName: currentUser.displayName,
-        authorPhoto: currentUser.photoUrl,
-        parentCommentId,
-        text,
-        createdAtMs: Date.now(),
-        updatedAtMs: Date.now(),
-      };
-      setLocalSampleComments((prev) => ({
-        ...prev,
-        [post.id]: [...(prev[post.id] || []), newC],
-      }));
-      setLocalSamplePosts((prev) =>
-        prev.map((p) => (p.id === post.id ? { ...p, commentCount: p.commentCount + 1 } : p)),
-      );
-      return;
-    }
 
     const path = `posts/${post.id}/comments/${commentId}`;
     try {
@@ -2602,7 +3161,9 @@ function BondhumelaApp() {
       await sendNotification(
         post.authorId,
         parentCommentId ? 'reply' : 'comment',
-        `${currentUser.displayName} আপনার পোস্টে মন্তব্য করেছেন`,
+        isBn
+          ? `${currentUser.displayName} আপনার পোস্টে মন্তব্য করেছেন`
+          : `${currentUser.displayName} commented on your post`,
         post.id,
       );
     } catch (err) {
@@ -2612,17 +3173,6 @@ function BondhumelaApp() {
 
   const handleEditComment = async (postId: string, commentId: string, text: string) => {
     if (!currentUser) return;
-    const inFirestore = isFirestorePost(postId);
-    if (!inFirestore) {
-      setLocalSampleComments((prev) => ({
-        ...prev,
-        [postId]: (prev[postId] || []).map((c) =>
-          c.id === commentId ? { ...c, text, updatedAtMs: Date.now() } : c,
-        ),
-      }));
-      return;
-    }
-
     const path = `posts/${postId}/comments/${commentId}`;
     try {
       await updateDoc(doc(db, `posts/${postId}/comments`, commentId), {
@@ -2637,21 +3187,7 @@ function BondhumelaApp() {
 
   const handleDeleteComment = async (post: Post, comment: CommentItem) => {
     if (!currentUser) return;
-    if (comment.authorId !== currentUser.uid && !isAdmin) return;
-
-    const inFirestore = isFirestorePost(post.id, post);
-    if (!inFirestore) {
-      setLocalSampleComments((prev) => ({
-        ...prev,
-        [post.id]: (prev[post.id] || []).filter((c) => c.id !== comment.id),
-      }));
-      setLocalSamplePosts((prev) =>
-        prev.map((p) =>
-          p.id === post.id ? { ...p, commentCount: Math.max(0, p.commentCount - 1) } : p,
-        ),
-      );
-      return;
-    }
+    if (comment.authorId !== currentUser.uid && post.authorId !== currentUser.uid && !isAdmin) return;
 
     const path = `posts/${post.id}/comments/${comment.id}`;
     try {
@@ -2663,7 +3199,7 @@ function BondhumelaApp() {
       });
       await batch.commit();
       await handleLoadComments(post.id);
-      showToast('মন্তব্য মুছে ফেলা হয়েছে।');
+      showToast(isBn ? 'মন্তব্য মুছে ফেলা হয়েছে।' : 'Comment deleted.');
     } catch (err) {
       handleFirestoreError(err, OperationType.DELETE, path);
     }
@@ -2689,9 +3225,15 @@ function BondhumelaApp() {
       await sendNotification(
         target.uid,
         'friend_request',
-        `${currentUser.displayName} আপনাকে বন্ধু হওয়ার অনুরোধ পাঠিয়েছেন`,
+        isBn
+          ? `${currentUser.displayName} আপনাকে বন্ধু হওয়ার অনুরোধ পাঠিয়েছেন`
+          : `${currentUser.displayName} sent you a friend request`,
       );
-      showToast(`${target.displayName}-কে বন্ধু অনুরোধ পাঠানো হয়েছে।`);
+      showToast(
+        isBn
+          ? `${target.displayName}-কে বন্ধু অনুরোধ পাঠানো হয়েছে।`
+          : `Friend request sent to ${target.displayName}.`,
+      );
     } catch (err) {
       handleFirestoreError(err, OperationType.CREATE, `friendships/${pairId}`);
     }
@@ -2707,9 +3249,11 @@ function BondhumelaApp() {
       await sendNotification(
         friendship.requesterId,
         'friend_accept',
-        `${currentUser.displayName} আপনার বন্ধু অনুরোধ গ্রহণ করেছেন`,
+        isBn
+          ? `${currentUser.displayName} আপনার বন্ধু অনুরোধ গ্রহণ করেছেন`
+          : `${currentUser.displayName} accepted your friend request`,
       );
-      showToast('বন্ধু অনুরোধ গ্রহণ করা হয়েছে।');
+      showToast(isBn ? 'বন্ধু অনুরোধ গ্রহণ করা হয়েছে।' : 'Friend request accepted.');
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, `friendships/${friendship.id}`);
     }
@@ -2718,7 +3262,7 @@ function BondhumelaApp() {
   const handleRemoveFriendship = async (friendship: Friendship) => {
     try {
       await deleteDoc(doc(db, 'friendships', friendship.id));
-      showToast('বন্ধুত্ব তালিকা আপডেট করা হয়েছে।');
+      showToast(isBn ? 'বন্ধুত্ব তালিকা আপডেট করা হয়েছে।' : 'Friend list updated.');
     } catch (err) {
       handleFirestoreError(err, OperationType.DELETE, `friendships/${friendship.id}`);
     }
@@ -2728,13 +3272,16 @@ function BondhumelaApp() {
     displayName: string;
     bio: string;
     city: string;
+    work?: string;
+    education?: string;
+    relationshipStatus?: string;
     photoUrl: string;
     coverUrl: string;
   }) => {
     if (!currentUser) return;
     try {
       const cleanName = updates.displayName.slice(0, LIMITS.DISPLAY_NAME_MAX);
-      await updateDoc(doc(db, 'users', currentUser.uid), {
+      const patch: Record<string, unknown> = {
         displayName: cleanName,
         nameLower: cleanName.toLowerCase().slice(0, LIMITS.NAME_LOWER_MAX),
         bio: updates.bio.slice(0, LIMITS.BIO_MAX),
@@ -2742,8 +3289,18 @@ function BondhumelaApp() {
         photoUrl: updates.photoUrl.slice(0, LIMITS.PHOTO_MAX),
         coverUrl: updates.coverUrl.slice(0, LIMITS.PHOTO_MAX),
         updatedAt: serverTimestamp(),
-      });
-      showToast('আপনার প্রোফাইল আপডেট হয়েছে।');
+      };
+      if (updates.work !== undefined) {
+        patch.work = updates.work.slice(0, LIMITS.WORK_MAX);
+      }
+      if (updates.education !== undefined) {
+        patch.education = updates.education.slice(0, LIMITS.EDUCATION_MAX);
+      }
+      if (updates.relationshipStatus !== undefined) {
+        patch.relationshipStatus = updates.relationshipStatus.slice(0, LIMITS.RELATIONSHIP_MAX);
+      }
+      await updateDoc(doc(db, 'users', currentUser.uid), patch);
+      showToast(isBn ? 'আপনার প্রোফাইল আপডেট হয়েছে।' : 'Your profile has been updated.');
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, `users/${currentUser.uid}`);
     }
@@ -2759,7 +3316,7 @@ function BondhumelaApp() {
         blockedName: targetName.slice(0, LIMITS.DISPLAY_NAME_MAX),
         createdAt: serverTimestamp(),
       });
-      showToast(`${targetName}-কে ব্লক করা হয়েছে।`);
+      showToast(isBn ? `${targetName}-কে ব্লক করা হয়েছে।` : `${targetName} has been blocked.`);
       const blockedProfilePath = getProfilePath(targetUid, users);
       if (
         location.pathname === blockedProfilePath ||
@@ -2778,7 +3335,7 @@ function BondhumelaApp() {
     const path = `users/${currentUser.uid}/blocks/${blockedUserId}`;
     try {
       await deleteDoc(doc(db, `users/${currentUser.uid}/blocks`, blockedUserId));
-      showToast('ব্লক সরিয়ে নেওয়া হয়েছে।');
+      showToast(isBn ? 'ব্লক সরিয়ে নেওয়া হয়েছে।' : 'User unblocked.');
     } catch (err) {
       handleFirestoreError(err, OperationType.DELETE, path);
     }
@@ -2801,92 +3358,17 @@ function BondhumelaApp() {
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
-      showToast('আপনার রিপোর্ট অ্যাডমিনের কাছে পাঠানো হয়েছে।');
+      showToast(
+        isBn
+          ? 'আপনার রিপোর্ট অ্যাডমিনের কাছে পাঠানো হয়েছে।'
+          : 'Your report has been submitted to admins.',
+      );
     } catch (err) {
       handleFirestoreError(err, OperationType.CREATE, `reports/${reportId}`);
     }
   };
 
   // Admin actions
-  const handleSeedSampleData = async () => {
-    if (!currentUser || !isAdmin) return;
-    try {
-      const batch = writeBatch(db);
-
-      SAMPLE_USERS.forEach((u) => {
-        batch.set(doc(db, 'users', u.uid), {
-          uid: u.uid,
-          displayName: u.displayName,
-          nameLower: u.nameLower || u.displayName.toLowerCase(),
-          bio: u.bio,
-          city: u.city,
-          photoUrl: u.photoUrl,
-          coverUrl: u.coverUrl,
-          isBlocked: false,
-          isSample: true,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
-      });
-
-      SAMPLE_POSTS.forEach((p) => {
-        batch.set(doc(db, 'posts', p.id), {
-          authorId: p.authorId,
-          authorName: p.authorName,
-          authorPhoto: p.authorPhoto,
-          text: p.text,
-          photoUrl: p.photoUrl,
-          visibility: 'public',
-          likeCount: p.likeCount,
-          loveCount: p.loveCount,
-          hahaCount: p.hahaCount,
-          wowCount: p.wowCount,
-          sadCount: p.sadCount,
-          commentCount: p.commentCount,
-          isSample: true,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
-      });
-
-      Object.entries(SAMPLE_COMMENTS).forEach(([postId, cList]) => {
-        cList.forEach((c) => {
-          batch.set(doc(db, `posts/${postId}/comments`, c.id), {
-            postId,
-            authorId: c.authorId,
-            authorName: c.authorName,
-            authorPhoto: c.authorPhoto,
-            parentCommentId: c.parentCommentId,
-            text: c.text,
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
-          });
-        });
-      });
-
-      batch.set(doc(db, 'announcements', SAMPLE_ANNOUNCEMENT.id), {
-        authorId: currentUser.uid,
-        authorName: currentUser.displayName,
-        title: SAMPLE_ANNOUNCEMENT.title,
-        body: SAMPLE_ANNOUNCEMENT.body,
-        active: true,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-
-      batch.set(doc(db, 'meta', 'seedStatus'), {
-        seeded: true,
-        seededBy: currentUser.uid,
-        createdAt: serverTimestamp(),
-      });
-
-      await batch.commit();
-      setIsSeeded(true);
-      showToast('নমুনা ব্যবহারকারী ও পোস্ট ডাটাবেসে সংরক্ষিত হয়েছে।');
-    } catch (err) {
-      handleFirestoreError(err, OperationType.WRITE, 'meta/seedStatus');
-    }
-  };
 
   const handlePublishAnnouncement = async (title: string, body: string) => {
     if (!currentUser || !isAdmin) return;
@@ -2901,7 +3383,11 @@ function BondhumelaApp() {
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
-      showToast('নতুন ঘোষণা ফিডের শীর্ষে যুক্ত হয়েছে।');
+      showToast(
+        isBn
+          ? 'নতুন ঘোষণা ফিডের শীর্ষে যুক্ত হয়েছে।'
+          : 'New announcement added to top of feed.',
+      );
     } catch (err) {
       handleFirestoreError(err, OperationType.CREATE, `announcements/${annId}`);
     }
@@ -2911,7 +3397,7 @@ function BondhumelaApp() {
     if (!isAdmin) return;
     try {
       await deleteDoc(doc(db, 'announcements', id));
-      showToast('ঘোষণা মুছে ফেলা হয়েছে।');
+      showToast(isBn ? 'ঘোষণা মুছে ফেলা হয়েছে।' : 'Announcement deleted.');
     } catch (err) {
       handleFirestoreError(err, OperationType.DELETE, `announcements/${id}`);
     }
@@ -2926,8 +3412,12 @@ function BondhumelaApp() {
       });
       showToast(
         target.isBlocked
-          ? `${target.displayName}-কে আনব্লক করা হয়েছে।`
-          : `${target.displayName}-কে ব্লক করা হয়েছে।`,
+          ? isBn
+            ? `${target.displayName}-কে আনব্লক করা হয়েছে।`
+            : `${target.displayName} unblocked.`
+          : isBn
+            ? `${target.displayName}-কে ব্লক করা হয়েছে।`
+            : `${target.displayName} blocked.`,
       );
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, `users/${target.uid}`);
@@ -2938,7 +3428,11 @@ function BondhumelaApp() {
     if (!isAdmin || target.uid === currentUser?.uid) return;
     try {
       await deleteDoc(doc(db, 'users', target.uid));
-      showToast(`${target.displayName}-এর প্রোফাইল মুছে ফেলা হয়েছে।`);
+      showToast(
+        isBn
+          ? `${target.displayName}-এর প্রোফাইল মুছে ফেলা হয়েছে।`
+          : `${target.displayName}'s profile deleted.`,
+      );
     } catch (err) {
       handleFirestoreError(err, OperationType.DELETE, `users/${target.uid}`);
     }
@@ -2951,7 +3445,15 @@ function BondhumelaApp() {
         isApproved: !item.isApproved,
         updatedAt: serverTimestamp(),
       });
-      showToast(item.isApproved ? 'পণ্যের অনুমোদন প্রত্যাহার হয়েছে।' : 'পণ্যটি অনুমোদিত হয়েছে।');
+      showToast(
+        item.isApproved
+          ? isBn
+            ? 'পণ্যের অনুমোদন প্রত্যাহার হয়েছে।'
+            : 'Listing approval revoked.'
+          : isBn
+            ? 'পণ্যটি অনুমোদিত হয়েছে।'
+            : 'Listing approved.',
+      );
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, `marketplace/${item.id}`);
     }
@@ -2964,7 +3466,15 @@ function BondhumelaApp() {
         isFeatured: !item.isFeatured,
         updatedAt: serverTimestamp(),
       });
-      showToast(item.isFeatured ? 'পণ্যটি ফিচার্ড তালিকা থেকে সরানো হয়েছে।' : 'পণ্যটি ফিচার্ড করা হয়েছে।');
+      showToast(
+        item.isFeatured
+          ? isBn
+            ? 'পণ্যটি ফিচার্ড তালিকা থেকে সরানো হয়েছে।'
+            : 'Listing removed from featured.'
+          : isBn
+            ? 'পণ্যটি ফিচার্ড করা হয়েছে।'
+            : 'Listing featured.',
+      );
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, `marketplace/${item.id}`);
     }
@@ -2982,21 +3492,30 @@ function BondhumelaApp() {
         adminNote: adminNote.slice(0, LIMITS.AD_NOTE_MAX),
         updatedAt: serverTimestamp(),
       });
-      showToast(status === 'approved' ? 'বিজ্ঞাপনটি অনুমোদিত হয়েছে!' : 'বিজ্ঞাপনটি বাতিল করা হয়েছে।');
+      showToast(
+        status === 'approved'
+          ? isBn
+            ? 'বিজ্ঞাপনটি অনুমোদিত হয়েছে!'
+            : 'Ad campaign approved!'
+          : isBn
+            ? 'বিজ্ঞাপনটি বাতিল করা হয়েছে।'
+            : 'Ad campaign rejected.',
+      );
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, `ads/${ad.id}`);
     }
   };
 
+  const defaultAccountType = isBn ? 'পার্সোনাল / মার্চেন্ট' : 'Personal / Merchant';
   const buildPaymentConfigDoc = (overrides: Partial<Omit<PaymentConfig, 'updatedAtMs'>>) => ({
     bkashNumber: paymentConfig.bkashNumber,
-    bkashType: paymentConfig.bkashType || 'পার্সোনাল / মার্চেন্ট',
+    bkashType: paymentConfig.bkashType || defaultAccountType,
     nagadNumber: paymentConfig.nagadNumber,
-    nagadType: paymentConfig.nagadType || 'পার্সোনাল / মার্চেন্ট',
+    nagadType: paymentConfig.nagadType || defaultAccountType,
     rocketNumber: paymentConfig.rocketNumber,
-    rocketType: paymentConfig.rocketType || 'পার্সোনাল / মার্চেন্ট',
+    rocketType: paymentConfig.rocketType || defaultAccountType,
     upayNumber: paymentConfig.upayNumber,
-    upayType: paymentConfig.upayType || 'পার্সোনাল / মার্চেন্ট',
+    upayType: paymentConfig.upayType || defaultAccountType,
     bankDetails: paymentConfig.bankDetails,
     instructions: paymentConfig.instructions || DEFAULT_PAYMENT_CONFIG.instructions,
     allowCustomAdBudget: paymentConfig.allowCustomAdBudget ?? true,
@@ -3013,7 +3532,7 @@ function BondhumelaApp() {
       await setDoc(doc(db, 'settings', 'paymentConfig'), buildPaymentConfigDoc(config), {
         merge: true,
       });
-      showToast('পেমেন্ট গেটওয়ে সেটিংস সংরক্ষণ করা হয়েছে।');
+      showToast(isBn ? 'পেমেন্ট গেটওয়ে সেটিংস সংরক্ষণ করা হয়েছে।' : 'Payment gateway settings saved.');
     } catch (err) {
       handleFirestoreError(err, OperationType.WRITE, 'settings/paymentConfig');
     }
@@ -3059,7 +3578,15 @@ function BondhumelaApp() {
         );
       }
       await batch.commit();
-      showToast(existing ? 'অ্যাড প্যাকেজ আপডেট হয়েছে!' : 'নতুন অ্যাড প্যাকেজ যুক্ত হয়েছে!');
+      showToast(
+        existing
+          ? isBn
+            ? 'অ্যাড প্যাকেজ আপডেট হয়েছে!'
+            : 'Ad package updated!'
+          : isBn
+            ? 'নতুন অ্যাড প্যাকেজ যুক্ত হয়েছে!'
+            : 'New ad package added!',
+      );
     } catch (err) {
       handleFirestoreError(
         err,
@@ -3076,7 +3603,15 @@ function BondhumelaApp() {
         isActive: !pkg.isActive,
         updatedAt: serverTimestamp(),
       });
-      showToast(pkg.isActive ? 'প্যাকেজটি ইউজারদের থেকে লুকানো হয়েছে।' : 'প্যাকেজটি সক্রিয় করা হয়েছে!');
+      showToast(
+        pkg.isActive
+          ? isBn
+            ? 'প্যাকেজটি ইউজারদের থেকে লুকানো হয়েছে।'
+            : 'Package hidden from users.'
+          : isBn
+            ? 'প্যাকেজটি সক্রিয় করা হয়েছে!'
+            : 'Package activated!',
+      );
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, `adPackages/${pkg.id}`);
     }
@@ -3095,7 +3630,7 @@ function BondhumelaApp() {
         );
       }
       await batch.commit();
-      showToast('অ্যাড প্যাকেজটি মুছে ফেলা হয়েছে।');
+      showToast(isBn ? 'অ্যাড প্যাকেজটি মুছে ফেলা হয়েছে।' : 'Ad package deleted.');
     } catch (err) {
       handleFirestoreError(err, OperationType.DELETE, `adPackages/${pkg.id}`);
     }
@@ -3124,7 +3659,11 @@ function BondhumelaApp() {
         { merge: true },
       );
       await batch.commit();
-      showToast('স্টার্টার অ্যাড প্যাকেজগুলো ডাটাবেসে যুক্ত হয়েছে!');
+      showToast(
+        isBn
+          ? 'স্টার্টার অ্যাড প্যাকেজগুলো ডাটাবেসে যুক্ত হয়েছে!'
+          : 'Starter ad packages added to database!',
+      );
     } catch (err) {
       handleFirestoreError(err, OperationType.WRITE, 'adPackages');
     }
@@ -3138,7 +3677,15 @@ function BondhumelaApp() {
         buildPaymentConfigDoc({ allowCustomAdBudget: allow }),
         { merge: true },
       );
-      showToast(allow ? 'কাস্টম বাজেট অপশন চালু করা হয়েছে।' : 'কাস্টম বাজেট অপশন বন্ধ করা হয়েছে।');
+      showToast(
+        allow
+          ? isBn
+            ? 'কাস্টম বাজেট অপশন চালু করা হয়েছে।'
+            : 'Custom budget option enabled.'
+          : isBn
+            ? 'কাস্টম বাজেট অপশন বন্ধ করা হয়েছে।'
+            : 'Custom budget option disabled.',
+      );
     } catch (err) {
       handleFirestoreError(err, OperationType.WRITE, 'settings/paymentConfig');
     }
@@ -3167,7 +3714,7 @@ function BondhumelaApp() {
         status: action === 'delete_target' ? 'resolved' : 'dismissed',
         updatedAt: serverTimestamp(),
       });
-      showToast('রিপোর্ট নিষ্পত্তি করা হয়েছে।');
+      showToast(isBn ? 'রিপোর্ট নিষ্পত্তি করা হয়েছে।' : 'Report resolved.');
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, `reports/${report.id}`);
     }
@@ -3224,7 +3771,7 @@ function BondhumelaApp() {
         if (partial.fanTools) patch.fanTools = partial.fanTools;
         await updateDoc(ref, patch);
       }
-      showToast('ড্যাশবোর্ড সেটিংস সফলভাবে সংরক্ষণ করা হয়েছে।');
+      showToast(isBn ? 'ড্যাশবোর্ড সেটিংস সফলভাবে সংরক্ষণ করা হয়েছে।' : 'Dashboard settings saved successfully.');
     } catch (err) {
       handleFirestoreError(err, OperationType.WRITE, `creatorSettings/${scopeId}`);
     }
@@ -3242,7 +3789,7 @@ function BondhumelaApp() {
         editors: Array.from(new Set(editors)).slice(0, 30),
         updatedAt: serverTimestamp(),
       });
-      showToast('পেজের অ্যাক্সেস ও রোল আপডেট করা হয়েছে।');
+      showToast(isBn ? 'পেজের অ্যাক্সেস ও রোল আপডেট করা হয়েছে।' : 'Page access & roles updated.');
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, `pages/${page.id}`);
     }
@@ -3272,11 +3819,17 @@ function BondhumelaApp() {
       await sendNotification(
         recipient.uid,
         'page_invite',
-        `${currentUser.displayName} আপনাকে "${community.name}" ${
-          targetType === 'page' ? 'পেজে' : 'গ্রুপে'
-        } আমন্ত্রণ জানিয়েছেন`,
+        isBn
+          ? `${currentUser.displayName} আপনাকে "${community.name}" ${
+              targetType === 'page' ? 'পেজে' : 'গ্রুপে'
+            } আমন্ত্রণ জানিয়েছেন`
+          : `${currentUser.displayName} invited you to the ${targetType} "${community.name}"`,
       );
-      showToast(`${recipient.displayName}-কে আমন্ত্রণ পাঠানো হয়েছে!`);
+      showToast(
+        isBn
+          ? `${recipient.displayName}-কে আমন্ত্রণ পাঠানো হয়েছে!`
+          : `Invitation sent to ${recipient.displayName}!`,
+      );
     } catch (err) {
       handleFirestoreError(err, OperationType.CREATE, `pageInvites/${inviteId}`);
     }
@@ -3306,7 +3859,15 @@ function BondhumelaApp() {
           }
         }
       }
-      showToast(accept ? `"${invite.targetName}"-এ যোগ দিয়েছেন!` : 'আমন্ত্রণটি বাতিল করা হয়েছে।');
+      showToast(
+        accept
+          ? isBn
+            ? `"${invite.targetName}"-এ যোগ দিয়েছেন!`
+            : `Joined "${invite.targetName}"!`
+          : isBn
+            ? 'আমন্ত্রণটি বাতিল করা হয়েছে।'
+            : 'Invitation declined.',
+      );
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, `pageInvites/${invite.id}`);
     }
@@ -3316,11 +3877,12 @@ function BondhumelaApp() {
     category: SupportTicketCategory;
     subject: string;
     message: string;
+    screenshotUrl?: string;
   }) => {
     if (!currentUser || currentUser.isBlocked) return;
     const ticketId = makeSafeId('tkt');
     try {
-      await setDoc(doc(db, 'supportTickets', ticketId), {
+      const docData: Record<string, unknown> = {
         userId: currentUser.uid,
         userName: currentUser.displayName.slice(0, LIMITS.DISPLAY_NAME_MAX),
         userPhoto: currentUser.photoUrl.slice(0, LIMITS.PHOTO_MAX),
@@ -3331,8 +3893,12 @@ function BondhumelaApp() {
         adminReply: '',
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
-      });
-      showToast('আপনার সাপোর্ট টিকেট জমা হয়েছে!');
+      };
+      if (payload.screenshotUrl && payload.screenshotUrl.trim()) {
+        docData.screenshotUrl = payload.screenshotUrl.trim().slice(0, LIMITS.PHOTO_MAX);
+      }
+      await setDoc(doc(db, 'supportTickets', ticketId), docData);
+      showToast(isBn ? 'আপনার সাপোর্ট টিকেট জমা হয়েছে!' : 'Your support ticket has been submitted!');
     } catch (err) {
       handleFirestoreError(err, OperationType.CREATE, `supportTickets/${ticketId}`);
     }
@@ -3353,9 +3919,11 @@ function BondhumelaApp() {
       await sendNotification(
         ticket.userId,
         'support_reply',
-        `আপনার সাপোর্ট টিকেট "${ticket.subject}"-এ অ্যাডমিনের উত্তর এসেছে`,
+        isBn
+          ? `আপনার সাপোর্ট টিকেট "${ticket.subject}"-এ অ্যাডমিনের উত্তর এসেছে`
+          : `Admin replied to your support ticket "${ticket.subject}"`,
       );
-      showToast('সাপোর্ট টিকেট আপডেট করা হয়েছে।');
+      showToast(isBn ? 'সাপোর্ট টিকেট আপডেট করা হয়েছে।' : 'Support ticket updated.');
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, `supportTickets/${ticket.id}`);
     }
@@ -3398,9 +3966,523 @@ function BondhumelaApp() {
           updatedAt: serverTimestamp(),
         });
       }
-      showToast('ক্রিয়েটর মনিটাইজেশন ও নীতিমালা স্ট্যাটাস আপডেট হয়েছে।');
+      showToast(
+        isBn
+          ? 'ক্রিয়েটর মনিটাইজেশন ও নীতিমালা স্ট্যাটাস আপডেট হয়েছে।'
+          : 'Creator monetization & policy status updated.',
+      );
     } catch (err) {
       handleFirestoreError(err, OperationType.WRITE, `creatorSettings/${scopeId}`);
+    }
+  };
+
+  const handleAdminToggleVerifyUser = async (target: UserProfile) => {
+    if (!isAdmin) return;
+    const nextVerified = !target.isVerified;
+    try {
+      await updateDoc(doc(db, 'users', target.uid), {
+        isVerified: nextVerified,
+        updatedAt: serverTimestamp(),
+      });
+      await sendNotification(
+        target.uid,
+        'verification',
+        nextVerified
+          ? isBn
+            ? 'অভিনন্দন! আপনার অ্যাকাউন্টে ব্লু ব্যাজ (Verified) যুক্ত হয়েছে।'
+            : 'Congratulations! Your account has been verified with a Blue Badge.'
+          : isBn
+            ? 'আপনার অ্যাকাউন্টের ব্লু ব্যাজ স্থগিত করা হয়েছে।'
+            : 'Your account Blue Badge verification has been removed.',
+      );
+      showToast(
+        nextVerified
+          ? isBn
+            ? `${target.displayName}-কে ভেরিফায়েড ব্লু ব্যাজ দেওয়া হয়েছে।`
+            : `Blue Badge granted to ${target.displayName}.`
+          : isBn
+            ? `${target.displayName}-এর ভেরিফায়েড ব্যাজ সরানো হয়েছে।`
+            : `Blue Badge removed from ${target.displayName}.`,
+      );
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `users/${target.uid}`);
+    }
+  };
+
+  const handleSaveMonetizationConfig = async (
+    config: Omit<MonetizationConfig, 'updatedAtMs'>,
+  ) => {
+    if (!isAdmin) return;
+    try {
+      await setDoc(doc(db, 'settings', 'monetizationConfig'), {
+        requiredFollowers: Math.max(0, Math.round(Number(config.requiredFollowers || 0))),
+        requiredViews: Math.max(0, Math.round(Number(config.requiredViews || 0))),
+        requiredPosts: Math.max(0, Math.round(Number(config.requiredPosts || 0))),
+        adRevenuePerEvent: Math.min(20, Math.max(0.2, Number(config.adRevenuePerEvent || 2))),
+        creatorSharePercent: 50,
+        minWithdrawalAmount: Math.max(50, Number(config.minWithdrawalAmount || 50)),
+        updatedAt: serverTimestamp(),
+      });
+      showToast(
+        isBn
+          ? 'মনিটাইজেশন টার্গেট ও ৫০/৫০ সেটিংস সংরক্ষণ করা হয়েছে।'
+          : 'Monetization targets & 50/50 settings saved.',
+      );
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, 'settings/monetizationConfig');
+    }
+  };
+
+  const handleSubmitMonetizationApp = async (payload: {
+    targetType: 'profile' | 'page';
+    targetId: string;
+    targetName: string;
+    followersCount: number;
+    viewsCount: number;
+    postsCount: number;
+  }) => {
+    if (!currentUser || currentUser.isBlocked) return;
+    const appId = makeSafeId('mon');
+    try {
+      await setDoc(doc(db, 'monetizationApplications', appId), {
+        applicantId: currentUser.uid,
+        applicantName: currentUser.displayName.slice(0, LIMITS.DISPLAY_NAME_MAX),
+        applicantPhoto: currentUser.photoUrl.slice(0, LIMITS.PHOTO_MAX),
+        targetType: payload.targetType,
+        targetId: payload.targetId,
+        targetName: payload.targetName.slice(0, LIMITS.COMMUNITY_NAME_MAX),
+        followersCount: Math.max(0, Math.round(payload.followersCount)),
+        viewsCount: Math.max(0, Math.round(payload.viewsCount)),
+        postsCount: Math.max(0, Math.round(payload.postsCount)),
+        status: 'pending',
+        adminNote: '',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      showToast(
+        isBn
+          ? 'মনিটাইজেশন প্রোগ্রামের আবেদন জমা হয়েছে!'
+          : 'Monetization program application submitted!',
+      );
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, `monetizationApplications/${appId}`);
+    }
+  };
+
+  const handleAdminReviewMonetizationApp = async (
+    app: MonetizationApplication,
+    status: 'approved' | 'rejected',
+    adminNote: string,
+  ) => {
+    if (!isAdmin) return;
+    try {
+      const batch = writeBatch(db);
+      batch.update(doc(db, 'monetizationApplications', app.id), {
+        status,
+        adminNote: adminNote.slice(0, 300),
+        updatedAt: serverTimestamp(),
+      });
+      batch.update(
+        doc(db, app.targetType === 'page' ? 'pages' : 'users', app.targetId),
+        {
+          monetizationStatus: status,
+          updatedAt: serverTimestamp(),
+        },
+      );
+      await batch.commit();
+      await sendNotification(
+        app.applicantId,
+        'monetization',
+        status === 'approved'
+          ? isBn
+            ? `অভিনন্দন! "${app.targetName}"-এর মনিটাইজেশন অনুমোদিত হয়েছে।`
+            : `Congratulations! Monetization approved for "${app.targetName}".`
+          : isBn
+            ? `"${app.targetName}"-এর মনিটাইজেশন আবেদনটি বাতিল হয়েছে।`
+            : `Monetization application for "${app.targetName}" was rejected.`,
+      );
+      showToast(
+        status === 'approved'
+          ? isBn
+            ? 'মনিটাইজেশন অনুমোদিত হয়েছে!'
+            : 'Monetization approved!'
+          : isBn
+            ? 'আবেদনটি বাতিল করা হয়েছে।'
+            : 'Application rejected.',
+      );
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `monetizationApplications/${app.id}`);
+    }
+  };
+
+  const handleSubmitWithdrawal = async (payload: {
+    targetType: 'profile' | 'page';
+    targetId: string;
+    amount: number;
+    method: WithdrawalMethod;
+    accountNumber: string;
+    accountDetails: string;
+  }) => {
+    if (!currentUser || currentUser.isBlocked) return;
+    const minAmt = Math.max(50, Number(monetizationConfig.minWithdrawalAmount || 50));
+    const currentBalance =
+      payload.targetType === 'page'
+        ? Number(pages.find((p) => p.id === payload.targetId)?.walletBalance || 0)
+        : Number(currentUser.walletBalance || 0);
+
+    if (payload.amount < minAmt || payload.amount > currentBalance) {
+      showToast(
+        isBn
+          ? `উত্তোলনের পরিমাণ ন্যূনতম ৳${formatNumber(minAmt)} এবং ব্যালেন্সের মধ্যে হতে হবে।`
+          : `Withdrawal amount must be at least ৳${formatNumber(minAmt)} and within your balance.`,
+      );
+      return;
+    }
+
+    const reqId = makeSafeId('wd');
+    try {
+      const batch = writeBatch(db);
+      batch.set(doc(db, 'withdrawalRequests', reqId), {
+        userId: currentUser.uid,
+        userName: currentUser.displayName.slice(0, LIMITS.DISPLAY_NAME_MAX),
+        userPhoto: currentUser.photoUrl.slice(0, LIMITS.PHOTO_MAX),
+        targetType: payload.targetType,
+        targetId: payload.targetId,
+        amount: Number(payload.amount.toFixed(2)),
+        method: payload.method,
+        accountNumber: payload.accountNumber.trim().slice(0, 80),
+        accountDetails: payload.accountDetails.trim().slice(0, 250),
+        status: 'pending',
+        adminNote: '',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      batch.update(
+        doc(db, payload.targetType === 'page' ? 'pages' : 'users', payload.targetId),
+        {
+          walletBalance: Number((currentBalance - payload.amount).toFixed(2)),
+          updatedAt: serverTimestamp(),
+        },
+      );
+      await batch.commit();
+      showToast(isBn ? 'টাকা উত্তোলনের অনুরোধ জমা হয়েছে!' : 'Withdrawal request submitted!');
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, `withdrawalRequests/${reqId}`);
+    }
+  };
+
+  const handleAdminReviewWithdrawal = async (
+    req: WithdrawalRequest,
+    status: 'approved' | 'paid' | 'rejected',
+    adminNote: string,
+  ) => {
+    if (!isAdmin) return;
+    try {
+      const batch = writeBatch(db);
+      batch.update(doc(db, 'withdrawalRequests', req.id), {
+        status,
+        adminNote: adminNote.slice(0, 300),
+        updatedAt: serverTimestamp(),
+      });
+      if (status === 'rejected' && req.status !== 'rejected') {
+        batch.update(
+          doc(db, req.targetType === 'page' ? 'pages' : 'users', req.targetId),
+          {
+            walletBalance: increment(req.amount),
+            updatedAt: serverTimestamp(),
+          },
+        );
+      }
+      await batch.commit();
+      await sendNotification(
+        req.userId,
+        'withdrawal',
+        status === 'paid'
+          ? isBn
+            ? `আপনার ৳${formatNumber(req.amount)} উত্তোলন সফলভাবে পরিশোধ করা হয়েছে!`
+            : `Your withdrawal of ৳${formatNumber(req.amount)} has been paid!`
+          : status === 'approved'
+            ? isBn
+              ? `আপনার ৳${formatNumber(req.amount)} উত্তোলনের অনুরোধ অনুমোদিত হয়েছে।`
+              : `Your withdrawal request of ৳${formatNumber(req.amount)} has been approved.`
+            : isBn
+              ? `আপনার ৳${formatNumber(req.amount)} উত্তোলনের অনুরোধ বাতিল ও ব্যালেন্স ফেরত দেওয়া হয়েছে।`
+              : `Your withdrawal request of ৳${formatNumber(req.amount)} was rejected and refunded.`,
+      );
+      showToast(isBn ? 'উত্তোলন অনুরোধ আপডেট করা হয়েছে।' : 'Withdrawal request updated.');
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `withdrawalRequests/${req.id}`);
+    }
+  };
+
+  const handleSubmitVerification = async (payload: {
+    targetType: 'profile' | 'page';
+    targetId: string;
+    targetName: string;
+    identityType: VerificationIdentityType;
+    fullName: string;
+    documentNumber: string;
+    documentImageUrl: string;
+  }) => {
+    if (!currentUser || currentUser.isBlocked) return;
+    const reqId = makeSafeId('ver');
+    try {
+      await setDoc(doc(db, 'verificationRequests', reqId), {
+        userId: currentUser.uid,
+        userName: currentUser.displayName.slice(0, LIMITS.DISPLAY_NAME_MAX),
+        userPhoto: currentUser.photoUrl.slice(0, LIMITS.PHOTO_MAX),
+        targetType: payload.targetType,
+        targetId: payload.targetId,
+        targetName: payload.targetName.slice(0, LIMITS.COMMUNITY_NAME_MAX),
+        identityType: payload.identityType,
+        fullName: payload.fullName.trim().slice(0, 100),
+        documentNumber: payload.documentNumber.trim().slice(0, 80),
+        documentImageUrl: payload.documentImageUrl.trim().slice(0, LIMITS.PHOTO_MAX),
+        status: 'pending',
+        adminNote: '',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      showToast(
+        isBn
+          ? 'ব্লু ব্যাজ ভেরিফিকেশনের আবেদন জমা হয়েছে!'
+          : 'Blue Badge verification request submitted!',
+      );
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, `verificationRequests/${reqId}`);
+    }
+  };
+
+  const handleAdminReviewVerification = async (
+    req: VerificationRequest,
+    status: 'approved' | 'rejected',
+    adminNote: string,
+  ) => {
+    if (!isAdmin) return;
+    try {
+      const batch = writeBatch(db);
+      batch.update(doc(db, 'verificationRequests', req.id), {
+        status,
+        adminNote: adminNote.slice(0, 300),
+        updatedAt: serverTimestamp(),
+      });
+      if (status === 'approved') {
+        batch.update(
+          doc(db, req.targetType === 'page' ? 'pages' : 'users', req.targetId),
+          {
+            isVerified: true,
+            updatedAt: serverTimestamp(),
+          },
+        );
+      }
+      await batch.commit();
+      await sendNotification(
+        req.userId,
+        'verification',
+        status === 'approved'
+          ? isBn
+            ? `অভিনন্দন! "${req.targetName}"-এর ব্লু ব্যাজ ভেরিফিকেশন অনুমোদিত হয়েছে।`
+            : `Congratulations! Blue Badge verification approved for "${req.targetName}".`
+          : isBn
+            ? `"${req.targetName}"-এর ব্লু ব্যাজ ভেরিফিকেশন আবেদন বাতিল করা হয়েছে।`
+            : `Blue Badge verification request for "${req.targetName}" was rejected.`,
+      );
+      showToast(
+        status === 'approved'
+          ? isBn
+            ? 'ব্লু ব্যাজ অনুমোদিত হয়েছে!'
+            : 'Blue Badge approved!'
+          : isBn
+            ? 'ভেরিফিকেশন আবেদন বাতিল করা হয়েছে।'
+            : 'Verification request rejected.',
+      );
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `verificationRequests/${req.id}`);
+    }
+  };
+
+  const handleSaveUserSettings = async (nextSettings: UserSettings) => {
+    if (!currentUser) return;
+    try {
+      if (nextSettings.preferences?.darkMode) {
+        setLocalDarkPref(nextSettings.preferences.darkMode);
+        try {
+          localStorage.setItem('bondhumela_dark_mode', nextSettings.preferences.darkMode);
+        } catch {
+          // ignore
+        }
+      }
+      if (nextSettings.preferences?.language) {
+        setLanguage(nextSettings.preferences.language);
+      }
+      await updateDoc(doc(db, 'users', currentUser.uid), {
+        settings: nextSettings,
+        updatedAt: serverTimestamp(),
+      });
+      showToast(t('savedToast'));
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `users/${currentUser.uid}`);
+    }
+  };
+
+  const handleSavePrivateInfo = async (updates: {
+    contactEmail: string;
+    phone: string;
+    birthday: string;
+    country: string;
+  }) => {
+    if (!currentUser || !firebaseUser) return;
+    const ref = doc(db, `users/${currentUser.uid}/private`, 'info');
+    try {
+      const snap = await getDoc(ref);
+      const cleanPayload = {
+        contactEmail: updates.contactEmail.trim().slice(0, 160),
+        phone: updates.phone.trim().slice(0, 40),
+        birthday: updates.birthday.trim().slice(0, 40),
+        country: updates.country.trim().slice(0, 80),
+        updatedAt: serverTimestamp(),
+      };
+      if (!snap.exists()) {
+        await setDoc(ref, {
+          uid: currentUser.uid,
+          email: (firebaseUser.email || '').slice(0, 160),
+          ...cleanPayload,
+          createdAt: serverTimestamp(),
+        });
+      } else {
+        await updateDoc(ref, cleanPayload);
+      }
+      showToast(t('savedToast'));
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, `users/${currentUser.uid}/private/info`);
+    }
+  };
+
+  const handleSaveProfileMeta = async (updates: {
+    isProfileLocked?: boolean;
+    work?: string;
+    education?: string;
+    relationshipStatus?: string;
+  }) => {
+    if (!currentUser) return;
+    try {
+      const patch: Record<string, unknown> = { updatedAt: serverTimestamp() };
+      if (updates.isProfileLocked !== undefined) {
+        patch.isProfileLocked = updates.isProfileLocked;
+      }
+      if (updates.work !== undefined) {
+        patch.work = updates.work.trim().slice(0, LIMITS.WORK_MAX);
+      }
+      if (updates.education !== undefined) {
+        patch.education = updates.education.trim().slice(0, LIMITS.EDUCATION_MAX);
+      }
+      if (updates.relationshipStatus !== undefined) {
+        patch.relationshipStatus = updates.relationshipStatus
+          .trim()
+          .slice(0, LIMITS.RELATIONSHIP_MAX);
+      }
+      await updateDoc(doc(db, 'users', currentUser.uid), patch);
+      showToast(t('savedToast'));
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `users/${currentUser.uid}`);
+    }
+  };
+
+  const handleChangePassword = async (newPassword: string) => {
+    if (!firebaseUser) return;
+    try {
+      await updatePassword(firebaseUser, newPassword);
+      showToast(isBn ? 'পাসওয়ার্ড সফলভাবে পরিবর্তন হয়েছে।' : 'Password changed successfully.');
+    } catch (err: unknown) {
+      const code = (err as { code?: string })?.code || '';
+      if (code === 'auth/requires-recent-login') {
+        throw new Error(
+          isBn
+            ? 'নিরাপত্তার কারণে অনুগ্রহ করে লগআউট করে পুনরায় লগইন করুন, তারপর পাসওয়ার্ড পরিবর্তন করুন।'
+            : 'For security, please log out and log back in, then change your password.',
+        );
+      }
+      throw err;
+    }
+  };
+
+  const handleDownloadMyData = () => {
+    if (!currentUser) return;
+    const exportPayload = {
+      exportedAt: new Date().toISOString(),
+      profile: currentUser,
+      privateInfo: userPrivateInfo,
+      posts: myOwnPostsAndDrafts,
+      shorts: shorts.filter((s) => s.authorId === currentUser.uid),
+      pages: pages.filter((p) => p.creatorId === currentUser.uid),
+      groups: groups.filter((g) => g.creatorId === currentUser.uid),
+      withdrawalRequests: withdrawalRequests.filter((w) => w.userId === currentUser.uid),
+    };
+    const blob = new Blob([JSON.stringify(exportPayload, null, 2)], {
+      type: 'application/json',
+    });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `bondhumela-data-${currentUser.uid.slice(0, 8)}.json`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+    showToast(
+      isBn
+        ? 'আপনার তথ্যের JSON কপি ডাউনলোড হচ্ছে।'
+        : 'Downloading a JSON copy of your data.',
+    );
+  };
+
+  const handleToggleDarkModeQuick = async () => {
+    const nextMode: 'light' | 'dark' = isDarkActive ? 'light' : 'dark';
+    setLocalDarkPref(nextMode);
+    try {
+      localStorage.setItem('bondhumela_dark_mode', nextMode);
+    } catch {
+      // ignore
+    }
+    if (!currentUser) return;
+    const baseSettings = currentUser.settings || DEFAULT_USER_SETTINGS;
+    const nextSettings: UserSettings = {
+      ...baseSettings,
+      preferences: {
+        ...DEFAULT_USER_SETTINGS.preferences,
+        ...(baseSettings.preferences || {}),
+        darkMode: nextMode,
+      },
+    };
+    try {
+      await updateDoc(doc(db, 'users', currentUser.uid), {
+        settings: nextSettings,
+        updatedAt: serverTimestamp(),
+      });
+    } catch {
+      // local preference already applied immediately
+    }
+  };
+
+  const handleChangeLanguageQuick = async (lang: LanguageCode) => {
+    setLanguage(lang);
+    if (!currentUser) return;
+    const baseSettings = currentUser.settings || DEFAULT_USER_SETTINGS;
+    const nextSettings: UserSettings = {
+      ...baseSettings,
+      preferences: {
+        ...DEFAULT_USER_SETTINGS.preferences,
+        ...(baseSettings.preferences || {}),
+        language: lang,
+      },
+    };
+    try {
+      await updateDoc(doc(db, 'users', currentUser.uid), {
+        settings: nextSettings,
+        updatedAt: serverTimestamp(),
+      });
+    } catch {
+      // non-blocking
     }
   };
 
@@ -3414,7 +4496,13 @@ function BondhumelaApp() {
     }
     if (item.type === 'friend_request' || item.type === 'friend_accept') {
       navigate('/friends');
-    } else if (item.type === 'page_invite' || item.type === 'support_reply') {
+    } else if (
+      item.type === 'page_invite' ||
+      item.type === 'support_reply' ||
+      item.type === 'verification' ||
+      item.type === 'monetization' ||
+      item.type === 'withdrawal'
+    ) {
       navigate('/creator-dashboard');
     } else if (item.postId) {
       navigate(`/post/${encodeURIComponent(item.postId)}`);
@@ -3439,7 +4527,9 @@ function BondhumelaApp() {
       const code = (err as { code?: string })?.code || '';
       if (code === 'auth/requires-recent-login') {
         throw new Error(
-          'নিরাপত্তার কারণে অনুগ্রহ করে লগআউট করে পুনরায় লগইন করুন, তারপর অ্যাকাউন্ট মুছুন।',
+          isBn
+            ? 'নিরাপত্তার কারণে অনুগ্রহ করে লগআউট করে পুনরায় লগইন করুন, তারপর অ্যাকাউন্ট মুছুন।'
+            : 'For security, please log out and log back in, then delete your account.',
         );
       }
       throw err;
@@ -3449,9 +4539,9 @@ function BondhumelaApp() {
   // Render Gate 1: Auth loading
   if (!authReady) {
     return (
-      <div className="min-h-screen bg-slate-50 flex flex-col items-center justify-center gap-3 p-6">
+      <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex flex-col items-center justify-center gap-3 p-6">
         <BrandMark className="w-12 h-12" />
-        <p className="text-sm font-medium text-slate-600">বন্ধুমেলা চালু হচ্ছে...</p>
+        <p className="text-sm font-medium text-slate-600 dark:text-slate-300">{t('loadingApp')}</p>
       </div>
     );
   }
@@ -3464,9 +4554,9 @@ function BondhumelaApp() {
   // Render Gate 3: Profile loading
   if (!currentUser) {
     return (
-      <div className="min-h-screen bg-slate-50 flex flex-col items-center justify-center gap-3 p-6">
+      <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex flex-col items-center justify-center gap-3 p-6">
         <BrandMark className="w-12 h-12" />
-        <p className="text-sm font-medium text-slate-600">আপনার প্রোফাইল প্রস্তুত হচ্ছে...</p>
+        <p className="text-sm font-medium text-slate-600 dark:text-slate-300">{t('loadingProfile')}</p>
       </div>
     );
   }
@@ -3511,6 +4601,7 @@ function BondhumelaApp() {
   };
 
   const approvedAds = ads.filter((a) => a.status === 'approved');
+  const hideReactionCounts = Boolean(currentUser.settings?.preferences?.hideReactionCounts);
 
   const renderHomeFeed = () => {
     const feedPosts = posts.filter((p) => !p.communityId);
@@ -3519,11 +4610,13 @@ function BondhumelaApp() {
     let adCursor = 0;
 
     feedPosts.forEach((post, idx) => {
+      const monetizedAd = approvedAds.length > 0 ? approvedAds[idx % approvedAds.length] : null;
       feedNodes.push(
         <PostCard
           key={post.id}
           post={post}
           authorProfile={usersMap[post.authorId]}
+          usersMap={usersMap}
           currentUser={currentUser}
           isAdmin={isAdmin}
           myReaction={myReactions[post.id] || null}
@@ -3539,6 +4632,8 @@ function BondhumelaApp() {
           onReport={setReportTarget}
           onBlockUser={handleBlockUser}
           onShare={setShareTarget}
+          onOpenLikesList={setLikesModalPost}
+          onViewPost={handleViewPost}
           onOpenCommunity={openCommunityDetail}
           moderationRules={
             post.authorId === currentUser.uid
@@ -3546,23 +4641,31 @@ function BondhumelaApp() {
               : undefined
           }
           topFanIds={creatorSettingsMap[post.authorId]?.fanTools.topFanIds}
+          hideReactionCounts={hideReactionCounts}
+          sponsoredAd={monetizedAd}
+          onAdEvent={handlePostAdEvent}
         />,
       );
 
       if ((idx + 1) % 2 === 0 && shortCursor < shorts.length) {
         const short = shorts[shortCursor++];
+        const shortAd = approvedAds.length > 0 ? approvedAds[shortCursor % approvedAds.length] : null;
         feedNodes.push(
           <FeedShortCard
             key={`feed-short-${short.id}`}
             short={short}
+            authorProfile={usersMap[short.authorId]}
             liked={Boolean(likedShortIds[short.id])}
             canDelete={short.authorId === currentUser.uid || isAdmin}
             onToggleLike={() => handleToggleShortLike(short)}
             onOpenComments={() => openFeedShortComments(short)}
             onShare={() => handleShareShort(short)}
             onDelete={() => handleDeleteShort(short)}
+            onViewShort={handleViewShort}
             onOpenProfile={openProfile}
             onOpenShortsTab={() => navigateTab('shorts')}
+            sponsoredAd={shortAd}
+            onAdEvent={handleShortAdEvent}
           />,
         );
       }
@@ -3582,18 +4685,23 @@ function BondhumelaApp() {
 
     while (shortCursor < shorts.length) {
       const short = shorts[shortCursor++];
+      const shortAd = approvedAds.length > 0 ? approvedAds[shortCursor % approvedAds.length] : null;
       feedNodes.push(
         <FeedShortCard
           key={`feed-short-${short.id}`}
           short={short}
+          authorProfile={usersMap[short.authorId]}
           liked={Boolean(likedShortIds[short.id])}
           canDelete={short.authorId === currentUser.uid || isAdmin}
           onToggleLike={() => handleToggleShortLike(short)}
           onOpenComments={() => openFeedShortComments(short)}
           onShare={() => handleShareShort(short)}
           onDelete={() => handleDeleteShort(short)}
+          onViewShort={handleViewShort}
           onOpenProfile={openProfile}
           onOpenShortsTab={() => navigateTab('shorts')}
+          sponsoredAd={shortAd}
+          onAdEvent={handleShortAdEvent}
         />,
       );
     }
@@ -3619,7 +4727,7 @@ function BondhumelaApp() {
           >
             <div className="flex items-center gap-2 text-xs font-semibold text-blue-100">
               <Megaphone className="w-4 h-4 shrink-0" />
-              <span>ঘোষণা · {ann.authorName}</span>
+              <span>{t('announcementBadge')} · {ann.authorName}</span>
             </div>
             <h2 className="font-display text-lg font-bold leading-snug">{ann.title}</h2>
             <p className="text-sm text-blue-50 leading-relaxed">{ann.body}</p>
@@ -3628,11 +4736,24 @@ function BondhumelaApp() {
 
         <ComposeView
           currentUser={currentUser}
+          mentionCandidates={users}
           onCreatePost={(payload) => handleCreatePost(payload)}
+          onCreateShort={handleCreateShort}
           compact
         />
 
-        {feedNodes}
+        {feedNodes.length > 0 ? (
+          feedNodes
+        ) : (
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-8 text-center space-y-2">
+            <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">
+              {t('emptyFeedTitle')}
+            </h3>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              {t('emptyFeedDesc')}
+            </p>
+          </div>
+        )}
       </div>
     );
   };
@@ -3648,6 +4769,8 @@ function BondhumelaApp() {
   const isChatRouteActive =
     location.pathname === '/chat' || location.pathname.startsWith('/chat/');
   const isAdminRouteActive = location.pathname === '/admin';
+  const isSettingsRouteActive = location.pathname === '/settings';
+  const isHelpRouteActive = location.pathname === '/help' || location.pathname === '/support';
 
   const bottomItems: {
     id: NavTab;
@@ -3655,11 +4778,11 @@ function BondhumelaApp() {
     icon: React.ComponentType<{ className?: string }>;
     badge?: number;
   }[] = [
-    { id: 'home', label: 'হোম', icon: Home },
-    { id: 'friends', label: 'বন্ধুরা', icon: Users, badge: pendingRequestCount },
-    { id: 'compose', label: 'পোস্ট করুন', icon: PlusSquare },
-    { id: 'notifications', label: 'নোটিফিকেশন', icon: Bell, badge: unreadNotifCount },
-    { id: 'menu', label: 'মেনু', icon: Menu },
+    { id: 'home', label: t('navHome'), icon: Home },
+    { id: 'friends', label: t('navFriends'), icon: Users, badge: pendingRequestCount },
+    { id: 'compose', label: t('navCompose'), icon: PlusSquare },
+    { id: 'notifications', label: t('navNotifications'), icon: Bell, badge: unreadNotifCount },
+    { id: 'menu', label: t('navMenu'), icon: Menu },
   ];
 
   const desktopRailItems: {
@@ -3668,16 +4791,16 @@ function BondhumelaApp() {
     icon: React.ComponentType<{ className?: string }>;
     badge?: number;
   }[] = [
-    { id: 'home', label: 'হোম', icon: Home },
-    { id: 'creator-dashboard', label: 'ক্রিয়েটর ড্যাশবোর্ড', icon: BarChart3 },
-    { id: 'friends', label: 'বন্ধুরা', icon: Users, badge: pendingRequestCount },
-    { id: 'shorts', label: 'শর্টস', icon: Film },
-    { id: 'marketplace', label: 'মার্কেটপ্লেস', icon: ShoppingBag },
-    { id: 'pages', label: 'পেজ', icon: FileText },
-    { id: 'groups', label: 'গ্রুপ', icon: Users },
-    { id: 'ads', label: 'অ্যাডস ম্যানেজার', icon: Megaphone },
-    { id: 'compose', label: 'পোস্ট করুন', icon: PlusSquare },
-    { id: 'notifications', label: 'নোটিফিকেশন', icon: Bell, badge: unreadNotifCount },
+    { id: 'home', label: t('navHome'), icon: Home },
+    { id: 'creator-dashboard', label: t('navCreatorDashboard'), icon: BarChart3 },
+    { id: 'friends', label: t('navFriends'), icon: Users, badge: pendingRequestCount },
+    { id: 'shorts', label: t('navShorts'), icon: Film },
+    { id: 'marketplace', label: t('navMarketplace'), icon: ShoppingBag },
+    { id: 'pages', label: t('navPages'), icon: FileText },
+    { id: 'groups', label: t('navGroups'), icon: Users },
+    { id: 'ads', label: t('navAds'), icon: Megaphone },
+    { id: 'compose', label: t('navCompose'), icon: PlusSquare },
+    { id: 'notifications', label: t('navNotifications'), icon: Bell, badge: unreadNotifCount },
   ];
 
   const mobileQuickTabs: {
@@ -3685,13 +4808,13 @@ function BondhumelaApp() {
     label: string;
     icon: React.ComponentType<{ className?: string }>;
   }[] = [
-    { id: 'home', label: 'হোম', icon: Home },
-    { id: 'creator-dashboard', label: 'ড্যাশবোর্ড', icon: BarChart3 },
-    { id: 'shorts', label: 'শর্টস', icon: Film },
-    { id: 'marketplace', label: 'মার্কেটপ্লেস', icon: ShoppingBag },
-    { id: 'pages', label: 'পেজ', icon: FileText },
-    { id: 'groups', label: 'গ্রুপ', icon: Users },
-    { id: 'ads', label: 'অ্যাডস', icon: Megaphone },
+    { id: 'home', label: t('navHome'), icon: Home },
+    { id: 'creator-dashboard', label: isBn ? 'ড্যাশবোর্ড' : 'Dashboard', icon: BarChart3 },
+    { id: 'shorts', label: t('navShorts'), icon: Film },
+    { id: 'marketplace', label: t('navMarketplace'), icon: ShoppingBag },
+    { id: 'pages', label: t('navPages'), icon: FileText },
+    { id: 'groups', label: t('navGroups'), icon: Users },
+    { id: 'ads', label: isBn ? 'অ্যাডস' : 'Ads', icon: Megaphone },
   ];
 
   const communitySharedProps = {
@@ -3699,8 +4822,12 @@ function BondhumelaApp() {
     isAdmin,
     posts,
     usersMap,
+    allUsers: users,
     myReactions,
     commentsByPost: mergedCommentsByPost,
+    hideReactionCounts,
+    sponsoredAds: approvedAds,
+    onAdEvent: handlePostAdEvent,
     onOpenProfile: openProfile,
     onReact: handleReact,
     onEditPost: handleEditPost,
@@ -3712,47 +4839,66 @@ function BondhumelaApp() {
     onReport: setReportTarget,
     onBlockUser: handleBlockUser,
     onShare: setShareTarget,
+    onOpenLikesList: setLikesModalPost,
+    onViewPost: handleViewPost,
     onOpenCommunity: openCommunityDetail,
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 pb-20 lg:pb-8">
+    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 pb-20 lg:pb-8 transition-colors">
       {/* Compact Sticky Top Bar (48px height on mobile) */}
-      <header className="sticky top-0 z-30 h-12 bg-white/95 backdrop-blur-md border-b border-slate-200/80">
+      <header className="sticky top-0 z-30 h-12 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-slate-200/80 dark:border-slate-800">
         <div className="max-w-7xl mx-auto h-full px-4 flex items-center justify-between gap-4">
           <Link to="/" className="flex items-center gap-2 shrink-0">
             <BrandMark className="w-7 h-7" />
-            <span className="font-display text-xl font-bold text-blue-700 tracking-tight whitespace-nowrap">
-              বন্ধুমেলা
+            <span className="font-display text-xl font-bold text-blue-700 dark:text-blue-400 tracking-tight whitespace-nowrap">
+              {t('brandName')}
             </span>
           </Link>
 
           <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={handleToggleDarkModeQuick}
+              aria-label={
+                isDarkActive
+                  ? isBn
+                    ? 'লাইট মোড চালু করুন'
+                    : 'Enable light mode'
+                  : isBn
+                    ? 'ডার্ক মোড চালু করুন'
+                    : 'Enable dark mode'
+              }
+              className="min-w-[44px] min-h-[44px] rounded-xl text-slate-600 dark:text-slate-300 hover:bg-blue-50 dark:hover:bg-slate-800 hover:text-blue-700 dark:hover:text-blue-400 flex items-center justify-center transition-colors"
+            >
+              {isDarkActive ? <Sun className="w-5 h-5" /> : <Moon className="w-5 h-5" />}
+            </button>
+
             <Link
               to="/search"
-              aria-label="অনুসন্ধান"
-              className="min-w-[44px] min-h-[44px] rounded-xl text-slate-600 hover:bg-blue-50 hover:text-blue-700 flex items-center justify-center transition-colors"
+              aria-label={t('searchLabel')}
+              className="min-w-[44px] min-h-[44px] rounded-xl text-slate-600 dark:text-slate-300 hover:bg-blue-50 dark:hover:bg-slate-800 hover:text-blue-700 dark:hover:text-blue-400 flex items-center justify-center transition-colors"
             >
               <Search className="w-5 h-5" />
             </Link>
 
             <Link
               to="/notifications"
-              aria-label="নোটিফিকেশন"
-              className="relative min-w-[44px] min-h-[44px] rounded-xl text-slate-600 hover:bg-blue-50 hover:text-blue-700 flex items-center justify-center transition-colors lg:hidden"
+              aria-label={t('navNotifications')}
+              className="relative min-w-[44px] min-h-[44px] rounded-xl text-slate-600 dark:text-slate-300 hover:bg-blue-50 dark:hover:bg-slate-800 hover:text-blue-700 dark:hover:text-blue-400 flex items-center justify-center transition-colors lg:hidden"
             >
               <Bell className="w-5 h-5" />
               {unreadNotifCount > 0 && (
                 <span className="absolute top-1.5 right-1.5 min-w-[16px] h-4 px-1 rounded-full bg-blue-600 text-white text-[10px] font-bold flex items-center justify-center tabular-nums">
-                  {toBanglaDigits(unreadNotifCount)}
+                  {formatNumber(unreadNotifCount)}
                 </span>
               )}
             </Link>
 
             <Link
               to="/chat"
-              aria-label="ব্যক্তিগত বার্তা"
-              className="min-w-[44px] min-h-[44px] rounded-xl text-slate-600 hover:bg-blue-50 hover:text-blue-700 flex items-center justify-center transition-colors"
+              aria-label={t('navMessages')}
+              className="min-w-[44px] min-h-[44px] rounded-xl text-slate-600 dark:text-slate-300 hover:bg-blue-50 dark:hover:bg-slate-800 hover:text-blue-700 dark:hover:text-blue-400 flex items-center justify-center transition-colors"
             >
               <MessageCircle className="w-5 h-5" />
             </Link>
@@ -3760,11 +4906,11 @@ function BondhumelaApp() {
             {isAdmin && (
               <Link
                 to="/admin"
-                aria-label="অ্যাডমিন প্যানেল"
-                className="hidden sm:flex min-h-[38px] px-3 rounded-xl bg-blue-50 text-blue-700 text-xs font-semibold hover:bg-blue-100 items-center gap-1.5 whitespace-nowrap"
+                aria-label={t('navAdmin')}
+                className="hidden sm:flex min-h-[38px] px-3 rounded-xl bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 text-xs font-semibold hover:bg-blue-100 dark:hover:bg-blue-900/60 items-center gap-1.5 whitespace-nowrap"
               >
                 <Shield className="w-4 h-4" />
-                <span>অ্যাডমিন</span>
+                <span>{t('adminBadge')}</span>
               </Link>
             )}
           </div>
@@ -3777,20 +4923,21 @@ function BondhumelaApp() {
         <aside className="hidden lg:block lg:col-span-3 sticky top-16 space-y-3">
           <Link
             to={getProfilePath(currentUser, users)}
-            className="w-full bg-white rounded-2xl border border-slate-200/80 p-3.5 flex items-center gap-3 hover:bg-slate-50 transition-colors text-left"
+            className="w-full bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-3.5 flex items-center gap-3 hover:bg-slate-50 dark:hover:bg-slate-800/70 transition-colors text-left"
           >
             <UserAvatar name={currentUser.displayName} photoUrl={currentUser.photoUrl} size="md" />
             <div className="min-w-0">
-              <p className="text-sm font-bold text-slate-900 truncate">
-                {currentUser.displayName}
+              <p className="text-sm font-bold text-slate-900 dark:text-slate-100 flex items-center gap-1 min-w-0">
+                <span className="truncate">{currentUser.displayName}</span>
+                {currentUser.isVerified && <VerifiedBadge size="xs" />}
               </p>
-              <p className="text-xs text-slate-500 truncate">
-                {currentUser.city || 'আমার প্রোফাইল'}
+              <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                {currentUser.city || t('navProfile')}
               </p>
             </div>
           </Link>
 
-          <nav className="bg-white rounded-2xl border border-slate-200/80 p-2 space-y-1">
+          <nav className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-2 space-y-1">
             {desktopRailItems.map((item) => {
               const Icon = item.icon;
               const isActive = isRouteActive(item.id);
@@ -3800,8 +4947,8 @@ function BondhumelaApp() {
                   to={TAB_TO_PATH[item.id]}
                   className={`w-full min-h-[42px] px-3.5 rounded-xl flex items-center justify-between text-sm font-semibold transition-colors ${
                     isActive
-                      ? 'bg-blue-50 text-blue-700'
-                      : 'text-slate-700 hover:bg-slate-50'
+                      ? 'bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300'
+                      : 'text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
                   }`}
                 >
                   <span className="flex items-center gap-3">
@@ -3809,8 +4956,8 @@ function BondhumelaApp() {
                     <span>{item.label}</span>
                   </span>
                   {item.badge && item.badge > 0 ? (
-                    <span className="text-xs font-bold text-blue-600 tabular-nums">
-                      {toBanglaDigits(item.badge)}
+                    <span className="text-xs font-bold text-blue-600 dark:text-blue-400 tabular-nums">
+                      {formatNumber(item.badge)}
                     </span>
                   ) : null}
                 </Link>
@@ -3821,24 +4968,48 @@ function BondhumelaApp() {
               to="/chat"
               className={`w-full min-h-[42px] px-3.5 rounded-xl flex items-center gap-3 text-sm font-semibold transition-colors ${
                 isChatRouteActive
-                  ? 'bg-blue-50 text-blue-700'
-                  : 'text-slate-700 hover:bg-slate-50'
+                  ? 'bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300'
+                  : 'text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
               }`}
             >
               <MessageCircle className="w-4 h-4" />
-              <span>ব্যক্তিগত বার্তা</span>
+              <span>{t('navMessages')}</span>
+            </Link>
+
+            <Link
+              to="/settings"
+              className={`w-full min-h-[42px] px-3.5 rounded-xl flex items-center gap-3 text-sm font-semibold transition-colors ${
+                isSettingsRouteActive
+                  ? 'bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300'
+                  : 'text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
+              }`}
+            >
+              <Settings className="w-4 h-4" />
+              <span>{t('navSettings')}</span>
+            </Link>
+
+            <Link
+              to="/help"
+              className={`w-full min-h-[42px] px-3.5 rounded-xl flex items-center gap-3 text-sm font-semibold transition-colors ${
+                isHelpRouteActive
+                  ? 'bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300'
+                  : 'text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
+              }`}
+            >
+              <HelpCircle className="w-4 h-4" />
+              <span>{t('navHelp')}</span>
             </Link>
 
             <Link
               to="/menu"
               className={`w-full min-h-[42px] px-3.5 rounded-xl flex items-center gap-3 text-sm font-semibold transition-colors ${
                 isRouteActive('menu')
-                  ? 'bg-blue-50 text-blue-700'
-                  : 'text-slate-700 hover:bg-slate-50'
+                  ? 'bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300'
+                  : 'text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
               }`}
             >
               <Menu className="w-4 h-4" />
-              <span>মেনু ও সেটিংস</span>
+              <span>{t('navMenu')}</span>
             </Link>
 
             {isAdmin && (
@@ -3847,11 +5018,11 @@ function BondhumelaApp() {
                 className={`w-full min-h-[42px] px-3.5 rounded-xl flex items-center gap-3 text-sm font-semibold transition-colors ${
                   isAdminRouteActive
                     ? 'bg-blue-600 text-white'
-                    : 'text-blue-700 hover:bg-blue-50'
+                    : 'text-blue-700 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-slate-800'
                 }`}
               >
                 <Shield className="w-4 h-4" />
-                <span>অ্যাডমিন প্যানেল</span>
+                <span>{t('navAdmin')}</span>
               </Link>
             )}
           </nav>
@@ -3871,7 +5042,7 @@ function BondhumelaApp() {
                   className={`min-h-[38px] px-3 rounded-xl text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
                     isActive
                       ? 'bg-blue-600 text-white'
-                      : 'bg-white border border-slate-200/80 text-slate-700 hover:bg-slate-50'
+                      : 'bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
                   }`}
                 >
                   <Icon className="w-3.5 h-3.5" />
@@ -3894,10 +5065,15 @@ function BondhumelaApp() {
                   friendships={friendships}
                   blockedIds={blockedIds}
                   posts={posts}
+                  shorts={shorts}
+                  likedShortIds={likedShortIds}
                   usersMap={usersMap}
                   myReactions={myReactions}
                   commentsByPost={mergedCommentsByPost}
                   creatorSettingsMap={creatorSettingsMap}
+                  hideReactionCounts={hideReactionCounts}
+                  sponsoredAd={approvedAds[0] || null}
+                  onAdEvent={handlePostAdEvent}
                   onBack={handleBackNavigation}
                   onUpdateProfile={handleUpdateProfile}
                   onSendRequest={handleSendFriendRequest}
@@ -3915,8 +5091,16 @@ function BondhumelaApp() {
                   onEditComment={handleEditComment}
                   onDeleteComment={handleDeleteComment}
                   onShare={setShareTarget}
+                  onOpenLikesList={setLikesModalPost}
+                  onViewPost={handleViewPost}
+                  onToggleShortLike={handleToggleShortLike}
+                  onOpenShortComments={openFeedShortComments}
+                  onShareShort={handleShareShort}
+                  onDeleteShort={handleDeleteShort}
+                  onOpenShortsTab={() => navigateTab('shorts')}
                   onOpenCommunity={openCommunityDetail}
                   onOpenCreatorDashboard={() => navigateTab('creator-dashboard')}
+                  onOpenSettings={() => navigate('/settings')}
                 />
               }
             />
@@ -3927,7 +5111,6 @@ function BondhumelaApp() {
                 <PostDetailsRoute
                   posts={posts}
                   myOwnPostsAndDrafts={myOwnPostsAndDrafts}
-                  localSamplePosts={localSamplePosts}
                   usersMap={usersMap}
                   blockedIds={blockedIds}
                   currentUser={currentUser}
@@ -3935,6 +5118,9 @@ function BondhumelaApp() {
                   myReactions={myReactions}
                   commentsByPost={mergedCommentsByPost}
                   creatorSettingsMap={creatorSettingsMap}
+                  hideReactionCounts={hideReactionCounts}
+                  sponsoredAd={approvedAds[0] || null}
+                  onAdEvent={handlePostAdEvent}
                   onHydrateReaction={handleHydrateReaction}
                   onOpenProfile={openProfile}
                   onReact={handleReact}
@@ -3947,6 +5133,8 @@ function BondhumelaApp() {
                   onReport={setReportTarget}
                   onBlockUser={handleBlockUser}
                   onShare={setShareTarget}
+                  onOpenLikesList={setLikesModalPost}
+                  onViewPost={handleViewPost}
                   onOpenCommunity={openCommunityDetail}
                 />
               }
@@ -3977,6 +5165,7 @@ function BondhumelaApp() {
                   loading={shortsLoading}
                   likedShortIds={likedShortIds}
                   commentsByShort={commentsByShort}
+                  usersMap={usersMap}
                   currentUser={currentUser}
                   isAdmin={isAdmin}
                   onCreateShort={handleCreateShort}
@@ -3985,7 +5174,10 @@ function BondhumelaApp() {
                   onAddComment={handleAddShortComment}
                   onDeleteShort={handleDeleteShort}
                   onShareShort={handleShareShort}
+                  onViewShort={handleViewShort}
                   onOpenProfile={openProfile}
+                  sponsoredAd={approvedAds[0] || null}
+                  onAdEvent={handleShortAdEvent}
                 />
               }
             />
@@ -4021,6 +5213,7 @@ function BondhumelaApp() {
                   }
                   onCreate={(payload) => handleCreateCommunity('page', payload)}
                   onUpdate={(comm, payload) => handleUpdateCommunity('page', comm, payload)}
+                  onUpdateRoles={(comm, roles) => handleUpdateCommunityRoles('page', comm, roles)}
                   onToggleJoin={(comm) => handleToggleJoinCommunity('page', comm)}
                   onDelete={(comm) => handleDeleteCommunity('page', comm)}
                   onCreatePost={(comm, payload) =>
@@ -4043,6 +5236,7 @@ function BondhumelaApp() {
                   }
                   onCreate={(payload) => handleCreateCommunity('page', payload)}
                   onUpdate={(comm, payload) => handleUpdateCommunity('page', comm, payload)}
+                  onUpdateRoles={(comm, roles) => handleUpdateCommunityRoles('page', comm, roles)}
                   onToggleJoin={(comm) => handleToggleJoinCommunity('page', comm)}
                   onDelete={(comm) => handleDeleteCommunity('page', comm)}
                   onCreatePost={(comm, payload) =>
@@ -4065,6 +5259,7 @@ function BondhumelaApp() {
                   }
                   onCreate={(payload) => handleCreateCommunity('group', payload)}
                   onUpdate={(comm, payload) => handleUpdateCommunity('group', comm, payload)}
+                  onUpdateRoles={(comm, roles) => handleUpdateCommunityRoles('group', comm, roles)}
                   onToggleJoin={(comm) => handleToggleJoinCommunity('group', comm)}
                   onDelete={(comm) => handleDeleteCommunity('group', comm)}
                   onCreatePost={(comm, payload) =>
@@ -4087,6 +5282,7 @@ function BondhumelaApp() {
                   }
                   onCreate={(payload) => handleCreateCommunity('group', payload)}
                   onUpdate={(comm, payload) => handleUpdateCommunity('group', comm, payload)}
+                  onUpdateRoles={(comm, roles) => handleUpdateCommunityRoles('group', comm, roles)}
                   onToggleJoin={(comm) => handleToggleJoinCommunity('group', comm)}
                   onDelete={(comm) => handleDeleteCommunity('group', comm)}
                   onCreatePost={(comm, payload) =>
@@ -4120,15 +5316,21 @@ function BondhumelaApp() {
               path="/compose"
               element={
                 <div className="space-y-4">
-                  <div className="bg-white rounded-2xl border border-slate-200/80 p-4">
-                    <h2 className="text-lg font-bold text-slate-900">নতুন পোস্ট তৈরি করুন</h2>
-                    <p className="text-xs text-slate-500 mt-0.5">
-                      আপনার লেখা, পছন্দের ছবি বা ওয়েব লিঙ্ক বন্ধুদের সাথে শেয়ার করুন
+                  <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-4">
+                    <h2 className="text-lg font-bold text-slate-900 dark:text-slate-100">
+                      {isBn ? 'নতুন পোস্ট ও শর্টস তৈরি করুন' : 'Create New Post & Shorts'}
+                    </h2>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                      {isBn
+                        ? 'আপনার লেখা, পছন্দের ছবি, ভিডিও বা ওয়েব লিঙ্ক বন্ধুদের সাথে শেয়ার করুন'
+                        : 'Share your thoughts, photos, videos, or web links with friends'}
                     </p>
                   </div>
                   <ComposeView
                     currentUser={currentUser}
+                    mentionCandidates={users}
                     onCreatePost={(payload) => handleCreatePost(payload)}
+                    onCreateShort={handleCreateShort}
                     onDone={() => navigateTab('home')}
                   />
                 </div>
@@ -4166,6 +5368,19 @@ function BondhumelaApp() {
                   sentInvites={sentInvites}
                   receivedInvites={receivedInvites}
                   supportTickets={supportTickets.filter((t) => t.userId === currentUser.uid)}
+                  monetizationConfig={monetizationConfig}
+                  monetizationApps={monetizationApps.filter(
+                    (m) => m.applicantId === currentUser.uid,
+                  )}
+                  withdrawalRequests={withdrawalRequests.filter(
+                    (w) => w.userId === currentUser.uid,
+                  )}
+                  verificationRequests={verificationRequests.filter(
+                    (v) => v.userId === currentUser.uid,
+                  )}
+                  revenueEntries={adminRevenueEntries.filter(
+                    (r) => r.creatorId === currentUser.uid,
+                  )}
                   onSaveCreatorSettings={handleSaveCreatorSettings}
                   onUpdatePageRoles={handleUpdatePageRoles}
                   onSendInvite={handleSendInvite}
@@ -4174,11 +5389,69 @@ function BondhumelaApp() {
                   onDeletePost={handleDeletePost}
                   onDeleteShort={handleDeleteShort}
                   onSubmitSupportTicket={handleSubmitSupportTicket}
+                  onSubmitMonetizationApp={handleSubmitMonetizationApp}
+                  onSubmitWithdrawal={handleSubmitWithdrawal}
+                  onSubmitVerification={handleSubmitVerification}
                   onOpenAdsManager={() => navigateTab('ads')}
                   onOpenCompose={() => navigateTab('compose')}
                   onOpenShorts={() => navigateTab('shorts')}
                   onOpenPages={() => navigateTab('pages')}
                   onOpenProfile={openProfile}
+                />
+              }
+            />
+
+            <Route
+              path="/settings"
+              element={
+                <SettingsPrivacyView
+                  currentUser={currentUser}
+                  userPrivateInfo={userPrivateInfo}
+                  blockedUsers={blockedUsers}
+                  withdrawalRequests={withdrawalRequests.filter(
+                    (w) => w.userId === currentUser.uid,
+                  )}
+                  postsCount={myOwnPostsAndDrafts.filter((p) => p.visibility === 'public').length}
+                  friendsCount={
+                    friendships.filter((f) => f.status === 'accepted').length
+                  }
+                  sessionMinutesToday={sessionMinutesToday}
+                  onSaveSettings={handleSaveUserSettings}
+                  onSavePrivateInfo={handleSavePrivateInfo}
+                  onSaveProfileMeta={handleSaveProfileMeta}
+                  onChangePassword={handleChangePassword}
+                  onDownloadMyData={handleDownloadMyData}
+                  onUnblockUser={handleUnblockUser}
+                  onDeleteAccount={handleDeleteAccount}
+                  onNavigateVerification={() => navigate('/creator-dashboard')}
+                  onNavigateHelp={() => navigate('/help')}
+                  onBack={handleBackNavigation}
+                />
+              }
+            />
+
+            <Route
+              path="/help"
+              element={
+                <HelpSupportView
+                  currentUser={currentUser}
+                  supportTickets={supportTickets.filter((t) => t.userId === currentUser.uid)}
+                  myReports={myReports}
+                  onSubmitTicket={handleSubmitSupportTicket}
+                  onBack={handleBackNavigation}
+                />
+              }
+            />
+
+            <Route
+              path="/support"
+              element={
+                <HelpSupportView
+                  currentUser={currentUser}
+                  supportTickets={supportTickets.filter((t) => t.userId === currentUser.uid)}
+                  myReports={myReports}
+                  onSubmitTicket={handleSubmitSupportTicket}
+                  onBack={handleBackNavigation}
                 />
               }
             />
@@ -4190,6 +5463,7 @@ function BondhumelaApp() {
                   currentUser={currentUser}
                   isAdmin={isAdmin}
                   blockedUsers={blockedUsers}
+                  darkMode={isDarkActive}
                   onOpenProfile={() => openProfile(currentUser.uid)}
                   onOpenCreatorDashboard={() => navigateTab('creator-dashboard')}
                   onOpenPages={() => navigateTab('pages')}
@@ -4199,7 +5473,11 @@ function BondhumelaApp() {
                   onOpenShorts={() => navigateTab('shorts')}
                   onOpenChat={() => openChat()}
                   onOpenSearch={() => navigate('/search')}
+                  onOpenSettings={() => navigate('/settings')}
+                  onOpenHelp={() => navigate('/help')}
                   onOpenAdmin={() => navigate('/admin')}
+                  onToggleDarkMode={handleToggleDarkModeQuick}
+                  onChangeLanguage={handleChangeLanguageQuick}
                   onUnblockUser={handleUnblockUser}
                   onDeleteAccount={handleDeleteAccount}
                   onSignOut={() => signOut(auth)}
@@ -4245,6 +5523,7 @@ function BondhumelaApp() {
                   blockedIds={blockedIds}
                   myReactions={myReactions}
                   commentsByPost={mergedCommentsByPost}
+                  hideReactionCounts={hideReactionCounts}
                   onBack={handleBackNavigation}
                   onOpenProfile={openProfile}
                   onOpenChat={(uid) => openChat(uid)}
@@ -4258,6 +5537,8 @@ function BondhumelaApp() {
                   onReport={setReportTarget}
                   onBlockUser={handleBlockUser}
                   onShare={setShareTarget}
+                  onOpenLikesList={setLikesModalPost}
+                  onViewPost={handleViewPost}
                   onOpenCommunity={openCommunityDetail}
                 />
               }
@@ -4281,12 +5562,16 @@ function BondhumelaApp() {
                     reports={reports}
                     announcements={announcements}
                     paymentConfig={paymentConfig}
-                    isSeeded={isSeeded}
+                    monetizationConfig={monetizationConfig}
+                    monetizationApps={monetizationApps}
+                    withdrawalRequests={withdrawalRequests}
+                    verificationRequests={verificationRequests}
+                    adminRevenueEntries={adminRevenueEntries}
                     onBack={() => navigate('/')}
-                    onSeedSampleData={handleSeedSampleData}
                     onPublishAnnouncement={handlePublishAnnouncement}
                     onDeleteAnnouncement={handleDeleteAnnouncement}
                     onToggleBlockUser={handleAdminToggleBlockUser}
+                    onToggleVerifyUser={handleAdminToggleVerifyUser}
                     onDeleteUser={handleAdminDeleteUser}
                     onDeletePost={handleDeletePost}
                     onDeleteShort={handleDeleteShort}
@@ -4304,6 +5589,10 @@ function BondhumelaApp() {
                     onDeleteAdPackage={handleAdminDeleteAdPackage}
                     onSeedStarterPackages={handleAdminSeedStarterPackages}
                     onToggleAllowCustomBudget={handleAdminToggleAllowCustomBudget}
+                    onSaveMonetizationConfig={handleSaveMonetizationConfig}
+                    onReviewMonetizationApp={handleAdminReviewMonetizationApp}
+                    onReviewWithdrawal={handleAdminReviewWithdrawal}
+                    onReviewVerification={handleAdminReviewVerification}
                     supportTickets={supportTickets}
                     creatorSettingsMap={creatorSettingsMap}
                     onReplySupportTicket={handleAdminReplyTicket}
@@ -4321,45 +5610,62 @@ function BondhumelaApp() {
 
         {/* Desktop Right Sidebar: Quick Contacts & Chat */}
         <aside className="hidden lg:block lg:col-span-3 sticky top-16 space-y-4">
-          <div className="bg-white rounded-2xl border border-slate-200/80 p-4 space-y-3">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-4 space-y-3">
             <div className="flex items-center justify-between">
-              <h3 className="text-sm font-bold text-slate-900">সদস্যদের সাথে চ্যাট</h3>
-              <Link to="/chat" className="text-xs font-semibold text-blue-600 hover:underline">
-                সব দেখুন
+              <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                {isBn ? 'সদস্যদের সাথে চ্যাট' : 'Chat with Members'}
+              </h3>
+              <Link
+                to="/chat"
+                className="text-xs font-semibold text-blue-600 dark:text-blue-400 hover:underline"
+              >
+                {t('feedShortsSeeAll')}
               </Link>
             </div>
-            <div className="divide-y divide-slate-100">
-              {users
-                .filter((u) => u.uid !== currentUser.uid && !u.isBlocked && !blockedIds.has(u.uid))
-                .slice(0, 6)
-                .map((u) => (
-                  <div
-                    key={u.uid}
-                    className="py-2.5 flex items-center justify-between gap-2"
-                  >
-                    <Link
-                      to={getProfilePath(u, users)}
-                      className="flex items-center gap-2.5 min-w-0 text-left hover:text-blue-700"
+            <div className="divide-y divide-slate-100 dark:divide-slate-800">
+              {users.filter((u) => u.uid !== currentUser.uid && !u.isBlocked && !blockedIds.has(u.uid))
+                .length === 0 ? (
+                <p className="text-xs text-slate-500 dark:text-slate-400 py-3">
+                  {isBn ? 'এখনো কোনো অন্য সদস্য সক্রিয় নেই।' : 'No other active members yet.'}
+                </p>
+              ) : (
+                users
+                  .filter((u) => u.uid !== currentUser.uid && !u.isBlocked && !blockedIds.has(u.uid))
+                  .slice(0, 6)
+                  .map((u) => (
+                    <div
+                      key={u.uid}
+                      className="py-2.5 flex items-center justify-between gap-2"
                     >
-                      <UserAvatar name={u.displayName} photoUrl={u.photoUrl} size="sm" />
-                      <div className="min-w-0">
-                        <p className="text-xs font-semibold text-slate-800 truncate">
-                          {u.displayName}
-                        </p>
-                        <p className="text-[11px] text-slate-400 truncate">
-                          {u.city || 'সদস্য'}
-                        </p>
-                      </div>
-                    </Link>
-                    <Link
-                      to={`/chat/${encodeURIComponent(u.uid)}`}
-                      aria-label={`${u.displayName}-কে বার্তা পাঠান`}
-                      className="min-w-[36px] min-h-[36px] rounded-xl text-blue-600 hover:bg-blue-50 flex items-center justify-center shrink-0"
-                    >
-                      <MessageCircle className="w-4 h-4" />
-                    </Link>
-                  </div>
-                ))}
+                      <Link
+                        to={getProfilePath(u, users)}
+                        className="flex items-center gap-2.5 min-w-0 text-left hover:text-blue-700 dark:hover:text-blue-400"
+                      >
+                        <UserAvatar name={u.displayName} photoUrl={u.photoUrl} size="sm" />
+                        <div className="min-w-0">
+                          <p className="text-xs font-semibold text-slate-800 dark:text-slate-200 flex items-center gap-1 min-w-0">
+                            <span className="truncate">{u.displayName}</span>
+                            {u.isVerified && <VerifiedBadge size="xs" />}
+                          </p>
+                          <p className="text-[11px] text-slate-400 truncate">
+                            {u.city || t('userBadge')}
+                          </p>
+                        </div>
+                      </Link>
+                      <Link
+                        to={`/chat/${encodeURIComponent(u.uid)}`}
+                        aria-label={
+                          isBn
+                            ? `${u.displayName}-কে বার্তা পাঠান`
+                            : `Send message to ${u.displayName}`
+                        }
+                        className="min-w-[36px] min-h-[36px] rounded-xl text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-slate-800 flex items-center justify-center shrink-0"
+                      >
+                        <MessageCircle className="w-4 h-4" />
+                      </Link>
+                    </div>
+                  ))
+              )}
             </div>
           </div>
         </aside>
@@ -4367,8 +5673,8 @@ function BondhumelaApp() {
 
       {/* Fixed Bottom Navigation (56px height on mobile) */}
       <nav
-        aria-label="প্রধান নেভিগেশন"
-        className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-200/90 pb-safe"
+        aria-label={isBn ? 'প্রধান নেভিগেশন' : 'Main navigation'}
+        className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200/90 dark:border-slate-800 pb-safe"
       >
         <div className="grid grid-cols-5 items-center h-14 max-w-xl mx-auto">
           {bottomItems.map((item) => {
@@ -4379,14 +5685,16 @@ function BondhumelaApp() {
                 key={item.id}
                 to={TAB_TO_PATH[item.id]}
                 className={`relative h-full min-h-[44px] flex flex-col items-center justify-center gap-0.5 transition-colors ${
-                  active ? 'text-blue-600' : 'text-slate-500 hover:text-slate-800'
+                  active
+                    ? 'text-blue-600 dark:text-blue-400'
+                    : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
                 }`}
               >
                 <div className="relative">
                   <Icon className="w-5 h-5" />
                   {item.badge && item.badge > 0 ? (
                     <span className="absolute -top-1.5 -right-2.5 min-w-[16px] h-4 px-1 rounded-full bg-blue-600 text-white text-[10px] font-bold flex items-center justify-center tabular-nums">
-                      {toBanglaDigits(item.badge)}
+                      {formatNumber(item.badge)}
                     </span>
                   ) : null}
                 </div>
@@ -4398,6 +5706,19 @@ function BondhumelaApp() {
           })}
         </div>
       </nav>
+
+      {/* Post Likes & Reactions Modal */}
+      {likesModalPost && (
+        <PostLikesModal
+          postId={likesModalPost.id}
+          usersMap={usersMapInstance}
+          onClose={() => setLikesModalPost(null)}
+          onOpenProfile={(uid) => {
+            setLikesModalPost(null);
+            openProfile(uid);
+          }}
+        />
+      )}
 
       {/* Feed Short Comments Modal */}
       <ShortCommentsModal
@@ -4428,7 +5749,7 @@ function BondhumelaApp() {
 
       {/* Toast Feedback */}
       {toast && (
-        <div className="fixed bottom-18 lg:bottom-6 left-1/2 -translate-x-1/2 z-50 bg-slate-900 text-white text-xs sm:text-sm font-medium px-4 py-2.5 rounded-xl shadow-lg whitespace-nowrap">
+        <div className="fixed bottom-18 lg:bottom-6 left-1/2 -translate-x-1/2 z-50 bg-slate-900 dark:bg-slate-800 text-white text-xs sm:text-sm font-medium px-4 py-2.5 rounded-xl shadow-lg whitespace-nowrap">
           {toast}
         </div>
       )}
@@ -4439,9 +5760,11 @@ function BondhumelaApp() {
 export default function App() {
   return (
     <ErrorBoundary>
-      <BrowserRouter>
-        <BondhumelaApp />
-      </BrowserRouter>
+      <LanguageProvider>
+        <BrowserRouter>
+          <BondhumelaApp />
+        </BrowserRouter>
+      </LanguageProvider>
     </ErrorBoundary>
   );
 }

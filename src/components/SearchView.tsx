@@ -2,9 +2,9 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { collection, getDocs, limit, query, where } from 'firebase/firestore';
 import { ArrowLeft, MessageCircle, Search, X } from 'lucide-react';
 import { db, tsToMs } from '../lib/firebase';
-import { toBanglaDigits } from '../lib/bangla';
+import { useLanguage } from '../lib/i18n';
 import { CommentItem, Post, ReactionType, UserProfile } from '../types/social';
-import { UserAvatar } from './Avatar';
+import { UserAvatar, VerifiedBadge } from './Avatar';
 import { PostCard } from './PostCard';
 
 interface SearchViewProps {
@@ -17,6 +17,7 @@ interface SearchViewProps {
   blockedIds: Set<string>;
   myReactions: Record<string, ReactionType>;
   commentsByPost: Record<string, CommentItem[]>;
+  hideReactionCounts?: boolean;
   onBack: () => void;
   onOpenProfile: (uid: string) => void;
   onOpenChat: (uid: string) => void;
@@ -36,6 +37,8 @@ interface SearchViewProps {
   }) => void;
   onBlockUser: (uid: string, name: string) => Promise<void>;
   onShare: (post: Post) => void;
+  onOpenLikesList?: (post: Post) => void;
+  onViewPost?: (post: Post) => void;
   onOpenCommunity?: (communityId: string, communityType?: 'page' | 'group') => void;
 }
 
@@ -53,6 +56,7 @@ export function SearchView({
   blockedIds,
   myReactions,
   commentsByPost,
+  hideReactionCounts = false,
   onBack,
   onOpenProfile,
   onOpenChat,
@@ -66,8 +70,11 @@ export function SearchView({
   onReport,
   onBlockUser,
   onShare,
+  onOpenLikesList,
+  onViewPost,
   onOpenCommunity,
 }: SearchViewProps) {
+  const { t, formatNumber } = useLanguage();
   const [queryText, setQueryText] = useState(initialQuery);
   const [remoteUsers, setRemoteUsers] = useState<UserProfile[]>([]);
   const [remotePosts, setRemotePosts] = useState<Post[]>([]);
@@ -100,56 +107,68 @@ export function SearchView({
 
         if (!active) return;
 
-        const fetchedUsers: UserProfile[] = usersSnap.docs.map((d) => {
-          const data = d.data();
-          return {
-            uid: d.id,
-            displayName: String(data.displayName || 'সদস্য'),
-            nameLower: String(data.nameLower || data.displayName || '').toLowerCase(),
-            bio: String(data.bio || ''),
-            city: String(data.city || ''),
-            photoUrl: String(data.photoUrl || ''),
-            coverUrl: String(data.coverUrl || ''),
-            isBlocked: Boolean(data.isBlocked),
-            isSample: Boolean(data.isSample),
-            createdAtMs: tsToMs(data.createdAt),
-            updatedAtMs: tsToMs(data.updatedAt),
-          };
-        });
+        const fetchedUsers: UserProfile[] = usersSnap.docs
+          .map((d) => {
+            const data = d.data();
+            return {
+              uid: d.id,
+              displayName: String(data.displayName || t('memberLabel')),
+              nameLower: String(data.nameLower || data.displayName || '').toLowerCase(),
+              bio: String(data.bio || ''),
+              city: String(data.city || ''),
+              photoUrl: String(data.photoUrl || ''),
+              coverUrl: String(data.coverUrl || ''),
+              isBlocked: Boolean(data.isBlocked),
+              isSample: Boolean(data.isSample),
+              isVerified: Boolean(data.isVerified),
+              monetizationStatus: (data.monetizationStatus || 'none') as UserProfile['monetizationStatus'],
+              isProfileLocked: Boolean(data.isProfileLocked),
+              createdAtMs: tsToMs(data.createdAt),
+              updatedAtMs: tsToMs(data.updatedAt),
+            };
+          })
+          .filter((u) => !u.isSample);
 
-        const fetchedPosts: Post[] = postsSnap.docs.map((d) => {
-          const data = d.data();
-          return {
-            id: d.id,
-            authorId: String(data.authorId || ''),
-            authorName: String(data.authorName || ''),
-            authorPhoto: String(data.authorPhoto || ''),
-            text: String(data.text || ''),
-            photoUrl: String(data.photoUrl || ''),
-            visibility: 'public',
-            likeCount: Number(data.likeCount || 0),
-            loveCount: Number(data.loveCount || 0),
-            hahaCount: Number(data.hahaCount || 0),
-            wowCount: Number(data.wowCount || 0),
-            sadCount: Number(data.sadCount || 0),
-            commentCount: Number(data.commentCount || 0),
-            shareCount: Number(data.shareCount || 0),
-            sharedPost: data.sharedPost || null,
-            communityId: String(data.communityId || ''),
-            communityName: String(data.communityName || ''),
-            linkUrl: String(data.linkUrl || ''),
-            linkType: (data.linkType || '') as Post['linkType'],
-            isSample: Boolean(data.isSample),
-            createdAtMs: tsToMs(data.createdAt),
-            updatedAtMs: tsToMs(data.updatedAt),
-          };
-        });
+        const fetchedPosts: Post[] = postsSnap.docs
+          .map((d) => {
+            const data = d.data();
+            return {
+              id: d.id,
+              authorId: String(data.authorId || ''),
+              authorName: String(data.authorName || ''),
+              authorPhoto: String(data.authorPhoto || ''),
+              text: String(data.text || ''),
+              photoUrl: String(data.photoUrl || ''),
+              visibility: 'public' as const,
+              likeCount: Number(data.likeCount || 0),
+              loveCount: Number(data.loveCount || 0),
+              hahaCount: Number(data.hahaCount || 0),
+              wowCount: Number(data.wowCount || 0),
+              sadCount: Number(data.sadCount || 0),
+              commentCount: Number(data.commentCount || 0),
+              shareCount: Number(data.shareCount || 0),
+              viewCount: Number(data.viewCount || 0),
+              mentions: Array.isArray(data.mentions) ? data.mentions.map(String) : [],
+              sharedPost: data.sharedPost || null,
+              communityId: String(data.communityId || ''),
+              communityName: String(data.communityName || ''),
+              communityType: (data.communityType || '') as Post['communityType'],
+              linkUrl: String(data.linkUrl || ''),
+              linkType: (data.linkType || '') as Post['linkType'],
+              isBranded: Boolean(data.isBranded),
+              brandPartnerName: String(data.brandPartnerName || ''),
+              isSample: Boolean(data.isSample),
+              createdAtMs: tsToMs(data.createdAt),
+              updatedAtMs: tsToMs(data.updatedAt),
+            };
+          })
+          .filter((p) => !p.isSample);
 
         setRemoteUsers(fetchedUsers);
         setRemotePosts(fetchedPosts);
       } catch {
         if (active) {
-          setSearchError('অনুসন্ধানের তথ্য লোড করতে সমস্যা হয়েছে, সংরক্ষিত তালিকা দেখানো হচ্ছে।');
+          setSearchError(t('searchPoolError'));
         }
       } finally {
         if (active) setLoading(false);
@@ -160,7 +179,7 @@ export function SearchView({
     return () => {
       active = false;
     };
-  }, []);
+  }, [t]);
 
   const mergedUsers = useMemo(() => {
     const map = new Map<string, UserProfile>();
@@ -211,13 +230,13 @@ export function SearchView({
 
   return (
     <div className="space-y-4">
-      <div className="bg-white rounded-2xl border border-slate-200/80 p-4 space-y-3">
+      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-4 space-y-3">
         <div className="flex items-center gap-2.5">
           <button
             type="button"
             onClick={onBack}
-            aria-label="ফিরে যান"
-            className="min-w-[40px] min-h-[40px] rounded-xl text-slate-600 hover:bg-slate-100 flex items-center justify-center"
+            aria-label={t('back')}
+            className="min-w-[40px] min-h-[40px] rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center"
           >
             <ArrowLeft className="w-5 h-5" />
           </button>
@@ -227,16 +246,16 @@ export function SearchView({
               type="search"
               value={queryText}
               onChange={(e) => setQueryText(e.target.value)}
-              placeholder="সদস্যের নাম, শহর বা পোস্টের শব্দ লিখুন..."
+              placeholder={t('searchInputPlaceholder')}
               autoFocus
-              className="w-full min-h-[44px] rounded-xl bg-slate-50 border border-slate-200 pl-10 pr-9 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+              className="w-full min-h-[44px] rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 pl-10 pr-9 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/30"
             />
             {queryText && (
               <button
                 type="button"
                 onClick={() => setQueryText('')}
-                aria-label="অনুসন্ধান পরিষ্কার করুন"
-                className="absolute right-2 top-1/2 -translate-y-1/2 w-7 h-7 rounded-lg text-slate-400 hover:text-slate-700 flex items-center justify-center"
+                aria-label={t('close')}
+                className="absolute right-2 top-1/2 -translate-y-1/2 w-7 h-7 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 flex items-center justify-center"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -244,35 +263,38 @@ export function SearchView({
           </div>
         </div>
 
-        <div className="flex items-center justify-between text-xs text-slate-500 tabular-nums px-1">
+        <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400 tabular-nums px-1">
           <span>
             {loading
-              ? 'খোঁজা হচ্ছে...'
-              : `${toBanglaDigits(matchedUsers.length)} জন সদস্য · ${toBanglaDigits(matchedPosts.length)}টি পোস্ট পাওয়া গেছে`}
+              ? t('searchingLabel')
+              : t('searchSummaryCount', {
+                  users: formatNumber(matchedUsers.length),
+                  posts: formatNumber(matchedPosts.length),
+                })}
           </span>
           {!normalizedQ && !loading && (
-            <span className="text-slate-400">সব সদস্য ও সাম্প্রতিক পোস্ট</span>
+            <span className="text-slate-400">{t('searchAllPoolHint')}</span>
           )}
         </div>
 
         {searchError && (
-          <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">
+          <p className="text-xs text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800 rounded-xl px-3 py-2">
             {searchError}
           </p>
         )}
       </div>
 
       {/* Matched People */}
-      <section className="bg-white rounded-2xl border border-slate-200/80 p-4 space-y-3">
-        <h3 className="text-sm font-bold text-slate-900">সদস্যবৃন্দ</h3>
+      <section className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-4 space-y-3">
+        <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">{t('searchMembersSection')}</h3>
         {loading && matchedUsers.length === 0 ? (
-          <p className="text-sm text-slate-500 py-2">সদস্যদের তালিকা লোড হচ্ছে...</p>
+          <p className="text-sm text-slate-500 dark:text-slate-400 py-2">{t('searchMembersLoading')}</p>
         ) : matchedUsers.length === 0 ? (
-          <p className="text-sm text-slate-500 py-2">
-            &ldquo;{queryText.trim()}&rdquo;-এর সাথে মিলে এমন কোনো সদস্য পাওয়া যায়নি।
+          <p className="text-sm text-slate-500 dark:text-slate-400 py-2">
+            {t('searchNoMembersMatch', { query: queryText.trim() })}
           </p>
         ) : (
-          <div className="divide-y divide-slate-100">
+          <div className="divide-y divide-slate-100 dark:divide-slate-800">
             {matchedUsers.slice(0, 15).map((u) => (
               <div
                 key={u.uid}
@@ -281,16 +303,17 @@ export function SearchView({
                 <button
                   type="button"
                   onClick={() => onOpenProfile(u.uid)}
-                  className="flex items-center gap-3 min-w-0 flex-1 text-left hover:bg-slate-50 rounded-xl p-1.5 transition-colors"
+                  className="flex items-center gap-3 min-w-0 flex-1 text-left hover:bg-slate-50 dark:hover:bg-slate-800/70 rounded-xl p-1.5 transition-colors"
                 >
                   <UserAvatar name={u.displayName} photoUrl={u.photoUrl} size="md" />
                   <div className="min-w-0 flex-1">
-                    <p className="text-sm font-semibold text-slate-900 truncate">
-                      {u.displayName}
+                    <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate flex items-center gap-1">
+                      <span className="truncate">{u.displayName}</span>
+                      {u.isVerified && <VerifiedBadge size="xs" />}
                     </p>
-                    <p className="text-xs text-slate-500 truncate">
+                    <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
                       {u.city ? `${u.city} · ` : ''}
-                      {u.bio || 'বন্ধুমেলা সদস্য'}
+                      {u.bio || t('bondhumelaMember')}
                     </p>
                   </div>
                 </button>
@@ -299,10 +322,10 @@ export function SearchView({
                   <button
                     type="button"
                     onClick={() => onOpenChat(u.uid)}
-                    className="min-h-[38px] px-3 rounded-xl bg-blue-50 text-blue-700 text-xs font-semibold hover:bg-blue-100 flex items-center gap-1.5 shrink-0"
+                    className="min-h-[38px] px-3 rounded-xl bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 text-xs font-semibold hover:bg-blue-100 flex items-center gap-1.5 shrink-0"
                   >
                     <MessageCircle className="w-3.5 h-3.5" />
-                    <span>মেসেজ</span>
+                    <span>{t('messageBtn')}</span>
                   </button>
                 )}
               </div>
@@ -313,14 +336,14 @@ export function SearchView({
 
       {/* Matched Posts */}
       <div className="space-y-4">
-        <h3 className="text-sm font-bold text-slate-700 px-1">পোস্টের ফলাফল</h3>
+        <h3 className="text-sm font-bold text-slate-700 dark:text-slate-300 px-1">{t('searchPostsSection')}</h3>
         {loading && matchedPosts.length === 0 ? (
-          <div className="bg-white rounded-2xl border border-slate-200/80 p-8 text-center text-sm text-slate-500">
-            পোস্টসমূহ লোড হচ্ছে...
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-8 text-center text-sm text-slate-500 dark:text-slate-400">
+            {t('searchPostsLoading')}
           </div>
         ) : matchedPosts.length === 0 ? (
-          <div className="bg-white rounded-2xl border border-slate-200/80 p-8 text-center text-sm text-slate-500">
-            আপনার অনুসন্ধানের সাথে মিলে এমন কোনো পোস্ট পাওয়া যায়নি।
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-8 text-center text-sm text-slate-500 dark:text-slate-400">
+            {t('searchNoPostsMatch')}
           </div>
         ) : (
           matchedPosts.map((post) => (
@@ -328,8 +351,11 @@ export function SearchView({
               key={post.id}
               post={post}
               authorProfile={mergedUsersMap[post.authorId]}
+              usersMap={mergedUsersMap}
               currentUser={currentUser}
               isAdmin={isAdmin}
+              canModerate={isAdmin}
+              hideReactionCounts={hideReactionCounts}
               myReaction={myReactions[post.id] || null}
               comments={commentsByPost[post.id] || []}
               onOpenProfile={onOpenProfile}
@@ -343,6 +369,8 @@ export function SearchView({
               onReport={onReport}
               onBlockUser={onBlockUser}
               onShare={onShare}
+              onOpenLikesList={onOpenLikesList}
+              onViewPost={onViewPost}
               onOpenCommunity={onOpenCommunity}
             />
           ))

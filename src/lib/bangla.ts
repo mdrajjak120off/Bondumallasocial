@@ -1,4 +1,4 @@
-import { LIMITS, ReactionType, UserProfile } from '../types/social';
+import { LanguageCode, LIMITS, ReactionType, UserProfile } from '../types/social';
 
 const BANGLA_DIGITS = ['০', '১', '২', '৩', '৪', '৫', '৬', '৭', '৮', '৯'];
 
@@ -6,22 +6,40 @@ export function toBanglaDigits(value: number | string): string {
   return String(value).replace(/\d/g, (d) => BANGLA_DIGITS[Number(d)] ?? d);
 }
 
-export function formatBanglaTime(ms: number): string {
+export function formatRelativeTime(ms: number, lang: LanguageCode = 'bn'): string {
   const diffSec = Math.max(0, Math.floor((Date.now() - ms) / 1000));
-  if (diffSec < 60) return 'এইমাত্র';
+  if (lang === 'bn') {
+    if (diffSec < 60) return 'এইমাত্র';
+    const diffMin = Math.floor(diffSec / 60);
+    if (diffMin < 60) return `${toBanglaDigits(diffMin)} মিনিট আগে`;
+    const diffHr = Math.floor(diffMin / 60);
+    if (diffHr < 24) return `${toBanglaDigits(diffHr)} ঘণ্টা আগে`;
+    const diffDay = Math.floor(diffHr / 24);
+    if (diffDay === 1) return 'গতকাল';
+    if (diffDay < 7) return `${toBanglaDigits(diffDay)} দিন আগে`;
+    return new Date(ms).toLocaleDateString('bn-BD', {
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+    });
+  }
+  if (diffSec < 60) return lang === 'hi' ? 'अभी' : lang === 'ur' ? 'ابھی' : lang === 'ar' ? 'الآن' : lang === 'es' ? 'Ahora mismo' : lang === 'fr' ? "À l'instant" : 'Just now';
   const diffMin = Math.floor(diffSec / 60);
-  if (diffMin < 60) return `${toBanglaDigits(diffMin)} মিনিট আগে`;
+  if (diffMin < 60) return `${diffMin}m ago`;
   const diffHr = Math.floor(diffMin / 60);
-  if (diffHr < 24) return `${toBanglaDigits(diffHr)} ঘণ্টা আগে`;
+  if (diffHr < 24) return `${diffHr}h ago`;
   const diffDay = Math.floor(diffHr / 24);
-  if (diffDay === 1) return 'গতকাল';
-  if (diffDay < 7) return `${toBanglaDigits(diffDay)} দিন আগে`;
-  const date = new Date(ms);
-  return date.toLocaleDateString('bn-BD', {
+  if (diffDay === 1) return lang === 'es' ? 'Ayer' : lang === 'fr' ? 'Hier' : 'Yesterday';
+  if (diffDay < 7) return `${diffDay}d ago`;
+  return new Date(ms).toLocaleDateString(lang === 'en' ? 'en-US' : lang, {
     day: 'numeric',
     month: 'short',
     year: 'numeric',
   });
+}
+
+export function formatBanglaTime(ms: number): string {
+  return formatRelativeTime(ms, 'bn');
 }
 
 export const REACTION_CONFIG: Record<
@@ -116,7 +134,45 @@ export async function compressImageToDataUrl(
   });
 }
 
-export function mapAuthErrorBangla(code: string): string {
+export function mapAuthError(code: string, lang: LanguageCode = 'bn'): string {
+  if (lang !== 'bn') {
+    switch (code) {
+      case 'auth/missing-email':
+        return 'Please enter your email address.';
+      case 'auth/invalid-email':
+        return 'Please enter a valid email address.';
+      case 'auth/user-disabled':
+        return 'This account has been temporarily disabled.';
+      case 'auth/user-not-found':
+      case 'auth/wrong-password':
+      case 'auth/invalid-credential':
+      case 'auth/invalid-login-credentials':
+        return 'Incorrect email or password.';
+      case 'auth/email-already-in-use':
+        return 'An account already exists with this email. Please log in.';
+      case 'auth/weak-password':
+        return 'Password must be at least 6 characters long.';
+      case 'auth/operation-not-allowed':
+        return 'Email/Password sign-in is not enabled in Firebase Console. Please use Google Sign-In.';
+      case 'auth/popup-blocked':
+        return 'Popup blocked by browser. Continuing with redirect sign-in...';
+      case 'auth/popup-closed-by-user':
+      case 'auth/cancelled-popup-request':
+        return 'Sign-in window was closed. Please try again.';
+      case 'auth/unauthorized-domain':
+        return 'This domain is not authorized in Firebase Authentication settings.';
+      case 'auth/account-exists-with-different-credential':
+        return 'This email is linked with another sign-in provider.';
+      case 'auth/too-many-requests':
+        return 'Too many attempts. Please wait a moment and try again.';
+      case 'auth/network-request-failed':
+        return 'Network connection error. Please check your internet and try again.';
+      case 'auth/requires-recent-login':
+        return 'Please log in again to complete this security action.';
+      default:
+        return 'Unable to sign in right now. Please try again shortly.';
+    }
+  }
   switch (code) {
     case 'auth/missing-email':
       return 'অনুগ্রহ করে আপনার ইমেইল ঠিকানা লিখুন।';
@@ -153,6 +209,10 @@ export function mapAuthErrorBangla(code: string): string {
     default:
       return 'প্রবেশ করতে সমস্যা হয়েছে। অনুগ্রহ করে কিছুক্ষণ পর আবার চেষ্টা করুন।';
   }
+}
+
+export function mapAuthErrorBangla(code: string): string {
+  return mapAuthError(code, 'bn');
 }
 
 export function toSafeHttpUrl(raw: string): string {
@@ -287,3 +347,45 @@ export function resolveProfileByParam(
   const byDisplay = allUsers.find((u) => u.displayName.trim().toLowerCase() === lower);
   return byDisplay || null;
 }
+
+export type MentionSegment =
+  | { type: 'text'; text: string }
+  | { type: 'mention'; userId: string; displayName: string };
+
+export function parseMentionSegments(text: string): MentionSegment[] {
+  if (!text) return [];
+  const regex = /@\[([^\]]+)\]\(([a-zA-Z0-9_-]+)\)/g;
+  const segments: MentionSegment[] = [];
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = regex.exec(text)) !== null) {
+    if (match.index > lastIndex) {
+      segments.push({ type: 'text', text: text.slice(lastIndex, match.index) });
+    }
+    segments.push({
+      type: 'mention',
+      displayName: match[1],
+      userId: match[2],
+    });
+    lastIndex = match.index + match[0].length;
+  }
+  if (lastIndex < text.length) {
+    segments.push({ type: 'text', text: text.slice(lastIndex) });
+  }
+  return segments;
+}
+
+export function extractMentionIds(text: string): string[] {
+  const ids = new Set<string>();
+  const regex = /@\[([^\]]+)\]\(([a-zA-Z0-9_-]+)\)/g;
+  let match: RegExpExecArray | null;
+  while ((match = regex.exec(text)) !== null) {
+    if (match[2]) ids.add(match[2]);
+  }
+  return Array.from(ids).slice(0, 20);
+}
+
+export function stripMentionMarkup(text: string): string {
+  return text.replace(/@\[([^\]]+)\]\(([a-zA-Z0-9_-]+)\)/g, '@$1');
+}
+

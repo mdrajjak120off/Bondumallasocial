@@ -3,18 +3,25 @@ import {
   ArrowLeft,
   Ban,
   BarChart3,
+  Briefcase,
   Camera,
   Check,
   ExternalLink,
+  Film,
   Flag,
+  GraduationCap,
+  Heart,
+  Lock,
   MapPin,
   MessageCircle,
   Pencil,
+  Settings,
   UserCheck,
   UserPlus,
   X,
 } from 'lucide-react';
 import {
+  AdCampaign,
   CommentItem,
   Friendship,
   LIMITS,
@@ -22,11 +29,14 @@ import {
   ModerationRuleSettings,
   Post,
   ReactionType,
+  ShortVideo,
   UserProfile,
 } from '../types/social';
-import { compressImageToDataUrl, toBanglaDigits, toSafeHttpUrl } from '../lib/bangla';
-import { CoverBanner, UserAvatar } from './Avatar';
+import { compressImageToDataUrl, toSafeHttpUrl } from '../lib/bangla';
+import { useLanguage } from '../lib/i18n';
+import { CoverBanner, UserAvatar, VerifiedBadge } from './Avatar';
 import { PostCard } from './PostCard';
+import { FeedShortCard } from './ShortsView';
 
 interface ProfileViewProps {
   profile: UserProfile;
@@ -34,6 +44,8 @@ interface ProfileViewProps {
   isAdmin: boolean;
   friendship?: Friendship;
   posts: Post[];
+  shorts?: ShortVideo[];
+  likedShortIds?: Record<string, boolean>;
   usersMap: Record<string, UserProfile>;
   myReactions: Record<string, ReactionType>;
   commentsByPost: Record<string, CommentItem[]>;
@@ -42,6 +54,9 @@ interface ProfileViewProps {
     displayName: string;
     bio: string;
     city: string;
+    work?: string;
+    education?: string;
+    relationshipStatus?: string;
     photoUrl: string;
     coverUrl: string;
   }) => Promise<void>;
@@ -66,11 +81,22 @@ interface ProfileViewProps {
   onEditComment: (postId: string, commentId: string, text: string) => Promise<void>;
   onDeleteComment: (post: Post, comment: CommentItem) => Promise<void>;
   onShare: (post: Post) => void;
+  onOpenLikesList?: (post: Post) => void;
+  onViewPost?: (post: Post) => void;
+  onToggleShortLike?: (short: ShortVideo) => Promise<void>;
+  onOpenShortComments?: (short: ShortVideo) => Promise<void>;
+  onShareShort?: (short: ShortVideo) => Promise<void>;
+  onDeleteShort?: (short: ShortVideo) => Promise<void>;
+  onOpenShortsTab?: () => void;
   onOpenCommunity?: (communityId: string, communityType?: 'page' | 'group') => void;
   onOpenCreatorDashboard?: () => void;
+  onOpenSettings?: () => void;
   linkedAccounts?: LinkedAccounts;
   moderationRules?: ModerationRuleSettings;
   topFanIds?: string[];
+  hideReactionCounts?: boolean;
+  sponsoredAd?: AdCampaign | null;
+  onAdEvent?: (ad: AdCampaign, post: Post) => void;
 }
 
 export function ProfileView({
@@ -79,6 +105,8 @@ export function ProfileView({
   isAdmin,
   friendship,
   posts,
+  shorts = [],
+  likedShortIds = {},
   usersMap,
   myReactions,
   commentsByPost,
@@ -99,17 +127,33 @@ export function ProfileView({
   onEditComment,
   onDeleteComment,
   onShare,
+  onOpenLikesList,
+  onViewPost,
+  onToggleShortLike,
+  onOpenShortComments,
+  onShareShort,
+  onDeleteShort,
+  onOpenShortsTab,
   onOpenCommunity,
   onOpenCreatorDashboard,
+  onOpenSettings,
   linkedAccounts,
   moderationRules,
   topFanIds,
+  hideReactionCounts = false,
+  sponsoredAd = null,
+  onAdEvent,
 }: ProfileViewProps) {
+  const { t, formatNumber } = useLanguage();
   const isMe = profile.uid === currentUser.uid;
   const [editing, setEditing] = useState(false);
+  const [activeTab, setActiveTab] = useState<'posts' | 'shorts'>('posts');
   const [displayName, setDisplayName] = useState(profile.displayName);
   const [bio, setBio] = useState(profile.bio);
   const [city, setCity] = useState(profile.city);
+  const [work, setWork] = useState(profile.work || '');
+  const [education, setEducation] = useState(profile.education || '');
+  const [relationshipStatus, setRelationshipStatus] = useState(profile.relationshipStatus || '');
   const [photoUrl, setPhotoUrl] = useState(profile.photoUrl);
   const [coverUrl, setCoverUrl] = useState(profile.coverUrl);
   const [saving, setSaving] = useState(false);
@@ -122,6 +166,9 @@ export function ProfileView({
     setDisplayName(profile.displayName);
     setBio(profile.bio);
     setCity(profile.city);
+    setWork(profile.work || '');
+    setEducation(profile.education || '');
+    setRelationshipStatus(profile.relationshipStatus || '');
     setPhotoUrl(profile.photoUrl);
     setCoverUrl(profile.coverUrl);
     setErr('');
@@ -144,7 +191,7 @@ export function ProfileView({
       if (target === 'cover') setCoverUrl(compressed);
       else setPhotoUrl(compressed);
     } catch (error: unknown) {
-      setErr(error instanceof Error ? error.message : 'ছবি যুক্ত করা যায়নি।');
+      setErr(error instanceof Error ? error.message : t('errorGeneric'));
     }
   };
 
@@ -152,7 +199,7 @@ export function ProfileView({
     e.preventDefault();
     const cleanName = displayName.trim().slice(0, LIMITS.DISPLAY_NAME_MAX);
     if (!cleanName) {
-      setErr('নাম খালি রাখা যাবে না।');
+      setErr(t('errorGeneric'));
       return;
     }
     setSaving(true);
@@ -162,37 +209,43 @@ export function ProfileView({
         displayName: cleanName,
         bio: bio.trim().slice(0, LIMITS.BIO_MAX),
         city: city.trim().slice(0, LIMITS.CITY_MAX),
+        work: work.trim().slice(0, LIMITS.WORK_MAX),
+        education: education.trim().slice(0, LIMITS.EDUCATION_MAX),
+        relationshipStatus: relationshipStatus.trim().slice(0, LIMITS.RELATIONSHIP_MAX),
         photoUrl,
         coverUrl,
       });
       setEditing(false);
     } catch (error: unknown) {
-      setErr(error instanceof Error ? error.message : 'প্রোফাইল সংরক্ষণ করা যায়নি।');
+      setErr(error instanceof Error ? error.message : t('errorGeneric'));
     } finally {
       setSaving(false);
     }
   };
 
   const userPosts = posts.filter((p) => p.authorId === profile.uid);
+  const userShorts = shorts.filter((s) => s.authorId === profile.uid);
+  const isFriend = friendship?.status === 'accepted';
+  const isLockedFromViewer = Boolean(profile.isProfileLocked) && !isMe && !isFriend && !isAdmin;
 
   return (
     <div className="space-y-4">
-      <div className="bg-white rounded-2xl border border-slate-200/80 overflow-hidden">
+      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 overflow-hidden">
         <div className="relative">
-          <CoverBanner coverUrl={profile.coverUrl} alt={`${profile.displayName}-এর কভার ছবি`} />
+          <CoverBanner coverUrl={profile.coverUrl} alt={profile.displayName} />
           <button
             type="button"
             onClick={onBack}
-            aria-label="ফিরে যান"
-            className="absolute top-3 left-3 min-w-[40px] min-h-[40px] rounded-xl bg-white/90 backdrop-blur-xs text-slate-800 flex items-center justify-center hover:bg-white shadow-xs"
+            aria-label={t('back')}
+            className="absolute top-3 left-3 min-w-[40px] min-h-[40px] rounded-xl bg-white/90 dark:bg-slate-900/90 backdrop-blur-xs text-slate-800 dark:text-slate-100 flex items-center justify-center hover:bg-white shadow-xs"
           >
             <ArrowLeft className="w-5 h-5" />
           </button>
         </div>
 
         <div className="px-4 sm:px-6 pb-5">
-          <div className="relative -mt-12 flex items-end justify-between gap-4">
-            <div className="rounded-full p-1 bg-white inline-block">
+          <div className="relative -mt-12 flex items-end justify-between gap-4 flex-wrap">
+            <div className="rounded-full p-1 bg-white dark:bg-slate-900 inline-block">
               <UserAvatar name={profile.displayName} photoUrl={profile.photoUrl} size="xl" />
             </div>
 
@@ -202,10 +255,20 @@ export function ProfileView({
                   <button
                     type="button"
                     onClick={onOpenCreatorDashboard}
-                    className="min-h-[42px] px-3.5 rounded-xl bg-blue-50 text-blue-700 text-xs sm:text-sm font-semibold hover:bg-blue-100 flex items-center gap-1.5"
+                    className="min-h-[42px] px-3.5 rounded-xl bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 text-xs sm:text-sm font-semibold hover:bg-blue-100 flex items-center gap-1.5"
                   >
                     <BarChart3 className="w-4 h-4" />
-                    <span>ক্রিয়েটর ড্যাশবোর্ড</span>
+                    <span>{t('navCreatorDashboard')}</span>
+                  </button>
+                )}
+                {onOpenSettings && (
+                  <button
+                    type="button"
+                    onClick={onOpenSettings}
+                    className="min-h-[42px] px-3 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs sm:text-sm font-semibold hover:bg-slate-200 dark:hover:bg-slate-700 flex items-center gap-1.5"
+                  >
+                    <Settings className="w-4 h-4" />
+                    <span>{t('navSettings')}</span>
                   </button>
                 )}
                 <button
@@ -214,7 +277,7 @@ export function ProfileView({
                   className="min-h-[42px] px-4 rounded-xl bg-blue-600 text-white text-xs sm:text-sm font-semibold hover:bg-blue-700 flex items-center gap-1.5"
                 >
                   <Pencil className="w-4 h-4" />
-                  <span>প্রোফাইল সম্পাদনা</span>
+                  <span>{t('profileEditTitle')}</span>
                 </button>
               </div>
             ) : (
@@ -227,7 +290,7 @@ export function ProfileView({
                     className="min-h-[42px] px-4 rounded-xl bg-blue-600 text-white text-xs sm:text-sm font-semibold hover:bg-blue-700 flex items-center gap-1.5 disabled:opacity-50"
                   >
                     <UserPlus className="w-4 h-4" />
-                    <span>বন্ধু যোগ</span>
+                    <span>{t('addFriendShort')}</span>
                   </button>
                 )}
 
@@ -235,9 +298,9 @@ export function ProfileView({
                   <button
                     type="button"
                     onClick={() => onRemoveFriendship(friendship)}
-                    className="min-h-[42px] px-3.5 rounded-xl bg-slate-100 text-slate-700 text-xs font-semibold hover:bg-slate-200"
+                    className="min-h-[42px] px-3.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-semibold hover:bg-slate-200"
                   >
-                    অনুরোধ পাঠানো হয়েছে (বাতিল)
+                    {t('profileRequestSentCancel')}
                   </button>
                 )}
 
@@ -248,7 +311,7 @@ export function ProfileView({
                     className="min-h-[42px] px-4 rounded-xl bg-blue-600 text-white text-xs font-semibold hover:bg-blue-700 flex items-center gap-1.5"
                   >
                     <Check className="w-4 h-4" />
-                    <span>অনুরোধ গ্রহণ</span>
+                    <span>{t('profileAcceptRequest')}</span>
                   </button>
                 )}
 
@@ -256,68 +319,96 @@ export function ProfileView({
                   <button
                     type="button"
                     onClick={() => onRemoveFriendship(friendship)}
-                    className="min-h-[42px] px-3.5 rounded-xl bg-blue-50 text-blue-700 text-xs font-semibold hover:bg-blue-100 flex items-center gap-1.5"
+                    className="min-h-[42px] px-3.5 rounded-xl bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 text-xs font-semibold hover:bg-blue-100 flex items-center gap-1.5"
                   >
                     <UserCheck className="w-4 h-4" />
-                    <span>বন্ধু</span>
+                    <span>{t('profileFriendLabel')}</span>
                   </button>
                 )}
 
                 <button
                   type="button"
                   onClick={() => onOpenChat(profile.uid)}
-                  className="min-h-[42px] px-3.5 rounded-xl bg-slate-100 text-slate-800 text-xs sm:text-sm font-semibold hover:bg-slate-200 flex items-center gap-1.5"
+                  className="min-h-[42px] px-3.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200 text-xs sm:text-sm font-semibold hover:bg-slate-200 dark:hover:bg-slate-700 flex items-center gap-1.5"
                 >
                   <MessageCircle className="w-4 h-4" />
-                  <span>মেসেজ</span>
+                  <span>{t('messageBtn')}</span>
                 </button>
               </div>
             )}
           </div>
 
           <div className="mt-3 space-y-2">
-            <div className="flex flex-wrap items-center gap-2">
-              <h1 className="font-display text-2xl font-bold text-slate-900">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-slate-100">
                 {profile.displayName}
               </h1>
+              {profile.isVerified && <VerifiedBadge size="md" />}
+              {profile.isProfileLocked && (
+                <span className="inline-flex items-center gap-1 text-xs font-semibold text-blue-700 dark:text-blue-400">
+                  <Lock className="w-3.5 h-3.5" />
+                  <span>{t('profileLockedBadge')}</span>
+                </span>
+              )}
               {profile.isBlocked && (
-                <span className="text-xs font-semibold text-rose-600">· সীমাবদ্ধ অ্যাকাউন্ট</span>
+                <span className="text-xs font-semibold text-rose-600">{t('profileRestrictedLabel')}</span>
               )}
             </div>
 
             {profile.bio && (
-              <p className="text-sm text-slate-700 leading-relaxed">{profile.bio}</p>
+              <p className="text-sm text-slate-700 dark:text-slate-300 leading-relaxed">
+                {profile.bio}
+              </p>
             )}
 
-            <div className="flex flex-wrap items-center gap-3 text-xs text-slate-500 pt-1 tabular-nums">
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-slate-500 dark:text-slate-400 pt-1 tabular-nums">
               {profile.city && (
                 <span className="flex items-center gap-1">
                   <MapPin className="w-3.5 h-3.5 text-blue-600" />
                   {profile.city}
                 </span>
               )}
-              <span>{toBanglaDigits(userPosts.length)}টি পোস্ট</span>
+              {profile.work && (
+                <span className="flex items-center gap-1">
+                  <Briefcase className="w-3.5 h-3.5 text-blue-600" />
+                  {profile.work}
+                </span>
+              )}
+              {profile.education && (
+                <span className="flex items-center gap-1">
+                  <GraduationCap className="w-3.5 h-3.5 text-blue-600" />
+                  {profile.education}
+                </span>
+              )}
+              {profile.relationshipStatus && (
+                <span className="flex items-center gap-1">
+                  <Heart className="w-3.5 h-3.5 text-rose-500" />
+                  {profile.relationshipStatus}
+                </span>
+              )}
+              <span>{t('profilePostsCount', { count: formatNumber(userPosts.length) })}</span>
+              <span>{t('profileShortsCount', { count: formatNumber(userShorts.length) })}</span>
             </div>
 
             {isMe && linkedAccounts && (
               <div className="flex flex-wrap items-center gap-2 pt-2">
                 {linkedAccounts.instagram && (
-                  <span className="text-xs bg-slate-100 text-slate-700 px-2.5 py-1 rounded-lg">
+                  <span className="text-xs bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 px-2.5 py-1 rounded-lg">
                     Instagram: {linkedAccounts.instagram}
                   </span>
                 )}
                 {linkedAccounts.youtube && (
-                  <span className="text-xs bg-slate-100 text-slate-700 px-2.5 py-1 rounded-lg">
+                  <span className="text-xs bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 px-2.5 py-1 rounded-lg">
                     YouTube: {linkedAccounts.youtube}
                   </span>
                 )}
                 {linkedAccounts.whatsapp && (
-                  <span className="text-xs bg-slate-100 text-slate-700 px-2.5 py-1 rounded-lg">
+                  <span className="text-xs bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 px-2.5 py-1 rounded-lg">
                     WhatsApp: {linkedAccounts.whatsapp}
                   </span>
                 )}
                 {linkedAccounts.tiktok && (
-                  <span className="text-xs bg-slate-100 text-slate-700 px-2.5 py-1 rounded-lg">
+                  <span className="text-xs bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 px-2.5 py-1 rounded-lg">
                     TikTok: {linkedAccounts.tiktok}
                   </span>
                 )}
@@ -326,9 +417,9 @@ export function ProfileView({
                     href={toSafeHttpUrl(linkedAccounts.website)}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 text-xs bg-blue-50 text-blue-700 px-2.5 py-1 rounded-lg hover:underline"
+                    className="inline-flex items-center gap-1 text-xs bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 px-2.5 py-1 rounded-lg hover:underline"
                   >
-                    <span>ওয়েবসাইট</span>
+                    <span>{t('profileWebsite')}</span>
                     <ExternalLink className="w-3 h-3" />
                   </a>
                 )}
@@ -336,7 +427,7 @@ export function ProfileView({
             )}
 
             {!isMe && (
-              <div className="flex items-center gap-4 pt-2 border-t border-slate-100 text-xs font-medium">
+              <div className="flex items-center gap-4 pt-2 border-t border-slate-100 dark:border-slate-800 text-xs font-medium">
                 <button
                   type="button"
                   onClick={() =>
@@ -351,7 +442,7 @@ export function ProfileView({
                   className="text-slate-500 hover:text-amber-600 flex items-center gap-1 min-h-[36px]"
                 >
                   <Flag className="w-3.5 h-3.5" />
-                  <span>প্রোফাইল রিপোর্ট</span>
+                  <span>{t('profileReportAction')}</span>
                 </button>
                 <button
                   type="button"
@@ -359,7 +450,7 @@ export function ProfileView({
                   className="text-slate-500 hover:text-rose-600 flex items-center gap-1 min-h-[36px]"
                 >
                   <Ban className="w-3.5 h-3.5" />
-                  <span>ব্লক করুন</span>
+                  <span>{t('profileBlockUser')}</span>
                 </button>
               </div>
             )}
@@ -372,22 +463,22 @@ export function ProfileView({
         <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
           <form
             onSubmit={handleSave}
-            className="w-full sm:max-w-lg bg-white rounded-t-3xl sm:rounded-3xl border border-slate-200 p-5 sm:p-6 space-y-4 max-h-[90vh] overflow-y-auto"
+            className="w-full sm:max-w-lg bg-white dark:bg-slate-900 rounded-t-3xl sm:rounded-3xl border border-slate-200 dark:border-slate-800 p-5 sm:p-6 space-y-4 max-h-[90vh] overflow-y-auto"
           >
             <div className="flex items-center justify-between">
-              <h2 className="text-lg font-bold text-slate-900">প্রোফাইল সম্পাদনা করুন</h2>
+              <h2 className="text-lg font-bold text-slate-900 dark:text-slate-100">{t('profileEditModalTitle')}</h2>
               <button
                 type="button"
                 onClick={() => setEditing(false)}
-                className="min-w-[40px] min-h-[40px] rounded-xl text-slate-500 hover:bg-slate-100 flex items-center justify-center"
+                className="min-w-[40px] min-h-[40px] rounded-xl text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
             <div className="space-y-3">
-              <div className="relative rounded-2xl overflow-hidden border border-slate-200">
-                <CoverBanner coverUrl={coverUrl} alt="কভার প্রিভিউ" className="h-32" />
+              <div className="relative rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-700">
+                <CoverBanner coverUrl={coverUrl} alt={profile.displayName} className="h-32" />
                 <input
                   ref={coverInputRef}
                   type="file"
@@ -398,10 +489,10 @@ export function ProfileView({
                 <button
                   type="button"
                   onClick={() => coverInputRef.current?.click()}
-                  className="absolute bottom-2 right-2 min-h-[38px] px-3 rounded-xl bg-white/90 text-slate-800 text-xs font-semibold flex items-center gap-1.5 shadow-xs"
+                  className="absolute bottom-2 right-2 min-h-[38px] px-3 rounded-xl bg-white/90 dark:bg-slate-900/90 text-slate-800 dark:text-slate-100 text-xs font-semibold flex items-center gap-1.5 shadow-xs"
                 >
                   <Camera className="w-3.5 h-3.5" />
-                  <span>কভার পরিবর্তন</span>
+                  <span>{t('profileChangeCover')}</span>
                 </button>
               </div>
 
@@ -417,45 +508,85 @@ export function ProfileView({
                 <button
                   type="button"
                   onClick={() => avatarInputRef.current?.click()}
-                  className="min-h-[40px] px-3.5 rounded-xl bg-blue-50 text-blue-700 text-xs font-semibold hover:bg-blue-100 flex items-center gap-1.5"
+                  className="min-h-[40px] px-3.5 rounded-xl bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 text-xs font-semibold hover:bg-blue-100 flex items-center gap-1.5"
                 >
                   <Camera className="w-3.5 h-3.5" />
-                  <span>প্রোফাইল ছবি বদলান</span>
+                  <span>{t('profileChangeAvatar')}</span>
                 </button>
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">নাম</label>
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">{t('profileNameLabel')}</label>
                 <input
                   type="text"
                   value={displayName}
                   onChange={(e) => setDisplayName(e.target.value)}
                   maxLength={LIMITS.DISPLAY_NAME_MAX}
-                  className="w-full min-h-[44px] rounded-xl border border-slate-200 px-3.5 text-sm text-slate-900"
+                  className="w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 dark:bg-slate-800 px-3.5 text-sm text-slate-900 dark:text-slate-100"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">শহর / ঠিকানা</label>
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">{t('profileCityAddressLabel')}</label>
                 <input
                   type="text"
                   value={city}
                   onChange={(e) => setCity(e.target.value)}
                   maxLength={LIMITS.CITY_MAX}
-                  placeholder="যেমন: ঢাকা"
-                  className="w-full min-h-[44px] rounded-xl border border-slate-200 px-3.5 text-sm text-slate-900"
+                  className="w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 dark:bg-slate-800 px-3.5 text-sm text-slate-900 dark:text-slate-100"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">পরিচিতি (বায়ো)</label>
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                  {t('profileBioLabel')}
+                </label>
                 <textarea
                   value={bio}
                   onChange={(e) => setBio(e.target.value)}
                   maxLength={LIMITS.BIO_MAX}
                   rows={3}
-                  placeholder="নিজের সম্পর্কে কিছু লিখুন..."
-                  className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm text-slate-900"
+                  className="w-full rounded-xl border border-slate-200 dark:border-slate-700 dark:bg-slate-800 px-3.5 py-2.5 text-sm text-slate-900 dark:text-slate-100"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                    {t('profileWorkFieldLabel')}
+                  </label>
+                  <input
+                    type="text"
+                    value={work}
+                    onChange={(e) => setWork(e.target.value)}
+                    maxLength={LIMITS.WORK_MAX}
+                    className="w-full min-h-[42px] rounded-xl border border-slate-200 dark:border-slate-700 dark:bg-slate-800 px-3 text-sm text-slate-900 dark:text-slate-100"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                    {t('profileEduFieldLabel')}
+                  </label>
+                  <input
+                    type="text"
+                    value={education}
+                    onChange={(e) => setEducation(e.target.value)}
+                    maxLength={LIMITS.EDUCATION_MAX}
+                    className="w-full min-h-[42px] rounded-xl border border-slate-200 dark:border-slate-700 dark:bg-slate-800 px-3 text-sm text-slate-900 dark:text-slate-100"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                  {t('profileRelFieldLabel')}
+                </label>
+                <input
+                  type="text"
+                  value={relationshipStatus}
+                  onChange={(e) => setRelationshipStatus(e.target.value)}
+                  maxLength={LIMITS.RELATIONSHIP_MAX}
+                  className="w-full min-h-[42px] rounded-xl border border-slate-200 dark:border-slate-700 dark:bg-slate-800 px-3 text-sm text-slate-900 dark:text-slate-100"
                 />
               </div>
             </div>
@@ -466,57 +597,126 @@ export function ProfileView({
               <button
                 type="button"
                 onClick={() => setEditing(false)}
-                className="min-h-[44px] px-4 rounded-xl bg-slate-100 text-slate-700 text-sm font-medium"
+                className="min-h-[44px] px-4 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 text-sm font-medium"
               >
-                বাতিল
+                {t('cancel')}
               </button>
               <button
                 type="submit"
                 disabled={saving}
                 className="min-h-[44px] px-5 rounded-xl bg-blue-600 text-white text-sm font-semibold hover:bg-blue-700 disabled:opacity-50"
               >
-                {saving ? 'সংরক্ষণ হচ্ছে...' : 'সংরক্ষণ করুন'}
+                {saving ? t('savingLabel') : t('saveChanges')}
               </button>
             </div>
           </form>
         </div>
       )}
 
-      {/* User's posts */}
-      <div className="space-y-4">
-        <h3 className="text-sm font-bold text-slate-700 px-1">পোস্টসমূহ</h3>
-        {userPosts.length === 0 ? (
-          <div className="bg-white rounded-2xl border border-slate-200/80 p-8 text-center text-sm text-slate-500">
-            এখনো কোনো পোস্ট প্রকাশিত হয়নি।
+      {/* Profile Locked Gate or User's Posts & Shorts */}
+      {isLockedFromViewer ? (
+        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-8 text-center space-y-2.5">
+          <div className="w-12 h-12 rounded-2xl bg-blue-50 dark:bg-blue-950 text-blue-600 dark:text-blue-400 flex items-center justify-center mx-auto">
+            <Lock className="w-6 h-6" />
           </div>
-        ) : (
-          userPosts.map((post) => (
-            <PostCard
-              key={post.id}
-              post={post}
-              authorProfile={usersMap[post.authorId]}
-              currentUser={currentUser}
-              isAdmin={isAdmin}
-              myReaction={myReactions[post.id] || null}
-              comments={commentsByPost[post.id] || []}
-              onOpenProfile={onOpenProfile}
-              onReact={onReact}
-              onEditPost={onEditPost}
-              onDeletePost={onDeletePost}
-              onLoadComments={onLoadComments}
-              onAddComment={onAddComment}
-              onEditComment={onEditComment}
-              onDeleteComment={onDeleteComment}
-              onReport={onReport}
-              onBlockUser={onBlockUser}
-              onShare={onShare}
-              onOpenCommunity={onOpenCommunity}
-              moderationRules={isMe ? moderationRules : undefined}
-              topFanIds={isMe ? topFanIds : undefined}
-            />
-          ))
-        )}
-      </div>
+          <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">
+            {t('profileLockedHeading', { name: profile.displayName })}
+          </h3>
+          <p className="text-xs text-slate-500 dark:text-slate-400 max-w-sm mx-auto">
+            {t('profileLockedDesc')}
+          </p>
+        </div>
+      ) : (
+        <div className="space-y-4">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-1.5 flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setActiveTab('posts')}
+              className={`flex-1 min-h-[42px] rounded-xl text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap ${
+                activeTab === 'posts'
+                  ? 'bg-blue-600 text-white'
+                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+              }`}
+            >
+              {t('profileTabPostsCount', { count: formatNumber(userPosts.length) })}
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('shorts')}
+              className={`flex-1 min-h-[42px] rounded-xl text-xs sm:text-sm font-semibold transition-colors flex items-center justify-center gap-1.5 whitespace-nowrap ${
+                activeTab === 'shorts'
+                  ? 'bg-blue-600 text-white'
+                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+              }`}
+            >
+              <Film className="w-4 h-4" />
+              <span>{t('profileTabShortsCount', { count: formatNumber(userShorts.length) })}</span>
+            </button>
+          </div>
+
+          {activeTab === 'posts' ? (
+            userPosts.length === 0 ? (
+              <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-8 text-center text-sm text-slate-500 dark:text-slate-400">
+                {t('profileNoPostsYet')}
+              </div>
+            ) : (
+              userPosts.map((post) => (
+                <PostCard
+                  key={post.id}
+                  post={post}
+                  authorProfile={usersMap[post.authorId]}
+                  usersMap={usersMap}
+                  currentUser={currentUser}
+                  isAdmin={isAdmin}
+                  myReaction={myReactions[post.id] || null}
+                  comments={commentsByPost[post.id] || []}
+                  onOpenProfile={onOpenProfile}
+                  onReact={onReact}
+                  onEditPost={onEditPost}
+                  onDeletePost={onDeletePost}
+                  onLoadComments={onLoadComments}
+                  onAddComment={onAddComment}
+                  onEditComment={onEditComment}
+                  onDeleteComment={onDeleteComment}
+                  onReport={onReport}
+                  onBlockUser={onBlockUser}
+                  onShare={onShare}
+                  onOpenLikesList={onOpenLikesList}
+                  onViewPost={onViewPost}
+                  onOpenCommunity={onOpenCommunity}
+                  moderationRules={isMe ? moderationRules : undefined}
+                  topFanIds={isMe ? topFanIds : undefined}
+                  hideReactionCounts={hideReactionCounts}
+                  sponsoredAd={sponsoredAd}
+                  onAdEvent={onAdEvent}
+                />
+              ))
+            )
+          ) : userShorts.length === 0 ? (
+            <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-8 text-center text-sm text-slate-500 dark:text-slate-400">
+              {t('profileNoShortsYet')}
+            </div>
+          ) : (
+            userShorts.map((short) => (
+              <FeedShortCard
+                key={short.id}
+                short={short}
+                authorProfile={usersMap[short.authorId]}
+                liked={Boolean(likedShortIds[short.id])}
+                canDelete={short.authorId === currentUser.uid || isAdmin}
+                onToggleLike={() => (onToggleShortLike ? onToggleShortLike(short) : Promise.resolve())}
+                onOpenComments={() =>
+                  onOpenShortComments ? onOpenShortComments(short) : Promise.resolve()
+                }
+                onShare={() => (onShareShort ? onShareShort(short) : Promise.resolve())}
+                onDelete={() => (onDeleteShort ? onDeleteShort(short) : Promise.resolve())}
+                onOpenProfile={onOpenProfile}
+                onOpenShortsTab={onOpenShortsTab}
+              />
+            ))
+          )}
+        </div>
+      )}
     </div>
   );
 }

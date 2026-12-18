@@ -39,8 +39,51 @@
         "isBlocked": {
           "type": "boolean"
         },
+        "isBanned": {
+          "type": "boolean"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "suspended", "banned"]
+        },
+        "suspendReason": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "role": {
+          "type": "string",
+          "enum": ["user", "moderator", "admin"]
+        },
         "isSample": {
           "type": "boolean"
+        },
+        "isVerified": {
+          "type": "boolean"
+        },
+        "monetizationStatus": {
+          "type": "string",
+          "enum": ["none", "pending", "approved", "rejected"]
+        },
+        "walletBalance": {
+          "type": "number"
+        },
+        "isProfileLocked": {
+          "type": "boolean"
+        },
+        "work": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "education": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "relationshipStatus": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "settings": {
+          "type": "object"
         },
         "createdAt": {
           "type": "string",
@@ -66,7 +109,7 @@
     },
     "UserPrivateInfo": {
       "title": "UserPrivateInfo",
-      "description": "Isolated PII document storing user email.",
+      "description": "Isolated PII document storing user email and private contact details.",
       "type": "object",
       "properties": {
         "uid": {
@@ -78,6 +121,22 @@
         "email": {
           "type": "string",
           "maxLength": 160
+        },
+        "contactEmail": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "birthday": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "country": {
+          "type": "string",
+          "maxLength": 80
         },
         "createdAt": {
           "type": "string",
@@ -187,6 +246,8 @@
         "linkType": { "type": "string", "enum": ["", "youtube", "video", "web"] },
         "isBranded": { "type": "boolean" },
         "brandPartnerName": { "type": "string", "maxLength": 80 },
+        "viewCount": { "type": "integer" },
+        "mentions": { "type": "array" },
         "isSample": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -419,7 +480,13 @@
             "reply",
             "announcement",
             "page_invite",
-            "support_reply"
+            "support_reply",
+            "mention",
+            "verification",
+            "monetization",
+            "withdrawal",
+            "wallet_adjustment",
+            "account_status"
           ]
         },
         "title": { "type": "string", "minLength": 1, "maxLength": 160 },
@@ -528,6 +595,10 @@
         "memberCount": { "type": "integer" },
         "admins": { "type": "array" },
         "editors": { "type": "array" },
+        "moderators": { "type": "array" },
+        "isVerified": { "type": "boolean" },
+        "monetizationStatus": { "type": "string", "enum": ["none", "pending", "approved", "rejected"] },
+        "walletBalance": { "type": "number" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -559,6 +630,8 @@
         "likeCount": { "type": "integer" },
         "commentCount": { "type": "integer" },
         "shareCount": { "type": "integer" },
+        "viewCount": { "type": "integer" },
+        "mentions": { "type": "array" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -831,6 +904,7 @@
         },
         "subject": { "type": "string", "minLength": 1, "maxLength": 140 },
         "message": { "type": "string", "minLength": 1, "maxLength": 1500 },
+        "screenshotUrl": { "type": "string", "maxLength": 220000 },
         "status": { "type": "string", "enum": ["open", "in_review", "resolved"] },
         "adminReply": { "type": "string", "maxLength": 1000 },
         "createdAt": { "type": "string", "format": "date-time" },
@@ -847,6 +921,196 @@
         "adminReply",
         "createdAt",
         "updatedAt"
+      ]
+    },
+    "MonetizationConfig": {
+      "title": "MonetizationConfig",
+      "description": "Admin-managed monetization eligibility thresholds and revenue share settings.",
+      "type": "object",
+      "properties": {
+        "requiredFollowers": { "type": "integer" },
+        "requiredViews": { "type": "integer" },
+        "requiredPosts": { "type": "integer" },
+        "adRevenuePerEvent": { "type": "number" },
+        "creatorSharePercent": { "type": "integer" },
+        "minWithdrawalAmount": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "requiredFollowers",
+        "requiredViews",
+        "requiredPosts",
+        "adRevenuePerEvent",
+        "creatorSharePercent",
+        "minWithdrawalAmount",
+        "updatedAt"
+      ]
+    },
+    "MonetizationApplication": {
+      "title": "MonetizationApplication",
+      "description": "Creator or Page application for 50/50 Monetization Program.",
+      "type": "object",
+      "properties": {
+        "applicantId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "applicantName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "applicantPhoto": { "type": "string", "maxLength": 220000 },
+        "targetType": { "type": "string", "enum": ["profile", "page"] },
+        "targetId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "targetName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "followersCount": { "type": "integer" },
+        "viewsCount": { "type": "integer" },
+        "postsCount": { "type": "integer" },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "adminNote": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "applicantId",
+        "applicantName",
+        "applicantPhoto",
+        "targetType",
+        "targetId",
+        "targetName",
+        "followersCount",
+        "viewsCount",
+        "postsCount",
+        "status",
+        "adminNote",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "WithdrawalRequest": {
+      "title": "WithdrawalRequest",
+      "description": "Creator earnings withdrawal payout request.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "userName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "userPhoto": { "type": "string", "maxLength": 220000 },
+        "targetType": { "type": "string", "enum": ["profile", "page"] },
+        "targetId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "amount": { "type": "number" },
+        "method": { "type": "string", "enum": ["bkash", "nagad", "rocket", "upay", "bank"] },
+        "accountNumber": { "type": "string", "minLength": 4, "maxLength": 80 },
+        "accountDetails": { "type": "string", "maxLength": 250 },
+        "status": { "type": "string", "enum": ["pending", "approved", "paid", "rejected"] },
+        "adminNote": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId",
+        "userName",
+        "userPhoto",
+        "targetType",
+        "targetId",
+        "amount",
+        "method",
+        "accountNumber",
+        "accountDetails",
+        "status",
+        "adminNote",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "VerificationRequest": {
+      "title": "VerificationRequest",
+      "description": "Blue Badge identity verification application for user or page.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "userName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "userPhoto": { "type": "string", "maxLength": 220000 },
+        "targetType": { "type": "string", "enum": ["profile", "page"] },
+        "targetId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "targetName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "identityType": { "type": "string", "enum": ["nid", "passport", "driving_license", "identity_card"] },
+        "fullName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "documentNumber": { "type": "string", "minLength": 3, "maxLength": 80 },
+        "documentImageUrl": { "type": "string", "minLength": 5, "maxLength": 220000 },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "adminNote": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId",
+        "userName",
+        "userPhoto",
+        "targetType",
+        "targetId",
+        "targetName",
+        "identityType",
+        "fullName",
+        "documentNumber",
+        "documentImageUrl",
+        "status",
+        "adminNote",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AdminRevenueEntry": {
+      "title": "AdminRevenueEntry",
+      "description": "50/50 split ad revenue ledger entry.",
+      "type": "object",
+      "properties": {
+        "creatorId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "creatorName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "targetType": { "type": "string", "enum": ["profile", "page"] },
+        "targetId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "contentType": { "type": "string", "enum": ["post", "short"] },
+        "contentId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "adId": { "type": "string", "maxLength": 128 },
+        "totalAmount": { "type": "number" },
+        "creatorShare": { "type": "number" },
+        "adminShare": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "creatorId",
+        "creatorName",
+        "targetType",
+        "targetId",
+        "contentType",
+        "contentId",
+        "adId",
+        "totalAmount",
+        "creatorShare",
+        "adminShare",
+        "createdAt"
+      ]
+    },
+    "WalletAdjustment": {
+      "title": "WalletAdjustment",
+      "description": "Audit ledger for admin manual credit/debit wallet balance adjustments.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "userName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "adminId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "adminName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "type": { "type": "string", "enum": ["credit", "debit"] },
+        "amount": { "type": "number" },
+        "previousBalance": { "type": "number" },
+        "newBalance": { "type": "number" },
+        "reason": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId",
+        "userName",
+        "adminId",
+        "adminName",
+        "type",
+        "amount",
+        "previousBalance",
+        "newBalance",
+        "reason",
+        "createdAt"
       ]
     }
   },
@@ -958,6 +1222,26 @@
     "/supportTickets/{ticketId}": {
       "schema": { "$ref": "#/entities/SupportTicket" },
       "description": "Creator support tickets and Admin replies."
+    },
+    "/monetizationApplications/{appId}": {
+      "schema": { "$ref": "#/entities/MonetizationApplication" },
+      "description": "Creator and Page applications for the 50/50 Monetization Program."
+    },
+    "/withdrawalRequests/{reqId}": {
+      "schema": { "$ref": "#/entities/WithdrawalRequest" },
+      "description": "Creator earnings withdrawal payout requests."
+    },
+    "/verificationRequests/{reqId}": {
+      "schema": { "$ref": "#/entities/VerificationRequest" },
+      "description": "Blue Badge verification requests."
+    },
+    "/adminRevenue/{entryId}": {
+      "schema": { "$ref": "#/entities/AdminRevenueEntry" },
+      "description": "50/50 platform vs creator ad revenue split ledger."
+    },
+    "/walletAdjustments/{adjustmentId}": {
+      "schema": { "$ref": "#/entities/WalletAdjustment" },
+      "description": "Admin manual wallet balance adjustment audit log."
     }
   }
 }

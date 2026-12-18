@@ -5,9 +5,11 @@ import {
   Check,
   CornerDownRight,
   ExternalLink,
+  Eye,
   Flag,
   Globe,
   Handshake,
+  Megaphone,
   MessageCircle,
   MoreHorizontal,
   Pencil,
@@ -20,6 +22,7 @@ import {
   X,
 } from 'lucide-react';
 import {
+  AdCampaign,
   CommentItem,
   LIMITS,
   ModerationRuleSettings,
@@ -29,19 +32,21 @@ import {
 } from '../types/social';
 import {
   detectLinkInfo,
-  formatBanglaTime,
+  parseMentionSegments,
   REACTION_CONFIG,
   REACTION_ORDER,
-  toBanglaDigits,
   toSafeHttpUrl,
 } from '../lib/bangla';
-import { UserAvatar } from './Avatar';
+import { useLanguage } from '../lib/i18n';
+import { UserAvatar, VerifiedBadge } from './Avatar';
 
 interface PostCardProps {
   post: Post;
   authorProfile?: UserProfile;
+  usersMap?: Record<string, UserProfile>;
   currentUser: UserProfile;
   isAdmin: boolean;
+  canModerate?: boolean;
   myReaction: ReactionType | null;
   comments: CommentItem[];
   onOpenProfile: (uid: string) => void;
@@ -61,17 +66,24 @@ interface PostCardProps {
   }) => void;
   onBlockUser: (targetUid: string, targetName: string) => Promise<void>;
   onShare: (post: Post) => void;
+  onOpenLikesList?: (post: Post) => void;
+  onViewPost?: (post: Post) => void;
   onOpenCommunity?: (communityId: string, communityType?: 'page' | 'group') => void;
   highlighted?: boolean;
   moderationRules?: ModerationRuleSettings;
   topFanIds?: string[];
+  hideReactionCounts?: boolean;
+  sponsoredAd?: AdCampaign | null;
+  onAdEvent?: (ad: AdCampaign, post: Post) => void;
 }
 
 export function PostCard({
   post,
   authorProfile,
+  usersMap,
   currentUser,
   isAdmin,
+  canModerate = false,
   myReaction,
   comments,
   onOpenProfile,
@@ -85,11 +97,25 @@ export function PostCard({
   onReport,
   onBlockUser,
   onShare,
+  onOpenLikesList,
+  onViewPost,
   onOpenCommunity,
   highlighted = false,
   moderationRules,
   topFanIds = [],
+  hideReactionCounts = false,
+  sponsoredAd = null,
+  onAdEvent,
 }: PostCardProps) {
+  const { t, formatNumber, formatTime, language } = useLanguage();
+  const isBn = language === 'bn';
+  const reactionLabelMap: Record<ReactionType, string> = {
+    like: t('reactionLike'),
+    love: t('reactionLove'),
+    haha: t('reactionHaha'),
+    wow: t('reactionWow'),
+    sad: t('reactionSad'),
+  };
   const [menuOpen, setMenuOpen] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [commentsOpen, setCommentsOpen] = useState(false);
@@ -104,13 +130,18 @@ export function PostCard({
   const [showModeratedComments, setShowModeratedComments] = useState(false);
   const [busy, setBusy] = useState(false);
 
-  const authorName = authorProfile?.displayName || post.authorName;
-  const authorPhoto = authorProfile?.photoUrl || post.authorPhoto;
+  const resolvedAuthor = authorProfile || usersMap?.[post.authorId];
+  const authorName = resolvedAuthor?.displayName || post.authorName;
+  const authorPhoto = resolvedAuthor?.photoUrl || post.authorPhoto;
   const isOwner = post.authorId === currentUser.uid;
-  const canDelete = isOwner || isAdmin;
+  const canDelete = isOwner || isAdmin || canModerate;
 
   const totalReactions =
     post.likeCount + post.loveCount + post.hahaCount + post.wowCount + post.sadCount;
+
+  useEffect(() => {
+    onViewPost?.(post);
+  }, [post.id]);
 
   const activeReactionTypes = REACTION_ORDER.filter((type) => {
     const map: Record<ReactionType, number> = {
@@ -216,12 +247,17 @@ export function PostCard({
   const linkMeta = post.linkUrl ? detectLinkInfo(post.linkUrl) : null;
   const safeExternalUrl = linkMeta?.safeUrl || (post.linkUrl ? toSafeHttpUrl(post.linkUrl) : '');
   const shareCount = Number(post.shareCount || 0);
+  const viewCount = Number(post.viewCount || 0);
+  const isMonetizedCreator = resolvedAuthor?.monetizationStatus === 'approved';
+  const textSegments = parseMentionSegments(post.text);
 
   return (
     <article
       id={`post-${post.id}`}
-      className={`bg-white rounded-2xl border p-4 sm:p-5 space-y-3.5 transition-shadow ${
-        highlighted ? 'border-blue-500 ring-2 ring-blue-500/20' : 'border-slate-200/80'
+      className={`bg-white dark:bg-slate-900 rounded-2xl border p-4 sm:p-5 space-y-3.5 transition-shadow ${
+        highlighted
+          ? 'border-blue-500 ring-2 ring-blue-500/20'
+          : 'border-slate-200/80 dark:border-slate-800'
       }`}
     >
       {/* Header */}
@@ -239,14 +275,15 @@ export function PostCard({
               <button
                 type="button"
                 onClick={() => onOpenProfile(post.authorId)}
-                className="text-sm font-semibold text-slate-900 hover:text-blue-700 transition-colors truncate block text-left"
+                className="text-sm font-semibold text-slate-900 dark:text-slate-100 hover:text-blue-700 dark:hover:text-blue-400 transition-colors truncate block text-left"
               >
                 {authorName}
               </button>
+              {resolvedAuthor?.isVerified && <VerifiedBadge size="xs" />}
               {post.sharedPost && (
-                <span className="text-xs text-slate-500 inline-flex items-center gap-1">
+                <span className="text-xs text-slate-500 dark:text-slate-400 inline-flex items-center gap-1">
                   <Repeat2 className="w-3.5 h-3.5 text-blue-600" />
-                  <span>একটি পোস্ট শেয়ার করেছেন</span>
+                  <span>{t('share')}</span>
                 </span>
               )}
             </div>
@@ -255,7 +292,7 @@ export function PostCard({
                 to={`/post/${post.id}`}
                 className="hover:text-blue-700 hover:underline transition-colors"
               >
-                {formatBanglaTime(post.createdAtMs)}
+                {formatTime(post.createdAtMs)}
               </Link>
               {authorProfile?.city && (
                 <>
@@ -288,7 +325,7 @@ export function PostCard({
                   <span className="inline-flex items-center gap-1 font-semibold text-indigo-700">
                     <Handshake className="w-3 h-3" />
                     <span>
-                      পেইড পার্টনারশিপ
+                      {t('brandedContentLabel')}
                       {post.brandPartnerName ? ` (${post.brandPartnerName})` : ''}
                     </span>
                   </span>
@@ -302,21 +339,21 @@ export function PostCard({
           <button
             type="button"
             onClick={() => setMenuOpen((prev) => !prev)}
-            aria-label="পোস্টের অপশন"
+            aria-label={t('navMenu')}
             className="min-w-[44px] min-h-[44px] rounded-xl text-slate-500 hover:bg-slate-100 hover:text-slate-800 flex items-center justify-center transition-colors"
           >
             <MoreHorizontal className="w-5 h-5" />
           </button>
 
           {menuOpen && (
-            <div className="absolute right-0 top-11 z-20 w-48 bg-white rounded-2xl border border-slate-200 shadow-lg py-1.5">
+            <div className="absolute right-0 top-11 z-20 w-48 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-lg py-1.5">
               <Link
                 to={`/post/${post.id}`}
                 onClick={() => setMenuOpen(false)}
-                className="w-full px-3.5 py-2.5 text-left text-sm text-slate-700 hover:bg-slate-50 flex items-center gap-2.5"
+                className="w-full px-3.5 py-2.5 text-left text-sm text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2.5"
               >
                 <ExternalLink className="w-4 h-4 text-blue-600" />
-                <span>পোস্ট বিস্তারিত দেখুন</span>
+                <span>{t('viewDetailsBtn')}</span>
               </Link>
               {isOwner && (
                 <button
@@ -325,10 +362,10 @@ export function PostCard({
                     setEditingPost(true);
                     setMenuOpen(false);
                   }}
-                  className="w-full px-3.5 py-2.5 text-left text-sm text-slate-700 hover:bg-slate-50 flex items-center gap-2.5"
+                  className="w-full px-3.5 py-2.5 text-left text-sm text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2.5"
                 >
                   <Pencil className="w-4 h-4 text-blue-600" />
-                  <span>পোস্ট সম্পাদনা</span>
+                  <span>{t('editPostBtn')}</span>
                 </button>
               )}
               {canDelete && (
@@ -338,10 +375,10 @@ export function PostCard({
                     setMenuOpen(false);
                     onDeletePost(post);
                   }}
-                  className="w-full px-3.5 py-2.5 text-left text-sm text-rose-600 hover:bg-rose-50 flex items-center gap-2.5"
+                  className="w-full px-3.5 py-2.5 text-left text-sm text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/30 flex items-center gap-2.5"
                 >
                   <Trash2 className="w-4 h-4" />
-                  <span>পোস্ট মুছুন</span>
+                  <span>{t('deletePostBtn')}</span>
                 </button>
               )}
               {!isOwner && (
@@ -355,13 +392,13 @@ export function PostCard({
                         targetId: post.id,
                         postId: post.id,
                         targetAuthorId: post.authorId,
-                        targetPreview: post.text.slice(0, 120) || 'ছবি পোস্ট',
+                        targetPreview: post.text.slice(0, 120) || t('composeAddPhoto'),
                       });
                     }}
-                    className="w-full px-3.5 py-2.5 text-left text-sm text-slate-700 hover:bg-slate-50 flex items-center gap-2.5"
+                    className="w-full px-3.5 py-2.5 text-left text-sm text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2.5"
                   >
                     <Flag className="w-4 h-4 text-amber-600" />
-                    <span>রিপোর্ট করুন</span>
+                    <span>{t('reportPostBtn')}</span>
                   </button>
                   <button
                     type="button"
@@ -369,10 +406,10 @@ export function PostCard({
                       setMenuOpen(false);
                       onBlockUser(post.authorId, authorName);
                     }}
-                    className="w-full px-3.5 py-2.5 text-left text-sm text-rose-600 hover:bg-rose-50 flex items-center gap-2.5"
+                    className="w-full px-3.5 py-2.5 text-left text-sm text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/30 flex items-center gap-2.5"
                   >
                     <Ban className="w-4 h-4" />
-                    <span>ব্যবহারকারীকে ব্লক করুন</span>
+                    <span>{t('profileBlockUser')}</span>
                   </button>
                 </>
               )}
@@ -389,7 +426,7 @@ export function PostCard({
             onChange={(e) => setEditPostText(e.target.value)}
             maxLength={LIMITS.POST_TEXT_MAX}
             rows={3}
-            className="w-full rounded-xl border border-blue-300 bg-slate-50 px-3.5 py-2.5 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+            className="w-full rounded-xl border border-blue-300 dark:border-blue-700 bg-slate-50 dark:bg-slate-800 px-3.5 py-2.5 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500/30"
           />
           <div className="flex items-center justify-end gap-2">
             <button
@@ -398,10 +435,10 @@ export function PostCard({
                 setEditingPost(false);
                 setEditPostText(post.text);
               }}
-              className="min-h-[40px] px-3.5 rounded-xl bg-slate-100 text-slate-700 text-xs font-medium hover:bg-slate-200 flex items-center gap-1.5"
+              className="min-h-[40px] px-3.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-medium hover:bg-slate-200 dark:hover:bg-slate-700 flex items-center gap-1.5"
             >
               <X className="w-3.5 h-3.5" />
-              <span>বাতিল</span>
+              <span>{t('cancel')}</span>
             </button>
             <button
               type="button"
@@ -410,24 +447,37 @@ export function PostCard({
               className="min-h-[40px] px-4 rounded-xl bg-blue-600 text-white text-xs font-semibold hover:bg-blue-700 flex items-center gap-1.5"
             >
               <Check className="w-3.5 h-3.5" />
-              <span>সংরক্ষণ করুন</span>
+              <span>{t('saveChanges')}</span>
             </button>
           </div>
         </div>
       ) : (
         post.text && (
-          <p className="text-[15px] text-slate-800 leading-relaxed whitespace-pre-line">
-            {post.text}
+          <p className="text-[15px] text-slate-800 dark:text-slate-200 leading-relaxed whitespace-pre-line">
+            {textSegments.map((seg, idx) =>
+              seg.type === 'mention' ? (
+                <button
+                  key={`${seg.userId}_${idx}`}
+                  type="button"
+                  onClick={() => onOpenProfile(seg.userId)}
+                  className="font-semibold text-blue-600 dark:text-blue-400 hover:underline inline"
+                >
+                  @{seg.displayName}
+                </button>
+              ) : (
+                <React.Fragment key={idx}>{seg.text}</React.Fragment>
+              ),
+            )}
           </p>
         )
       )}
 
       {/* Optional Photo */}
       {post.photoUrl && !imgFailed && (
-        <div className="rounded-xl overflow-hidden bg-slate-100 border border-slate-200/60">
+        <div className="rounded-xl overflow-hidden bg-slate-100 dark:bg-slate-800 border border-slate-200/60 dark:border-slate-700">
           <img
             src={post.photoUrl}
-            alt={`${authorName}-এর পোস্টের ছবি`}
+            alt={isBn ? `${authorName}-এর পোস্টের ছবি` : `${authorName}'s post photo`}
             referrerPolicy="no-referrer"
             onError={() => setImgFailed(true)}
             className="w-full max-h-[420px] object-cover"
@@ -438,17 +488,17 @@ export function PostCard({
       {/* Optional Link / YouTube / Direct Video Embed */}
       {safeExternalUrl && (
         linkMeta?.linkType === 'youtube' && linkMeta.youtubeId ? (
-          <div className="rounded-xl overflow-hidden border border-slate-200 bg-black aspect-video">
+          <div className="rounded-xl overflow-hidden border border-slate-200 dark:border-slate-700 bg-black aspect-video">
             <iframe
               src={`https://www.youtube.com/embed/${linkMeta.youtubeId}`}
-              title={`${authorName}-এর শেয়ার করা YouTube ভিডিও`}
+              title={isBn ? `${authorName}-এর শেয়ার করা YouTube ভিডিও` : `${authorName}'s shared YouTube video`}
               className="w-full h-full"
               allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
               allowFullScreen
             />
           </div>
         ) : linkMeta?.linkType === 'video' ? (
-          <div className="rounded-xl overflow-hidden border border-slate-200 bg-black">
+          <div className="rounded-xl overflow-hidden border border-slate-200 dark:border-slate-700 bg-black">
             <video
               src={safeExternalUrl}
               controls
@@ -462,18 +512,18 @@ export function PostCard({
             href={safeExternalUrl}
             target="_blank"
             rel="noopener noreferrer"
-            className="block rounded-xl border border-slate-200 bg-slate-50/70 hover:bg-blue-50/50 hover:border-blue-200 p-3.5 transition-colors"
+            className="block rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/70 hover:bg-blue-50/50 dark:hover:bg-slate-800 hover:border-blue-200 dark:hover:border-blue-800 p-3.5 transition-colors"
           >
             <div className="flex items-center justify-between gap-3">
               <div className="flex items-center gap-3 min-w-0">
-                <div className="w-10 h-10 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center shrink-0">
+                <div className="w-10 h-10 rounded-xl bg-blue-50 dark:bg-blue-950/50 text-blue-600 dark:text-blue-400 flex items-center justify-center shrink-0">
                   <Globe className="w-5 h-5" />
                 </div>
                 <div className="min-w-0">
-                  <p className="text-xs font-bold text-blue-700 uppercase tracking-wide truncate">
-                    {linkMeta?.domain || 'ওয়েব লিঙ্ক'}
+                  <p className="text-xs font-bold text-blue-700 dark:text-blue-400 uppercase tracking-wide truncate">
+                    {linkMeta?.domain || (isBn ? 'ওয়েব লিঙ্ক' : 'Web Link')}
                   </p>
-                  <p className="text-xs text-slate-600 truncate mt-0.5">{safeExternalUrl}</p>
+                  <p className="text-xs text-slate-600 dark:text-slate-300 truncate mt-0.5">{safeExternalUrl}</p>
                 </div>
               </div>
               <ExternalLink className="w-4 h-4 text-slate-400 shrink-0" />
@@ -484,21 +534,21 @@ export function PostCard({
 
       {/* Optional Reposted / Shared Post Quote */}
       {post.sharedPost && (
-        <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-2">
-          <div className="flex items-center gap-1.5 text-xs font-bold text-slate-900">
-            <Repeat2 className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+        <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/70 p-3.5 space-y-2">
+          <div className="flex items-center gap-1.5 text-xs font-bold text-slate-900 dark:text-slate-100">
+            <Repeat2 className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
             <span>{post.sharedPost.originalAuthor}</span>
           </div>
           {post.sharedPost.originalContent && (
-            <p className="text-sm text-slate-700 leading-relaxed whitespace-pre-line">
+            <p className="text-sm text-slate-700 dark:text-slate-300 leading-relaxed whitespace-pre-line">
               {post.sharedPost.originalContent}
             </p>
           )}
           {post.sharedPost.originalPhotoUrl && (
-            <div className="rounded-lg overflow-hidden border border-slate-200/70 bg-slate-100">
+            <div className="rounded-lg overflow-hidden border border-slate-200/70 dark:border-slate-700 bg-slate-100 dark:bg-slate-800">
               <img
                 src={post.sharedPost.originalPhotoUrl}
-                alt={`${post.sharedPost.originalAuthor}-এর মূল পোস্টের ছবি`}
+                alt={isBn ? `${post.sharedPost.originalAuthor}-এর মূল পোস্টের ছবি` : `${post.sharedPost.originalAuthor}'s original post photo`}
                 referrerPolicy="no-referrer"
                 className="w-full max-h-72 object-cover"
               />
@@ -508,41 +558,77 @@ export function PostCard({
       )}
 
       {/* Counts strip (unboxed zero-pill metadata) */}
-      {(totalReactions > 0 || post.commentCount > 0 || shareCount > 0) && (
-        <div className="flex items-center justify-between gap-2 text-xs text-slate-500 pt-1 tabular-nums">
+      {(totalReactions > 0 || post.commentCount > 0 || shareCount > 0 || viewCount > 0) && (
+        <div className="flex items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400 pt-1 tabular-nums">
           <div className="flex items-center gap-1.5">
-            {activeReactionTypes.length > 0 && (
-              <span className="flex items-center -space-x-0.5">
-                {activeReactionTypes.slice(0, 3).map((t) => (
-                  <span key={t} className="text-sm leading-none">
-                    {REACTION_CONFIG[t].emoji}
+            {!hideReactionCounts && totalReactions > 0 && (
+              <button
+                type="button"
+                onClick={() => onOpenLikesList?.(post)}
+                className="flex items-center gap-1.5 hover:text-blue-700 dark:hover:text-blue-400 hover:underline transition-colors"
+              >
+                {activeReactionTypes.length > 0 && (
+                  <span className="flex items-center -space-x-0.5">
+                    {activeReactionTypes.slice(0, 3).map((rType) => (
+                      <span key={rType} className="text-sm leading-none">
+                        {REACTION_CONFIG[rType].emoji}
+                      </span>
+                    ))}
                   </span>
-                ))}
-              </span>
+                )}
+                <span>{formatNumber(totalReactions)}</span>
+              </button>
             )}
-            <span>
-              {totalReactions > 0 ? `${toBanglaDigits(totalReactions)}টি প্রতিক্রিয়া` : ''}
-            </span>
           </div>
           <div className="flex items-center gap-3">
+            {viewCount > 0 && (
+              <span className="inline-flex items-center gap-1">
+                <Eye className="w-3.5 h-3.5 text-slate-400" />
+                <span>{formatNumber(viewCount)} {t('viewCountLabel')}</span>
+              </span>
+            )}
             {post.commentCount > 0 && (
               <button
                 type="button"
                 onClick={toggleComments}
-                className="hover:text-blue-700 transition-colors"
+                className="hover:text-blue-700 dark:hover:text-blue-400 transition-colors"
               >
-                {toBanglaDigits(post.commentCount)}টি মন্তব্য
+                {formatNumber(post.commentCount)} {t('comment')}
               </button>
             )}
-            {shareCount > 0 && (
-              <span>{toBanglaDigits(shareCount)}টি শেয়ার</span>
-            )}
+            {shareCount > 0 && <span>{formatNumber(shareCount)} {t('share')}</span>}
           </div>
         </div>
       )}
 
+      {/* Monetization Sponsored In-Content Ad (50/50 Revenue Share) */}
+      {isMonetizedCreator && sponsoredAd && (
+        <div className="rounded-xl border border-blue-100 dark:border-blue-900/50 bg-blue-50/50 dark:bg-blue-950/25 p-3 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-8 h-8 rounded-lg bg-blue-600 text-white flex items-center justify-center shrink-0">
+              <Megaphone className="w-4 h-4" />
+            </div>
+            <div className="min-w-0">
+              <p className="text-[11px] font-semibold text-blue-700 dark:text-blue-400">
+                {t('sponsoredLabel')} · {t('monetizationTab')}
+              </p>
+              <p className="text-xs font-bold text-slate-900 dark:text-slate-100 truncate">
+                {sponsoredAd.title}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => onAdEvent?.(sponsoredAd, post)}
+            className="min-h-[36px] px-3 rounded-lg bg-blue-600 text-white text-xs font-semibold hover:bg-blue-700 shrink-0 whitespace-nowrap"
+          >
+            {sponsoredAd.ctaLabel || t('viewDetailsBtn')}
+          </button>
+        </div>
+      )}
+
       {/* Action Bar */}
-      <div className="relative pt-1.5 border-t border-slate-100 flex items-center gap-1 sm:gap-2">
+      <div className="relative pt-1.5 border-t border-slate-100 dark:border-slate-800 flex items-center gap-1 sm:gap-2">
         <div className="relative flex-1">
           <button
             type="button"
@@ -551,24 +637,24 @@ export function PostCard({
             className={`w-full min-h-[44px] rounded-xl text-xs sm:text-sm font-medium flex items-center justify-center gap-1.5 sm:gap-2 transition-colors whitespace-nowrap ${
               currentReactMeta
                 ? `${currentReactMeta.bgTint} ${currentReactMeta.textColor}`
-                : 'text-slate-600 hover:bg-slate-100'
+                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
             }`}
           >
-            {currentReactMeta ? (
+            {currentReactMeta && myReaction ? (
               <>
                 <span className="text-base leading-none">{currentReactMeta.emoji}</span>
-                <span>{currentReactMeta.label}</span>
+                <span>{reactionLabelMap[myReaction]}</span>
               </>
             ) : (
               <>
                 <ThumbsUp className="w-4 h-4" />
-                <span>প্রতিক্রিয়া</span>
+                <span>{t('like')}</span>
               </>
             )}
           </button>
 
           {pickerOpen && (
-            <div className="absolute left-0 bottom-12 z-20 bg-white rounded-2xl border border-slate-200 shadow-lg p-1.5 flex items-center gap-1">
+            <div className="absolute left-0 bottom-12 z-20 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-lg p-1.5 flex items-center gap-1">
               {REACTION_ORDER.map((rType) => {
                 const cfg = REACTION_CONFIG[rType];
                 const selected = myReaction === rType;
@@ -581,12 +667,12 @@ export function PostCard({
                       await onReact(post, rType);
                     }}
                     className={`min-h-[44px] px-2.5 rounded-xl flex flex-col items-center justify-center gap-0.5 transition-transform hover:scale-105 ${
-                      selected ? 'bg-blue-50 ring-1 ring-blue-300' : 'hover:bg-slate-100'
+                      selected ? 'bg-blue-50 ring-1 ring-blue-300' : 'hover:bg-slate-100 dark:hover:bg-slate-800'
                     }`}
                   >
                     <span className="text-lg leading-none">{cfg.emoji}</span>
-                    <span className="text-[11px] font-medium text-slate-700 whitespace-nowrap">
-                      {cfg.label}
+                    <span className="text-[11px] font-medium text-slate-700 dark:text-slate-200 whitespace-nowrap">
+                      {reactionLabelMap[rType]}
                     </span>
                   </button>
                 );
@@ -598,46 +684,48 @@ export function PostCard({
         <button
           type="button"
           onClick={toggleComments}
-          className="flex-1 min-h-[44px] rounded-xl text-xs sm:text-sm font-medium text-slate-600 hover:bg-slate-100 flex items-center justify-center gap-1.5 sm:gap-2 transition-colors whitespace-nowrap"
+          className="flex-1 min-h-[44px] rounded-xl text-xs sm:text-sm font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center gap-1.5 sm:gap-2 transition-colors whitespace-nowrap"
         >
           <MessageCircle className="w-4 h-4" />
-          <span>মন্তব্য</span>
+          <span>{t('comment')}</span>
         </button>
 
         <button
           type="button"
           onClick={() => onShare(post)}
-          className="flex-1 min-h-[44px] rounded-xl text-xs sm:text-sm font-medium text-slate-600 hover:bg-slate-100 flex items-center justify-center gap-1.5 sm:gap-2 transition-colors whitespace-nowrap"
+          className="flex-1 min-h-[44px] rounded-xl text-xs sm:text-sm font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center gap-1.5 sm:gap-2 transition-colors whitespace-nowrap"
         >
           <Share2 className="w-4 h-4" />
-          <span>শেয়ার করুন</span>
+          <span>{t('share')}</span>
         </button>
       </div>
 
       {/* Comments & Replies */}
       {commentsOpen && (
-        <div className="pt-3 border-t border-slate-100 space-y-3">
+        <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-3">
           {hiddenModeratedCount > 0 && (
-            <div className="rounded-xl bg-amber-50 border border-amber-200 px-3 py-2 flex items-center justify-between gap-2 text-xs text-amber-800">
+            <div className="rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 px-3 py-2 flex items-center justify-between gap-2 text-xs text-amber-800 dark:text-amber-300">
               <span className="inline-flex items-center gap-1.5">
                 <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
                 <span>
-                  মডারেশন অ্যাসিস্ট দ্বারা {toBanglaDigits(hiddenModeratedCount)}টি মন্তব্য লুকানো হয়েছে
+                  {isBn
+                    ? `${formatNumber(hiddenModeratedCount)}টি কমেন্ট মডারেশনের কারণে লুকানো আছে`
+                    : `${formatNumber(hiddenModeratedCount)} comment(s) hidden by moderation`}
                 </span>
               </span>
               <button
                 type="button"
                 onClick={() => setShowModeratedComments((prev) => !prev)}
-                className="font-semibold text-blue-700 hover:underline shrink-0"
+                className="font-semibold text-blue-700 dark:text-blue-400 hover:underline shrink-0"
               >
-                {showModeratedComments ? 'আবার লুকান' : 'দেখুন'}
+                {showModeratedComments ? t('close') : t('viewDetailsBtn')}
               </button>
             </div>
           )}
           {loadingComments ? (
-            <p className="text-xs text-slate-500">মন্তব্য লোড হচ্ছে...</p>
+            <p className="text-xs text-slate-500 dark:text-slate-400">{t('loading')}</p>
           ) : topLevelComments.length === 0 ? (
-            <p className="text-xs text-slate-500">এখনো কোনো মন্তব্য নেই। প্রথম মন্তব্যটি করুন!</p>
+            <p className="text-xs text-slate-500 dark:text-slate-400">{t('noCommentsYet')}</p>
           ) : (
             <div className="space-y-3">
               {topLevelComments.map((comment) => {
@@ -660,25 +748,28 @@ export function PostCard({
                           size="xs"
                         />
                       </button>
-                      <div className="flex-1 min-w-0 bg-slate-50 rounded-2xl px-3.5 py-2.5">
+                      <div className="flex-1 min-w-0 bg-slate-50 dark:bg-slate-800 rounded-2xl px-3.5 py-2.5">
                         <div className="flex items-center justify-between gap-2">
                           <div className="flex items-center gap-1.5 min-w-0">
                             <button
                               type="button"
                               onClick={() => onOpenProfile(comment.authorId)}
-                              className="text-xs font-semibold text-slate-900 hover:text-blue-700 truncate"
+                              className="text-xs font-semibold text-slate-900 dark:text-slate-100 hover:text-blue-700 dark:hover:text-blue-400 truncate"
                             >
                               {comment.authorName}
                             </button>
+                            {usersMap?.[comment.authorId]?.isVerified && (
+                              <VerifiedBadge size="xs" />
+                            )}
                             {isTopFan && (
-                              <span className="inline-flex items-center gap-0.5 text-[10px] font-bold text-amber-700 shrink-0">
+                              <span className="inline-flex items-center gap-0.5 text-[10px] font-bold text-amber-700 dark:text-amber-400 shrink-0">
                                 <Sparkles className="w-3 h-3" />
-                                টপ ফ্যান
+                                {isBn ? 'টপ ফ্যান' : 'Top Fan'}
                               </span>
                             )}
                           </div>
                           <span className="text-[11px] text-slate-400 shrink-0">
-                            {formatBanglaTime(comment.createdAtMs)}
+                            {formatTime(comment.createdAtMs)}
                           </span>
                         </div>
 
@@ -689,7 +780,7 @@ export function PostCard({
                               value={editCommentText}
                               onChange={(e) => setEditCommentText(e.target.value)}
                               maxLength={LIMITS.COMMENT_TEXT_MAX}
-                              className="w-full rounded-lg border border-blue-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
+                              className="w-full rounded-lg border border-blue-300 dark:border-blue-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs text-slate-900 dark:text-slate-100"
                             />
                             <div className="flex items-center gap-2">
                               <button
@@ -697,19 +788,19 @@ export function PostCard({
                                 onClick={() => handleSaveCommentEdit(comment.id)}
                                 className="text-xs font-semibold text-blue-600 hover:underline"
                               >
-                                সংরক্ষণ
+                                {t('save')}
                               </button>
                               <button
                                 type="button"
                                 onClick={() => setEditingCommentId(null)}
                                 className="text-xs text-slate-500 hover:underline"
                               >
-                                বাতিল
+                                {t('cancel')}
                               </button>
                             </div>
                           </div>
                         ) : (
-                          <p className="text-sm text-slate-700 mt-1 leading-relaxed break-words">
+                          <p className="text-sm text-slate-700 dark:text-slate-200 mt-1 leading-relaxed break-words">
                             {comment.text}
                           </p>
                         )}
@@ -721,7 +812,7 @@ export function PostCard({
                               onClick={() => setReplyTo(comment)}
                               className="hover:text-blue-700"
                             >
-                              উত্তর দিন
+                              {t('replyBtn')}
                             </button>
                           )}
                           {canEditC && (
@@ -733,7 +824,7 @@ export function PostCard({
                               }}
                               className="hover:text-blue-700"
                             >
-                              সম্পাদনা
+                              {t('edit')}
                             </button>
                           )}
                           {canDeleteC && (
@@ -742,7 +833,7 @@ export function PostCard({
                               onClick={() => onDeleteComment(post, comment)}
                               className="hover:text-rose-600"
                             >
-                              মুছুন
+                              {t('delete')}
                             </button>
                           )}
                           {!canEditC && (
@@ -759,7 +850,7 @@ export function PostCard({
                               }
                               className="hover:text-amber-600"
                             >
-                              রিপোর্ট
+                              {t('reportPostBtn')}
                             </button>
                           )}
                         </div>
@@ -786,17 +877,22 @@ export function PostCard({
                                   size="xs"
                                 />
                               </button>
-                              <div className="flex-1 min-w-0 bg-blue-50/60 rounded-2xl px-3 py-2">
+                              <div className="flex-1 min-w-0 bg-blue-50/60 dark:bg-slate-800/80 rounded-2xl px-3 py-2">
                                 <div className="flex items-center justify-between gap-2">
-                                  <button
-                                    type="button"
-                                    onClick={() => onOpenProfile(reply.authorId)}
-                                    className="text-xs font-semibold text-slate-900 hover:text-blue-700 truncate"
-                                  >
-                                    {reply.authorName}
-                                  </button>
+                                  <div className="flex items-center gap-1 min-w-0">
+                                    <button
+                                      type="button"
+                                      onClick={() => onOpenProfile(reply.authorId)}
+                                      className="text-xs font-semibold text-slate-900 dark:text-slate-100 hover:text-blue-700 dark:hover:text-blue-400 truncate"
+                                    >
+                                      {reply.authorName}
+                                    </button>
+                                    {usersMap?.[reply.authorId]?.isVerified && (
+                                      <VerifiedBadge size="xs" />
+                                    )}
+                                  </div>
                                   <span className="text-[11px] text-slate-400 shrink-0">
-                                    {formatBanglaTime(reply.createdAtMs)}
+                                    {formatTime(reply.createdAtMs)}
                                   </span>
                                 </div>
                                 {editingCommentId === reply.id ? (
@@ -806,7 +902,7 @@ export function PostCard({
                                       value={editCommentText}
                                       onChange={(e) => setEditCommentText(e.target.value)}
                                       maxLength={LIMITS.COMMENT_TEXT_MAX}
-                                      className="w-full rounded-lg border border-blue-300 bg-white px-2.5 py-1 text-xs"
+                                      className="w-full rounded-lg border border-blue-300 dark:border-blue-700 bg-white dark:bg-slate-900 px-2.5 py-1 text-xs text-slate-900 dark:text-slate-100"
                                     />
                                     <div className="flex items-center gap-2">
                                       <button
@@ -814,19 +910,19 @@ export function PostCard({
                                         onClick={() => handleSaveCommentEdit(reply.id)}
                                         className="text-xs font-semibold text-blue-600"
                                       >
-                                        সংরক্ষণ
+                                        {t('save')}
                                       </button>
                                       <button
                                         type="button"
                                         onClick={() => setEditingCommentId(null)}
                                         className="text-xs text-slate-500"
                                       >
-                                        বাতিল
+                                        {t('cancel')}
                                       </button>
                                     </div>
                                   </div>
                                 ) : (
-                                  <p className="text-xs sm:text-sm text-slate-700 mt-0.5 break-words">
+                                  <p className="text-xs sm:text-sm text-slate-700 dark:text-slate-200 mt-0.5 break-words">
                                     {reply.text}
                                   </p>
                                 )}
@@ -840,7 +936,7 @@ export function PostCard({
                                       }}
                                       className="hover:text-blue-700"
                                     >
-                                      সম্পাদনা
+                                      {t('edit')}
                                     </button>
                                   )}
                                   {canDeleteR && (
@@ -849,7 +945,7 @@ export function PostCard({
                                       onClick={() => onDeleteComment(post, reply)}
                                       className="hover:text-rose-600"
                                     >
-                                      মুছুন
+                                      {t('delete')}
                                     </button>
                                   )}
                                 </div>
@@ -868,14 +964,14 @@ export function PostCard({
           {!currentUser.isBlocked && (
             <form onSubmit={handleSubmitComment} className="space-y-2 pt-1">
               {replyTo && (
-                <div className="flex items-center justify-between text-xs text-blue-700 bg-blue-50 px-3 py-1.5 rounded-lg">
-                  <span>{replyTo.authorName}-এর মন্তব্যের উত্তর দিচ্ছেন</span>
+                <div className="flex items-center justify-between text-xs text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-950/40 px-3 py-1.5 rounded-lg">
+                  <span>{replyTo.authorName}</span>
                   <button
                     type="button"
                     onClick={() => setReplyTo(null)}
-                    className="text-slate-500 hover:text-slate-800"
+                    className="text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200"
                   >
-                    বাতিল
+                    {t('cancel')}
                   </button>
                 </div>
               )}
@@ -890,15 +986,15 @@ export function PostCard({
                   value={commentText}
                   onChange={(e) => setCommentText(e.target.value)}
                   maxLength={LIMITS.COMMENT_TEXT_MAX}
-                  placeholder={replyTo ? 'আপনার উত্তর লিখুন...' : 'একটি মন্তব্য লিখুন...'}
-                  className="flex-1 min-h-[42px] rounded-xl bg-slate-50 border border-slate-200 px-3.5 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+                  placeholder={replyTo ? t('replyPlaceholder') : t('writeCommentPlaceholder')}
+                  className="flex-1 min-h-[42px] rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 px-3.5 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/30"
                 />
                 <button
                   type="submit"
                   disabled={busy || !commentText.trim()}
                   className="min-h-[42px] px-4 rounded-xl bg-blue-600 text-white text-xs font-semibold hover:bg-blue-700 disabled:opacity-50 whitespace-nowrap"
                 >
-                  পাঠান
+                  {t('sendBtn')}
                 </button>
               </div>
             </form>

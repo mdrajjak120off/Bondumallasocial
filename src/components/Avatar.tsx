@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { useLanguage } from '../lib/i18n';
 
 export function BrandMark({ className = 'w-8 h-8' }: { className?: string }) {
   return (
@@ -45,6 +46,42 @@ function pickPalette(seed: string): string {
   return AVATAR_PALETTES[sum % AVATAR_PALETTES.length];
 }
 
+export function VerifiedBadge({
+  size = 'sm',
+  className = '',
+  title,
+}: {
+  size?: 'xs' | 'sm' | 'md';
+  className?: string;
+  title?: string;
+}) {
+  const { language } = useLanguage();
+  const resolvedTitle = title || (language === 'bn' ? 'ভেরিফাইড অ্যাকাউন্ট' : 'Verified Account');
+  const dim = {
+    xs: 'w-3.5 h-3.5',
+    sm: 'w-4 h-4',
+    md: 'w-5 h-5',
+  }[size];
+  return (
+    <span
+      className={`inline-flex items-center justify-center shrink-0 align-middle ${className}`}
+      title={resolvedTitle}
+      aria-label={resolvedTitle}
+    >
+      <svg viewBox="0 0 24 24" className={dim} fill="none" xmlns="http://www.w3.org/2000/svg">
+        <circle cx="12" cy="12" r="10.5" fill="#1877F2" />
+        <path
+          d="M8 12.4L10.7 15.1L16.3 9.2"
+          stroke="#FFFFFF"
+          strokeWidth="2.3"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </svg>
+    </span>
+  );
+}
+
 export function UserAvatar({
   name,
   photoUrl,
@@ -66,7 +103,8 @@ export function UserAvatar({
     xl: 'w-24 h-24 text-3xl',
   }[size];
 
-  const initial = (name || 'ব').trim().charAt(0);
+  const { language } = useLanguage();
+  const initial = (name || (language === 'bn' ? 'ব' : 'B')).trim().charAt(0);
   const palette = pickPalette(name || 'bondhumela');
 
   if (photoUrl && !failed) {
@@ -76,7 +114,7 @@ export function UserAvatar({
         alt={name}
         referrerPolicy="no-referrer"
         onError={() => setFailed(true)}
-        className={`${sizeClass} rounded-full object-cover shrink-0 border border-slate-200 bg-slate-100 ${className}`}
+        className={`${sizeClass} rounded-full object-cover shrink-0 border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 ${className}`}
       />
     );
   }

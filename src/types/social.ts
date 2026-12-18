@@ -2,6 +2,16 @@ export type ReactionType = 'like' | 'love' | 'haha' | 'wow' | 'sad';
 
 export type LinkType = 'youtube' | 'video' | 'web' | '';
 
+export type LanguageCode = 'bn' | 'en' | 'hi' | 'ur' | 'ar' | 'es' | 'fr';
+
+export type DarkModePreference = 'system' | 'light' | 'dark';
+
+export type AudienceVisibility = 'public' | 'friends' | 'only_me';
+
+export type UserRole = 'user' | 'moderator' | 'admin';
+
+export type AccountStatus = 'active' | 'suspended' | 'banned';
+
 export type NavTab =
   | 'home'
   | 'friends'
@@ -24,7 +34,9 @@ export type SubView =
   | { type: 'page-detail'; pageId: string }
   | { type: 'group-detail'; groupId: string }
   | { type: 'admin' }
-  | { type: 'blocked-users' };
+  | { type: 'blocked-users' }
+  | { type: 'settings' }
+  | { type: 'help' };
 
 export const LIMITS = {
   ID_MAX: 128,
@@ -32,6 +44,9 @@ export const LIMITS = {
   NAME_LOWER_MAX: 100,
   BIO_MAX: 300,
   CITY_MAX: 60,
+  WORK_MAX: 120,
+  EDUCATION_MAX: 120,
+  RELATIONSHIP_MAX: 60,
   PHOTO_MAX: 220000,
   POST_TEXT_MAX: 2000,
   COMMENT_TEXT_MAX: 800,
@@ -65,6 +80,98 @@ export const LIMITS = {
   MOD_WORD_MAX: 60,
 } as const;
 
+export interface UserSettings {
+  security?: {
+    twoFactorEnabled?: boolean;
+    savedLogin?: boolean;
+    loginAlerts?: boolean;
+    offSiteActivity?: boolean;
+    adTopicsPreference?: 'personalized' | 'general';
+    supervisionEnabled?: boolean;
+    supervisionDailyLimitMins?: number;
+  };
+  preferences?: {
+    language?: LanguageCode;
+    darkMode?: DarkModePreference;
+    hideReactionCounts?: boolean;
+    pushNotifications?: boolean;
+    emailNotifications?: boolean;
+    smsNotifications?: boolean;
+    commentNotifications?: boolean;
+    tagNotifications?: boolean;
+    videoQuality?: 'auto' | 'hd' | 'data_saver';
+    autoplayVideos?: boolean;
+    videoSoundDefault?: boolean;
+    uploadHdMedia?: boolean;
+    dailyTimeLimitMins?: number;
+    quietModeEnabled?: boolean;
+    openLinksExternally?: boolean;
+    autoCaptions?: boolean;
+    reducedMotion?: boolean;
+    showShortcutsBar?: boolean;
+  };
+  audience?: {
+    defaultPostAudience?: AudienceVisibility;
+    defaultReelAudience?: AudienceVisibility;
+    whoCanFriendRequest?: 'everyone' | 'friends_of_friends';
+    friendsListVisibility?: AudienceVisibility;
+    emailLookup?: 'everyone' | 'friends' | 'only_me';
+    phoneLookup?: 'everyone' | 'friends' | 'only_me';
+    searchEngineIndexing?: boolean;
+    storyPrivacy?: AudienceVisibility;
+    storyArchive?: boolean;
+    storyReshare?: boolean;
+    tagReviewEnabled?: boolean;
+    showActiveStatus?: boolean;
+  };
+}
+
+export const DEFAULT_USER_SETTINGS: Required<UserSettings> = {
+  security: {
+    twoFactorEnabled: false,
+    savedLogin: true,
+    loginAlerts: true,
+    offSiteActivity: true,
+    adTopicsPreference: 'personalized',
+    supervisionEnabled: false,
+    supervisionDailyLimitMins: 120,
+  },
+  preferences: {
+    language: 'bn',
+    darkMode: 'light',
+    hideReactionCounts: false,
+    pushNotifications: true,
+    emailNotifications: true,
+    smsNotifications: false,
+    commentNotifications: true,
+    tagNotifications: true,
+    videoQuality: 'auto',
+    autoplayVideos: true,
+    videoSoundDefault: false,
+    uploadHdMedia: true,
+    dailyTimeLimitMins: 0,
+    quietModeEnabled: false,
+    openLinksExternally: false,
+    autoCaptions: true,
+    reducedMotion: false,
+    showShortcutsBar: true,
+  },
+  audience: {
+    defaultPostAudience: 'public',
+    defaultReelAudience: 'public',
+    whoCanFriendRequest: 'everyone',
+    friendsListVisibility: 'public',
+    emailLookup: 'friends',
+    phoneLookup: 'friends',
+    searchEngineIndexing: true,
+    storyPrivacy: 'friends',
+    storyArchive: true,
+    storyReshare: true,
+    tagReviewEnabled: false,
+    showActiveStatus: true,
+  },
+};
+
 export interface UserProfile {
   uid: string;
   displayName: string;
@@ -74,7 +181,44 @@ export interface UserProfile {
   photoUrl: string;
   coverUrl: string;
   isBlocked: boolean;
+  isBanned?: boolean;
+  status?: AccountStatus;
+  suspendReason?: string;
+  role?: UserRole;
   isSample: boolean;
+  isVerified?: boolean;
+  monetizationStatus?: 'none' | 'pending' | 'approved' | 'rejected';
+  walletBalance?: number;
+  isProfileLocked?: boolean;
+  work?: string;
+  education?: string;
+  relationshipStatus?: string;
+  settings?: UserSettings;
+  createdAtMs: number;
+  updatedAtMs: number;
+}
+
+export interface WalletAdjustment {
+  id: string;
+  userId: string;
+  userName: string;
+  adminId: string;
+  adminName: string;
+  type: 'credit' | 'debit';
+  amount: number;
+  previousBalance: number;
+  newBalance: number;
+  reason: string;
+  createdAtMs: number;
+}
+
+export interface UserPrivateInfo {
+  uid: string;
+  email: string;
+  contactEmail?: string;
+  phone?: string;
+  birthday?: string;
+  country?: string;
   createdAtMs: number;
   updatedAtMs: number;
 }
@@ -108,6 +252,8 @@ export interface Post {
   sadCount: number;
   commentCount: number;
   shareCount?: number;
+  viewCount?: number;
+  mentions?: string[];
   sharedPost?: SharedPostRef | null;
   communityId?: string;
   communityName?: string;
@@ -117,6 +263,14 @@ export interface Post {
   isBranded?: boolean;
   brandPartnerName?: string;
   isSample: boolean;
+  createdAtMs: number;
+  updatedAtMs: number;
+}
+
+export interface PostReactionEntry {
+  postId: string;
+  userId: string;
+  type: ReactionType;
   createdAtMs: number;
   updatedAtMs: number;
 }
@@ -135,6 +289,10 @@ export interface Community {
   memberCount: number;
   admins?: string[];
   editors?: string[];
+  moderators?: string[];
+  isVerified?: boolean;
+  monetizationStatus?: 'none' | 'pending' | 'approved' | 'rejected';
+  walletBalance?: number;
   createdAtMs: number;
   updatedAtMs: number;
 }
@@ -150,6 +308,8 @@ export interface ShortVideo {
   likeCount: number;
   commentCount: number;
   shareCount: number;
+  viewCount?: number;
+  mentions?: string[];
   createdAtMs: number;
   updatedAtMs: number;
 }
@@ -366,7 +526,13 @@ export interface NotificationItem {
     | 'reply'
     | 'announcement'
     | 'page_invite'
-    | 'support_reply';
+    | 'support_reply'
+    | 'mention'
+    | 'verification'
+    | 'monetization'
+    | 'withdrawal'
+    | 'wallet_adjustment'
+    | 'account_status';
   title: string;
   postId: string;
   read: boolean;
@@ -457,10 +623,101 @@ export interface SupportTicket {
   category: SupportTicketCategory;
   subject: string;
   message: string;
+  screenshotUrl?: string;
   status: 'open' | 'in_review' | 'resolved';
   adminReply: string;
   createdAtMs: number;
   updatedAtMs: number;
+}
+
+export interface MonetizationConfig {
+  requiredFollowers: number;
+  requiredViews: number;
+  requiredPosts: number;
+  adRevenuePerEvent: number;
+  creatorSharePercent: number;
+  minWithdrawalAmount: number;
+  updatedAtMs: number;
+}
+
+export const DEFAULT_MONETIZATION_CONFIG: Omit<MonetizationConfig, 'updatedAtMs'> = {
+  requiredFollowers: 10,
+  requiredViews: 100,
+  requiredPosts: 3,
+  adRevenuePerEvent: 2,
+  creatorSharePercent: 50,
+  minWithdrawalAmount: 100,
+};
+
+export interface MonetizationApplication {
+  id: string;
+  applicantId: string;
+  applicantName: string;
+  applicantPhoto: string;
+  targetType: 'profile' | 'page';
+  targetId: string;
+  targetName: string;
+  followersCount: number;
+  viewsCount: number;
+  postsCount: number;
+  status: 'pending' | 'approved' | 'rejected';
+  adminNote: string;
+  createdAtMs: number;
+  updatedAtMs: number;
+}
+
+export type WithdrawalMethod = 'bkash' | 'nagad' | 'rocket' | 'upay' | 'bank';
+
+export interface WithdrawalRequest {
+  id: string;
+  userId: string;
+  userName: string;
+  userPhoto: string;
+  targetType: 'profile' | 'page';
+  targetId: string;
+  amount: number;
+  method: WithdrawalMethod;
+  accountNumber: string;
+  accountDetails: string;
+  status: 'pending' | 'approved' | 'paid' | 'rejected';
+  adminNote: string;
+  createdAtMs: number;
+  updatedAtMs: number;
+}
+
+export type VerificationIdentityType = 'nid' | 'passport' | 'driving_license' | 'identity_card';
+
+export interface VerificationRequest {
+  id: string;
+  userId: string;
+  userName: string;
+  userPhoto: string;
+  targetType: 'profile' | 'page';
+  targetId: string;
+  targetName: string;
+  identityType: VerificationIdentityType;
+  fullName: string;
+  documentNumber: string;
+  documentImageUrl: string;
+  status: 'pending' | 'approved' | 'rejected';
+  adminNote: string;
+  createdAtMs: number;
+  updatedAtMs: number;
+}
+
+export interface AdminRevenueEntry {
+  id: string;
+  creatorId: string;
+  creatorName: string;
+  targetType: 'profile' | 'page';
+  targetId: string;
+  contentType: 'post' | 'short';
+  contentId: string;
+  adId: string;
+  totalAmount: number;
+  creatorShare: number;
+  adminShare: number;
+  createdAtMs: number;
 }
 
 export interface ReportItem {

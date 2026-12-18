@@ -7,12 +7,16 @@ import {
   Pencil,
   Plus,
   Search,
+  Shield,
+  ShieldCheck,
   Trash2,
+  UserCheck,
   UserPlus,
   Users,
   X,
 } from 'lucide-react';
 import {
+  AdCampaign,
   CommentItem,
   Community,
   LIMITS,
@@ -20,7 +24,9 @@ import {
   ReactionType,
   UserProfile,
 } from '../types/social';
-import { compressImageToDataUrl, toBanglaDigits, toSafeHttpUrl } from '../lib/bangla';
+import { compressImageToDataUrl, toSafeHttpUrl } from '../lib/bangla';
+import { TranslationKey, useLanguage } from '../lib/i18n';
+import { UserAvatar, VerifiedBadge } from './Avatar';
 import { ComposePostPayload, ComposeView } from './ComposeView';
 import { PostCard } from './PostCard';
 
@@ -34,6 +40,17 @@ const CATEGORIES = [
   'সামাজিক ও স্বেচ্ছাসেবা',
   'অন্যান্য',
 ];
+
+const CATEGORY_KEY_MAP: Record<string, TranslationKey> = {
+  'প্রযুক্তি ও শিক্ষা': 'catTechEdu',
+  'বিনোদন ও সংস্কৃতি': 'catEntCulture',
+  'ভ্রমণ ও প্রকৃতি': 'catTravelNature',
+  'ব্যবসা ও উদ্যোগ': 'catBusiness',
+  'খেলাধুলা': 'catSports',
+  'রান্না ও জীবনধারা': 'catFoodLife',
+  'সামাজিক ও স্বেচ্ছাসেবা': 'catSocialVolunteer',
+  'অন্যান্য': 'catOther',
+};
 
 export interface CommunityFormPayload {
   name: string;
@@ -52,11 +69,19 @@ interface CommunitySpaceViewProps {
   isAdmin: boolean;
   posts: Post[];
   usersMap: Record<string, UserProfile>;
+  allUsers?: UserProfile[];
   myReactions: Record<string, ReactionType>;
   commentsByPost: Record<string, CommentItem[]>;
+  hideReactionCounts?: boolean;
+  sponsoredAds?: AdCampaign[];
+  onAdEvent?: (ad: AdCampaign, post: Post) => void;
   onSelect: (id: string | null) => void;
   onCreate: (payload: CommunityFormPayload) => Promise<void>;
   onUpdate: (community: Community, payload: CommunityFormPayload) => Promise<void>;
+  onUpdateRoles?: (
+    community: Community,
+    roles: { admins?: string[]; editors?: string[]; moderators?: string[] },
+  ) => Promise<void>;
   onToggleJoin: (community: Community) => Promise<void>;
   onDelete: (community: Community) => Promise<void>;
   onCreatePost: (community: Community, payload: ComposePostPayload) => Promise<void>;
@@ -77,6 +102,8 @@ interface CommunitySpaceViewProps {
   }) => void;
   onBlockUser: (uid: string, name: string) => Promise<void>;
   onShare: (post: Post) => void;
+  onOpenLikesList?: (post: Post) => void;
+  onViewPost?: (post: Post) => void;
   onOpenCommunity: (communityId: string, communityType?: 'page' | 'group') => void;
 }
 
@@ -89,11 +116,16 @@ export function CommunitySpaceView({
   isAdmin,
   posts,
   usersMap,
+  allUsers = [],
   myReactions,
   commentsByPost,
+  hideReactionCounts = false,
+  sponsoredAds = [],
+  onAdEvent,
   onSelect,
   onCreate,
   onUpdate,
+  onUpdateRoles,
   onToggleJoin,
   onDelete,
   onCreatePost,
@@ -108,12 +140,17 @@ export function CommunitySpaceView({
   onReport,
   onBlockUser,
   onShare,
+  onOpenLikesList,
+  onViewPost,
   onOpenCommunity,
 }: CommunitySpaceViewProps) {
+  const { t, formatNumber } = useLanguage();
   const isPage = mode === 'page';
-  const singularLabel = isPage ? 'পেজ' : 'গ্রুপ';
-  const pluralLabel = isPage ? 'পেজসমূহ' : 'গ্রুপসমূহ';
-  const memberUnit = isPage ? 'জন ফলোয়ার' : 'জন সদস্য';
+  const singularLabel = isPage ? t('pageSingular') : t('groupSingular');
+  const pluralLabel = isPage ? t('pagesPlural') : t('groupsPlural');
+  const memberUnit = isPage ? t('followersLabel') : t('membersLabel');
+  const getCategoryLabel = (cat: string) =>
+    CATEGORY_KEY_MAP[cat] ? t(CATEGORY_KEY_MAP[cat]) : cat;
 
   const [filter, setFilter] = useState<'all' | 'mine'>('all');
   const [searchText, setSearchText] = useState('');
@@ -131,6 +168,11 @@ export function CommunitySpaceView({
   const [submitting, setSubmitting] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [formError, setFormError] = useState('');
+
+  // Multi-admin & moderator modal state
+  const [showRolesModal, setShowRolesModal] = useState(false);
+  const [roleSearch, setRoleSearch] = useState('');
+  const [roleBusy, setRoleBusy] = useState(false);
 
   const profileFileRef = useRef<HTMLInputElement>(null);
   const coverFileRef = useRef<HTMLInputElement>(null);
@@ -211,7 +253,7 @@ export function CommunitySpaceView({
         setProfileUrlInput('');
       }
     } catch (err: unknown) {
-      setFormError(err instanceof Error ? err.message : 'ছবি প্রসেস করা যায়নি।');
+      setFormError(err instanceof Error ? err.message : t('errorGeneric'));
     } finally {
       if (kind === 'cover' && coverFileRef.current) coverFileRef.current.value = '';
       if (kind === 'profile' && profileFileRef.current) profileFileRef.current.value = '';
@@ -223,7 +265,7 @@ export function CommunitySpaceView({
     const cleanName = name.trim().slice(0, LIMITS.COMMUNITY_NAME_MAX);
     const cleanDesc = description.trim().slice(0, LIMITS.COMMUNITY_DESC_MAX);
     if (!cleanName) {
-      setFormError(`${singularLabel}-এর নাম লিখুন।`);
+      setFormError(t('errorGeneric'));
       return;
     }
 
@@ -231,7 +273,7 @@ export function CommunitySpaceView({
     if (!resolvedProfile && profileUrlInput.trim()) {
       const safe = toSafeHttpUrl(profileUrlInput);
       if (!safe) {
-        setFormError('সঠিক প্রোফাইল ছবির ওয়েব লিঙ্ক দিন অথবা ডিভাইস থেকে ছবি আপলোড করুন।');
+        setFormError(t('errorGeneric'));
         return;
       }
       resolvedProfile = safe.slice(0, LIMITS.PHOTO_MAX);
@@ -241,7 +283,7 @@ export function CommunitySpaceView({
     if (!resolvedCover && coverUrlInput.trim()) {
       const safe = toSafeHttpUrl(coverUrlInput);
       if (!safe) {
-        setFormError('সঠিক কভার ছবির ওয়েব লিঙ্ক দিন অথবা ডিভাইস থেকে ছবি আপলোড করুন।');
+        setFormError(t('errorGeneric'));
         return;
       }
       resolvedCover = safe.slice(0, LIMITS.PHOTO_MAX);
@@ -265,7 +307,7 @@ export function CommunitySpaceView({
       setModalMode(null);
       setEditingTarget(null);
     } catch (err: unknown) {
-      setFormError(err instanceof Error ? err.message : 'সংরক্ষণ করা যায়নি। আবার চেষ্টা করুন।');
+      setFormError(err instanceof Error ? err.message : t('errorGeneric'));
     } finally {
       setSubmitting(false);
     }
@@ -298,8 +340,8 @@ export function CommunitySpaceView({
             className="w-full h-full object-cover"
           />
         ) : (
-          <div className="w-full h-full bg-blue-50 text-blue-700 flex items-center justify-center font-bold text-lg">
-            {item.name.slice(0, 1) || (isPage ? 'প' : 'গ')}
+          <div className="w-full h-full bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 flex items-center justify-center font-bold text-lg">
+            {item.name.slice(0, 1) || singularLabel.slice(0, 1)}
           </div>
         )}
       </div>
@@ -310,19 +352,19 @@ export function CommunitySpaceView({
     <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
       <form
         onSubmit={handleModalSubmit}
-        className="w-full sm:max-w-lg bg-white rounded-t-3xl sm:rounded-3xl border border-slate-200 p-5 sm:p-6 space-y-4 max-h-[90vh] overflow-y-auto"
+        className="w-full sm:max-w-lg bg-white dark:bg-slate-900 rounded-t-3xl sm:rounded-3xl border border-slate-200 dark:border-slate-800 p-5 sm:p-6 space-y-4 max-h-[90vh] overflow-y-auto"
       >
         <div className="flex items-center justify-between">
-          <h2 className="text-lg font-bold text-slate-900">
+          <h2 className="text-lg font-bold text-slate-900 dark:text-slate-100">
             {modalMode === 'edit'
-              ? `${singularLabel} এডিট করুন`
-              : `নতুন ${singularLabel} তৈরি করুন`}
+              ? t('editCommunityTitle', { type: singularLabel })
+              : t('createCommunityTitle', { type: singularLabel })}
           </h2>
           <button
             type="button"
             onClick={() => setModalMode(null)}
-            aria-label="বন্ধ করুন"
-            className="min-w-[44px] min-h-[44px] rounded-xl text-slate-500 hover:bg-slate-100 flex items-center justify-center"
+            aria-label={t('close')}
+            className="min-w-[44px] min-h-[44px] rounded-xl text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center"
           >
             <X className="w-5 h-5" />
           </button>
@@ -330,52 +372,50 @@ export function CommunitySpaceView({
 
         <div className="space-y-3">
           <div>
-            <label className="block text-xs font-medium text-slate-700 mb-1">
-              {singularLabel}-এর নাম *
+            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+              {t('communityNameLabel', { type: singularLabel })}
             </label>
             <input
               type="text"
               value={name}
               onChange={(e) => setName(e.target.value)}
               maxLength={LIMITS.COMMUNITY_NAME_MAX}
-              placeholder={isPage ? 'যেমন: বাংলার ভ্রমণ গাইড' : 'যেমন: বইপোকা আড্ডা'}
-              className="w-full min-h-[44px] rounded-xl border border-slate-200 bg-slate-50 px-3.5 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+              className="w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500/30"
             />
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-slate-700 mb-1">
-              বিভাগ (ক্যাটাগরি)
+            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+              {t('communityCategoryLabel')}
             </label>
             <select
               value={category}
               onChange={(e) => setCategory(e.target.value)}
-              className="w-full min-h-[44px] rounded-xl border border-slate-200 bg-slate-50 px-3.5 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+              className="w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500/30"
             >
               {CATEGORIES.map((cat) => (
                 <option key={cat} value={cat}>
-                  {cat}
+                  {getCategoryLabel(cat)}
                 </option>
               ))}
             </select>
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-slate-700 mb-1">বিবরণ</label>
+            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">{t('communityDescLabel')}</label>
             <textarea
               value={description}
               onChange={(e) => setDescription(e.target.value)}
               maxLength={LIMITS.COMMUNITY_DESC_MAX}
               rows={3}
-              placeholder={`${singularLabel}-এর উদ্দেশ্য ও বিষয়বস্তু সম্পর্কে লিখুন...`}
-              className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+              className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 py-2.5 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500/30"
             />
           </div>
 
           {/* Profile Image */}
           <div className="space-y-2 pt-1">
-            <label className="block text-xs font-medium text-slate-700">
-              প্রোফাইল ছবি (ঐচ্ছিক)
+            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+              {t('communityProfilePhotoOpt')}
             </label>
             <input
               ref={profileFileRef}
@@ -388,10 +428,10 @@ export function CommunitySpaceView({
               <button
                 type="button"
                 onClick={() => profileFileRef.current?.click()}
-                className="min-h-[40px] px-3.5 rounded-xl bg-blue-50 text-blue-700 text-xs font-semibold hover:bg-blue-100 flex items-center gap-1.5"
+                className="min-h-[40px] px-3.5 rounded-xl bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 text-xs font-semibold hover:bg-blue-100 flex items-center gap-1.5"
               >
                 <Camera className="w-4 h-4" />
-                <span>প্রোফাইল ছবি আপলোড</span>
+                <span>{t('communityUploadProfilePhoto')}</span>
               </button>
               {(profileUrl || profileUrlInput) && (
                 <button
@@ -402,31 +442,31 @@ export function CommunitySpaceView({
                   }}
                   className="text-xs text-rose-600 font-medium hover:underline"
                 >
-                  ছবি সরান
+                  {t('removePhoto')}
                 </button>
               )}
             </div>
             {profileUrl ? (
               <img
                 src={profileUrl}
-                alt="প্রোফাইল প্রিভিউ"
-                className="w-20 h-20 object-cover rounded-2xl border border-slate-200"
+                alt={name}
+                className="w-20 h-20 object-cover rounded-2xl border border-slate-200 dark:border-slate-700"
               />
             ) : (
               <input
                 type="url"
                 value={profileUrlInput}
                 onChange={(e) => setProfileUrlInput(e.target.value)}
-                placeholder="অথবা প্রোফাইল ছবির লিঙ্ক পেস্ট করুন (https://...)"
-                className="w-full min-h-[42px] rounded-xl border border-slate-200 bg-slate-50 px-3.5 text-xs text-slate-900"
+                placeholder={t('communityProfileUrlPlaceholder')}
+                className="w-full min-h-[42px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 text-xs text-slate-900 dark:text-slate-100"
               />
             )}
           </div>
 
           {/* Cover Image */}
           <div className="space-y-2 pt-1">
-            <label className="block text-xs font-medium text-slate-700">
-              কভার ছবি (ঐচ্ছিক)
+            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+              {t('communityCoverPhotoOpt')}
             </label>
             <input
               ref={coverFileRef}
@@ -439,10 +479,10 @@ export function CommunitySpaceView({
               <button
                 type="button"
                 onClick={() => coverFileRef.current?.click()}
-                className="min-h-[40px] px-3.5 rounded-xl bg-blue-50 text-blue-700 text-xs font-semibold hover:bg-blue-100 flex items-center gap-1.5"
+                className="min-h-[40px] px-3.5 rounded-xl bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 text-xs font-semibold hover:bg-blue-100 flex items-center gap-1.5"
               >
                 <Camera className="w-4 h-4" />
-                <span>কভার ছবি আপলোড</span>
+                <span>{t('communityUploadCoverPhoto')}</span>
               </button>
               {(coverUrl || coverUrlInput) && (
                 <button
@@ -453,23 +493,23 @@ export function CommunitySpaceView({
                   }}
                   className="text-xs text-rose-600 font-medium hover:underline"
                 >
-                  কভার সরান
+                  {t('removeCover')}
                 </button>
               )}
             </div>
             {coverUrl ? (
               <img
                 src={coverUrl}
-                alt="কভার প্রিভিউ"
-                className="w-full h-28 object-cover rounded-xl border border-slate-200"
+                alt={name}
+                className="w-full h-28 object-cover rounded-xl border border-slate-200 dark:border-slate-700"
               />
             ) : (
               <input
                 type="url"
                 value={coverUrlInput}
                 onChange={(e) => setCoverUrlInput(e.target.value)}
-                placeholder="অথবা কভার ছবির লিঙ্ক পেস্ট করুন (https://...)"
-                className="w-full min-h-[42px] rounded-xl border border-slate-200 bg-slate-50 px-3.5 text-xs text-slate-900"
+                placeholder={t('communityCoverUrlPlaceholder')}
+                className="w-full min-h-[42px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 text-xs text-slate-900 dark:text-slate-100"
               />
             )}
           </div>
@@ -482,9 +522,9 @@ export function CommunitySpaceView({
             type="button"
             disabled={submitting}
             onClick={() => setModalMode(null)}
-            className="min-h-[44px] px-4 rounded-xl bg-slate-100 text-slate-700 text-sm font-medium"
+            className="min-h-[44px] px-4 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-sm font-medium"
           >
-            বাতিল
+            {t('cancel')}
           </button>
           <button
             type="submit"
@@ -492,10 +532,10 @@ export function CommunitySpaceView({
             className="min-h-[44px] px-5 rounded-xl bg-blue-600 text-white text-sm font-semibold hover:bg-blue-700 disabled:opacity-50"
           >
             {submitting
-              ? 'সংরক্ষণ হচ্ছে...'
+              ? t('savingLabel')
               : modalMode === 'edit'
-                ? 'পরিবর্তন সংরক্ষণ'
-                : 'তৈরি করুন'}
+                ? t('saveChanges')
+                : t('create')}
           </button>
         </div>
       </form>
@@ -505,13 +545,38 @@ export function CommunitySpaceView({
   // Detail View
   if (selectedItem) {
     const isCreator = selectedItem.creatorId === currentUser.uid;
+    const isCommunityAdmin =
+      isCreator || (selectedItem.admins || []).includes(currentUser.uid);
+    const isCommunityMod =
+      isCommunityAdmin || (selectedItem.moderators || []).includes(currentUser.uid);
     const isMember = selectedItem.members.includes(currentUser.uid);
     const canDelete = isCreator || isAdmin;
     const itemPosts = posts.filter((p) => p.communityId === selectedItem.id);
+    const candidateUsers = (
+      allUsers.length > 0 ? allUsers : Object.values(usersMap)
+    ).filter((u) => u.uid !== selectedItem.creatorId && !u.isBlocked && !u.isSample);
+
+    const toggleRole = async (
+      targetUid: string,
+      roleKey: 'admins' | 'moderators' | 'editors',
+    ) => {
+      if (!onUpdateRoles || roleBusy) return;
+      const currentList = selectedItem[roleKey] || [];
+      const exists = currentList.includes(targetUid);
+      const nextList = exists
+        ? currentList.filter((id) => id !== targetUid)
+        : Array.from(new Set([...currentList, targetUid]));
+      setRoleBusy(true);
+      try {
+        await onUpdateRoles(selectedItem, { [roleKey]: nextList });
+      } finally {
+        setRoleBusy(false);
+      }
+    };
 
     return (
       <div className="space-y-4">
-        <div className="bg-white rounded-2xl border border-slate-200/80 overflow-hidden">
+        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 overflow-hidden">
           <div className="relative h-40 sm:h-48 bg-linear-to-r from-blue-600 to-sky-500">
             {selectedItem.coverUrl && (
               <img
@@ -524,8 +589,8 @@ export function CommunitySpaceView({
             <button
               type="button"
               onClick={() => onSelect(null)}
-              aria-label={`${pluralLabel} তালিকায় ফিরে যান`}
-              className="absolute top-3 left-3 min-w-[44px] min-h-[44px] rounded-xl bg-white/90 backdrop-blur-xs text-slate-800 flex items-center justify-center hover:bg-white shadow-xs"
+              aria-label={t('back')}
+              className="absolute top-3 left-3 min-w-[44px] min-h-[44px] rounded-xl bg-white/90 dark:bg-slate-900/90 backdrop-blur-xs text-slate-800 dark:text-slate-100 flex items-center justify-center hover:bg-white shadow-xs"
             >
               <ArrowLeft className="w-5 h-5" />
             </button>
@@ -543,7 +608,7 @@ export function CommunitySpaceView({
                     onClick={() => handleToggle(selectedItem)}
                     className={`min-h-[42px] px-4 rounded-xl text-sm font-semibold flex items-center gap-2 transition-colors disabled:opacity-50 ${
                       isMember
-                        ? 'bg-blue-50 text-blue-700 hover:bg-blue-100'
+                        ? 'bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 hover:bg-blue-100'
                         : 'bg-blue-600 text-white hover:bg-blue-700'
                     }`}
                   >
@@ -551,23 +616,34 @@ export function CommunitySpaceView({
                     <span>
                       {isPage
                         ? isMember
-                          ? 'ফলো করছেন'
-                          : 'ফলো করুন'
+                          ? t('followingPageBtn')
+                          : t('followPageBtn')
                         : isMember
-                          ? 'সদস্য'
-                          : 'যোগ দিন'}
+                          ? t('joinedGroupBtn')
+                          : t('joinGroupBtn')}
                     </span>
                   </button>
                 )}
 
-                {isCreator && (
+                {isCommunityAdmin && (
                   <button
                     type="button"
                     onClick={() => openEditModal(selectedItem)}
-                    className="min-h-[42px] px-3.5 rounded-xl bg-blue-50 text-blue-700 hover:bg-blue-100 text-xs sm:text-sm font-semibold flex items-center gap-1.5"
+                    className="min-h-[42px] px-3.5 rounded-xl bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 hover:bg-blue-100 text-xs sm:text-sm font-semibold flex items-center gap-1.5"
                   >
                     <Pencil className="w-4 h-4" />
-                    <span>এডিট করুন</span>
+                    <span>{t('edit')}</span>
+                  </button>
+                )}
+
+                {isCommunityAdmin && onUpdateRoles && (
+                  <button
+                    type="button"
+                    onClick={() => setShowRolesModal(true)}
+                    className="min-h-[42px] px-3.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700 text-xs sm:text-sm font-semibold flex items-center gap-1.5"
+                  >
+                    <ShieldCheck className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+                    <span>{t('adminsAndModsBtn')}</span>
                   </button>
                 )}
 
@@ -578,8 +654,8 @@ export function CommunitySpaceView({
                       await onDelete(selectedItem);
                       onSelect(null);
                     }}
-                    aria-label={`${singularLabel} মুছুন`}
-                    className="min-w-[42px] min-h-[42px] rounded-xl bg-rose-50 text-rose-600 hover:bg-rose-100 flex items-center justify-center"
+                    aria-label={t('deleteCommunityBtn')}
+                    className="min-w-[42px] min-h-[42px] rounded-xl bg-rose-50 dark:bg-rose-950/50 text-rose-600 dark:text-rose-400 hover:bg-rose-100 flex items-center justify-center"
                   >
                     <Trash2 className="w-4 h-4" />
                   </button>
@@ -588,22 +664,41 @@ export function CommunitySpaceView({
             </div>
 
             <div className="space-y-1">
-              <div className="flex items-center gap-2 text-xs font-semibold text-blue-700">
+              <div className="flex items-center gap-2 text-xs font-semibold text-blue-700 dark:text-blue-400">
                 <span>{singularLabel}</span>
                 <span aria-hidden="true">·</span>
-                <span>{selectedItem.category}</span>
+                <span>{getCategoryLabel(selectedItem.category)}</span>
+                {isCommunityMod && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span className="text-emerald-700 dark:text-emerald-400">
+                      {isCreator
+                        ? t('creatorBadgeLabel')
+                        : isCommunityAdmin
+                          ? t('adminBadge')
+                          : t('moderatorBadge')}
+                    </span>
+                  </>
+                )}
               </div>
-              <h1 className="font-display text-xl sm:text-2xl font-bold text-slate-900">
-                {selectedItem.name}
+              <h1 className="font-display text-xl sm:text-2xl font-bold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
+                <span>{selectedItem.name}</span>
+                {selectedItem.isVerified && <VerifiedBadge size="md" />}
               </h1>
-              <p className="text-xs text-slate-500 tabular-nums">
-                {toBanglaDigits(selectedItem.memberCount)} {memberUnit} · নির্মাতা:{' '}
+              <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                {formatNumber(selectedItem.memberCount)} {memberUnit} · {t('creatorByLabel')}{' '}
                 {selectedItem.creatorName}
+                {(selectedItem.admins?.length || 0) > 0
+                  ? ` · ${formatNumber(selectedItem.admins!.length)} ${t('adminBadge')}`
+                  : ''}
+                {(selectedItem.moderators?.length || 0) > 0
+                  ? ` · ${formatNumber(selectedItem.moderators!.length)} ${t('moderatorBadge')}`
+                  : ''}
               </p>
             </div>
 
             {selectedItem.description && (
-              <p className="text-sm text-slate-700 leading-relaxed whitespace-pre-line">
+              <p className="text-sm text-slate-700 dark:text-slate-300 leading-relaxed whitespace-pre-line">
                 {selectedItem.description}
               </p>
             )}
@@ -611,10 +706,11 @@ export function CommunitySpaceView({
         </div>
 
         {/* Compose inside Page or Group */}
-        {(isMember || isCreator || isPage) && (
+        {(isMember || isCreator || isCommunityAdmin || isPage) && (
           <ComposeView
             currentUser={currentUser}
             community={{ id: selectedItem.id, name: selectedItem.name }}
+            mentionCandidates={candidateUsers}
             onCreatePost={(payload) => onCreatePost(selectedItem, payload)}
             compact
           />
@@ -622,21 +718,23 @@ export function CommunitySpaceView({
 
         {/* Posts inside Page or Group */}
         <div className="space-y-4">
-          <h2 className="text-sm font-bold text-slate-700 px-1">
-            সাম্প্রতিক পোস্টসমূহ ({toBanglaDigits(itemPosts.length)})
+          <h2 className="text-sm font-bold text-slate-700 dark:text-slate-300 px-1">
+            {t('recentPostsCount', { count: formatNumber(itemPosts.length) })}
           </h2>
           {itemPosts.length === 0 ? (
-            <div className="bg-white rounded-2xl border border-slate-200/80 p-8 text-center text-sm text-slate-500">
-              এই {singularLabel}-এ এখনো কোনো পোস্ট নেই। প্রথম পোস্টটি করুন!
+            <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-8 text-center text-sm text-slate-500 dark:text-slate-400">
+              {t('emptyCommunityPosts', { type: singularLabel })}
             </div>
           ) : (
-            itemPosts.map((post) => (
+            itemPosts.map((post, idx) => (
               <PostCard
                 key={post.id}
                 post={post}
                 authorProfile={usersMap[post.authorId]}
+                usersMap={usersMap}
                 currentUser={currentUser}
                 isAdmin={isAdmin}
+                canModerate={isCommunityMod}
                 myReaction={myReactions[post.id] || null}
                 comments={commentsByPost[post.id] || []}
                 onOpenProfile={onOpenProfile}
@@ -650,28 +748,171 @@ export function CommunitySpaceView({
                 onReport={onReport}
                 onBlockUser={onBlockUser}
                 onShare={onShare}
+                onOpenLikesList={onOpenLikesList}
+                onViewPost={onViewPost}
                 onOpenCommunity={onOpenCommunity}
+                hideReactionCounts={hideReactionCounts}
+                sponsoredAd={
+                  usersMap[post.authorId]?.monetizationStatus === 'approved' &&
+                  sponsoredAds.length > 0
+                    ? sponsoredAds[idx % sponsoredAds.length]
+                    : null
+                }
+                onAdEvent={onAdEvent}
               />
             ))
           )}
         </div>
+
+        {/* Multi-Admin & Moderator Roles Modal */}
+        {showRolesModal && isCommunityAdmin && onUpdateRoles && (
+          <div className="fixed inset-0 z-50 bg-slate-900/55 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
+            <div className="w-full sm:max-w-lg bg-white dark:bg-slate-900 rounded-t-3xl sm:rounded-3xl border border-slate-200 dark:border-slate-800 max-h-[88vh] flex flex-col overflow-hidden">
+              <div className="px-5 py-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-base font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+                    <Shield className="w-4 h-4 text-blue-600" />
+                    <span>{t('communityRolesModalTitle', { type: singularLabel })}</span>
+                  </h2>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    {t('communityRolesModalSubtitle')}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowRolesModal(false)}
+                  aria-label={t('close')}
+                  className="p-2 rounded-full text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <div className="p-4 border-b border-slate-100 dark:border-slate-800 space-y-2">
+                <div className="relative">
+                  <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="search"
+                    value={roleSearch}
+                    onChange={(e) => setRoleSearch(e.target.value)}
+                    placeholder={t('searchMemberPlaceholder')}
+                    className="w-full min-h-[40px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 pl-9 pr-3 text-xs text-slate-900 dark:text-slate-100"
+                  />
+                </div>
+                {!isCreator && (
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    {t('communityRoleCreatorHint', { type: singularLabel })}
+                  </p>
+                )}
+              </div>
+
+              <div className="p-4 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800 space-y-1">
+                {candidateUsers
+                  .filter((u) =>
+                    roleSearch.trim()
+                      ? u.displayName.toLowerCase().includes(roleSearch.trim().toLowerCase())
+                      : true,
+                  )
+                  .slice(0, 30)
+                  .map((u) => {
+                    const isUserAdmin = (selectedItem.admins || []).includes(u.uid);
+                    const isUserMod = (selectedItem.moderators || []).includes(u.uid);
+                    const isUserEditor = (selectedItem.editors || []).includes(u.uid);
+                    return (
+                      <div
+                        key={u.uid}
+                        className="py-2.5 flex flex-wrap items-center justify-between gap-2"
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <UserAvatar name={u.displayName} photoUrl={u.photoUrl} size="sm" />
+                          <div className="min-w-0">
+                            <p className="text-xs font-bold text-slate-900 dark:text-slate-100 truncate flex items-center gap-1">
+                              <span>{u.displayName}</span>
+                              {u.isVerified && <VerifiedBadge size="xs" />}
+                            </p>
+                            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                              {isUserAdmin
+                                ? t('adminBadge')
+                                : isUserMod
+                                  ? t('moderatorBadge')
+                                  : isUserEditor
+                                    ? t('editorBadgeLabel')
+                                    : t('memberLabel')}
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          {isCreator && (
+                            <button
+                              type="button"
+                              disabled={roleBusy}
+                              onClick={() => toggleRole(u.uid, 'admins')}
+                              className={`min-h-[32px] px-2.5 rounded-lg text-[11px] font-semibold ${
+                                isUserAdmin
+                                  ? 'bg-blue-600 text-white'
+                                  : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-blue-50'
+                              }`}
+                            >
+                              {isUserAdmin ? `${t('adminBadge')} ✓` : `+ ${t('adminBadge')}`}
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            disabled={roleBusy}
+                            onClick={() => toggleRole(u.uid, 'moderators')}
+                            className={`min-h-[32px] px-2.5 rounded-lg text-[11px] font-semibold ${
+                              isUserMod
+                                ? 'bg-emerald-600 text-white'
+                                : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-emerald-50'
+                            }`}
+                          >
+                            {isUserMod ? `${t('moderatorBadge')} ✓` : `+ ${t('moderatorBadge')}`}
+                          </button>
+                          {isPage && (
+                            <button
+                              type="button"
+                              disabled={roleBusy}
+                              onClick={() => toggleRole(u.uid, 'editors')}
+                              className={`min-h-[32px] px-2.5 rounded-lg text-[11px] font-semibold ${
+                                isUserEditor
+                                  ? 'bg-indigo-600 text-white'
+                                  : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-indigo-50'
+                              }`}
+                            >
+                              {isUserEditor ? `${t('editorBadgeLabel')} ✓` : `+ ${t('editorBadgeLabel')}`}
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                {candidateUsers.length === 0 && (
+                  <p className="text-xs text-slate-500 text-center py-4">
+                    {t('noDataYet')}
+                  </p>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
 
         {modalNode}
       </div>
     );
   }
 
+  const newBtnLabel = t('newCommunityBtn', { type: singularLabel });
+
   return (
     <div className="space-y-4">
       {/* Header Card */}
-      <div className="bg-white rounded-2xl border border-slate-200/80 p-4 sm:p-5 space-y-3.5">
+      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-4 sm:p-5 space-y-3.5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h1 className="font-display text-xl font-bold text-slate-900">{pluralLabel}</h1>
-            <p className="text-xs text-slate-500 mt-0.5">
-              {isPage
-                ? 'প্রিয় পেজ ফলো করুন অথবা নিজের নতুন পেজ তৈরি করুন'
-                : 'আগ্রহভিত্তিক গ্রুপে যোগ দিন অথবা নিজের নতুন গ্রুপ তৈরি করুন'}
+            <h1 className="font-display text-xl font-bold text-slate-900 dark:text-slate-100">{pluralLabel}</h1>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              {isPage ? t('pagesSubtitle') : t('groupsSubtitle')}
             </p>
           </div>
           {!currentUser.isBlocked && (
@@ -681,7 +922,7 @@ export function CommunitySpaceView({
               className="min-h-[44px] px-4 rounded-xl bg-blue-600 text-white text-sm font-semibold hover:bg-blue-700 flex items-center gap-1.5 whitespace-nowrap"
             >
               <Plus className="w-4 h-4" />
-              <span>নতুন {singularLabel}</span>
+              <span>{newBtnLabel}</span>
             </button>
           )}
         </div>
@@ -693,29 +934,33 @@ export function CommunitySpaceView({
               type="search"
               value={searchText}
               onChange={(e) => setSearchText(e.target.value)}
-              placeholder={`${singularLabel}-এর নাম বা বিভাগ খুঁজুন...`}
-              className="w-full min-h-[42px] rounded-xl bg-slate-50 border border-slate-200 pl-9 pr-3 text-xs sm:text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+              placeholder={t('searchCommunityPlaceholder', { type: singularLabel })}
+              className="w-full min-h-[42px] rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 pl-9 pr-3 text-xs sm:text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500/30"
             />
           </div>
 
-          <div className="grid grid-cols-2 gap-1.5 bg-slate-100 p-1 rounded-xl shrink-0">
+          <div className="grid grid-cols-2 gap-1.5 bg-slate-100 dark:bg-slate-800 p-1 rounded-xl shrink-0">
             <button
               type="button"
               onClick={() => setFilter('all')}
               className={`min-h-[36px] px-3 rounded-lg text-xs font-semibold whitespace-nowrap ${
-                filter === 'all' ? 'bg-white text-blue-700 shadow-xs' : 'text-slate-600'
+                filter === 'all'
+                  ? 'bg-white dark:bg-slate-900 text-blue-700 dark:text-blue-400 shadow-xs'
+                  : 'text-slate-600 dark:text-slate-300'
               }`}
             >
-              সব {singularLabel}
+              {t('allCommunitiesFilter', { type: pluralLabel })}
             </button>
             <button
               type="button"
               onClick={() => setFilter('mine')}
               className={`min-h-[36px] px-3 rounded-lg text-xs font-semibold whitespace-nowrap ${
-                filter === 'mine' ? 'bg-white text-blue-700 shadow-xs' : 'text-slate-600'
+                filter === 'mine'
+                  ? 'bg-white dark:bg-slate-900 text-blue-700 dark:text-blue-400 shadow-xs'
+                  : 'text-slate-600 dark:text-slate-300'
               }`}
             >
-              আমার {singularLabel}
+              {t('myCommunitiesFilter', { type: pluralLabel })}
             </button>
           </div>
         </div>
@@ -723,32 +968,33 @@ export function CommunitySpaceView({
 
       {/* List */}
       {loading ? (
-        <div className="bg-white rounded-2xl border border-slate-200/80 p-8 text-center text-sm text-slate-500">
-          {pluralLabel} লোড হচ্ছে...
+        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-8 text-center text-sm text-slate-500 dark:text-slate-400">
+          {t('loadingCommunities', { type: pluralLabel })}
         </div>
       ) : filteredItems.length === 0 ? (
-        <div className="bg-white rounded-2xl border border-slate-200/80 p-8 text-center space-y-2">
+        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-8 text-center space-y-2">
           {isPage ? (
             <FileText className="w-8 h-8 text-blue-400 mx-auto" />
           ) : (
             <Users className="w-8 h-8 text-blue-400 mx-auto" />
           )}
-          <p className="text-sm font-semibold text-slate-800">
-            এখনো কোনো {singularLabel} পাওয়া যায়নি।
+          <p className="text-sm font-semibold text-slate-800 dark:text-slate-200">
+            {t('emptyCommunitiesTitle', { type: singularLabel })}
           </p>
-          <p className="text-xs text-slate-500">
-            &ldquo;নতুন {singularLabel}&rdquo; বাটনে ক্লিক করে প্রথমটি তৈরি করুন!
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            {t('emptyCommunitiesHint', { btn: newBtnLabel })}
           </p>
         </div>
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           {filteredItems.map((item) => {
-            const isCreator = item.creatorId === currentUser.uid;
+            const isCreator =
+              item.creatorId === currentUser.uid || (item.admins || []).includes(currentUser.uid);
             const isMember = item.members.includes(currentUser.uid);
             return (
               <div
                 key={item.id}
-                className="bg-white rounded-2xl border border-slate-200/80 overflow-hidden flex flex-col"
+                className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 overflow-hidden flex flex-col"
               >
                 <button
                   type="button"
@@ -768,20 +1014,21 @@ export function CommunitySpaceView({
                   <div className="px-4 pb-3 space-y-1.5">
                     <div className="-mt-6 mb-1 relative z-10 flex items-end justify-between">
                       {renderSpaceAvatar(item, 'w-12 h-12')}
-                      <span className="text-[11px] font-semibold text-blue-700 truncate max-w-[65%]">
-                        {item.category}
+                      <span className="text-[11px] font-semibold text-blue-700 dark:text-blue-400 truncate max-w-[65%]">
+                        {getCategoryLabel(item.category)}
                       </span>
                     </div>
-                    <h3 className="text-base font-bold text-slate-900 group-hover:text-blue-700 truncate">
-                      {item.name}
+                    <h3 className="text-base font-bold text-slate-900 dark:text-slate-100 group-hover:text-blue-700 truncate flex items-center gap-1">
+                      <span className="truncate">{item.name}</span>
+                      {item.isVerified && <VerifiedBadge size="xs" />}
                     </h3>
                     {item.description && (
-                      <p className="text-xs text-slate-600 line-clamp-2 leading-relaxed">
+                      <p className="text-xs text-slate-600 dark:text-slate-300 line-clamp-2 leading-relaxed">
                         {item.description}
                       </p>
                     )}
-                    <p className="text-xs text-slate-500 pt-1 tabular-nums">
-                      {toBanglaDigits(item.memberCount)} {memberUnit}
+                    <p className="text-xs text-slate-500 dark:text-slate-400 pt-1 tabular-nums">
+                      {formatNumber(item.memberCount)} {memberUnit}
                     </p>
                   </div>
                 </button>
@@ -790,18 +1037,18 @@ export function CommunitySpaceView({
                   <button
                     type="button"
                     onClick={() => onSelect(item.id)}
-                    className="flex-1 min-h-[40px] rounded-xl bg-slate-100 text-slate-800 text-xs font-semibold hover:bg-slate-200 transition-colors"
+                    className="flex-1 min-h-[40px] rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200 text-xs font-semibold hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors"
                   >
-                    দেখুন
+                    {t('viewAction')}
                   </button>
                   {isCreator ? (
                     <button
                       type="button"
                       onClick={() => openEditModal(item)}
-                      className="flex-1 min-h-[40px] rounded-xl bg-blue-50 text-blue-700 text-xs font-semibold hover:bg-blue-100 transition-colors flex items-center justify-center gap-1"
+                      className="flex-1 min-h-[40px] rounded-xl bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 text-xs font-semibold hover:bg-blue-100 transition-colors flex items-center justify-center gap-1"
                     >
                       <Pencil className="w-3.5 h-3.5" />
-                      <span>এডিট করুন</span>
+                      <span>{t('edit')}</span>
                     </button>
                   ) : (
                     <button
@@ -810,17 +1057,17 @@ export function CommunitySpaceView({
                       onClick={() => handleToggle(item)}
                       className={`flex-1 min-h-[40px] rounded-xl text-xs font-semibold transition-colors disabled:opacity-50 ${
                         isMember
-                          ? 'bg-blue-50 text-blue-700 hover:bg-blue-100'
+                          ? 'bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 hover:bg-blue-100'
                           : 'bg-blue-600 text-white hover:bg-blue-700'
                       }`}
                     >
                       {isPage
                         ? isMember
-                          ? 'ফলো করছেন'
-                          : 'ফলো করুন'
+                          ? t('followingPageBtn')
+                          : t('followPageBtn')
                         : isMember
-                          ? 'সদস্য'
-                          : 'যোগ দিন'}
+                          ? t('joinedGroupBtn')
+                          : t('joinGroupBtn')}
                     </button>
                   )}
                 </div>

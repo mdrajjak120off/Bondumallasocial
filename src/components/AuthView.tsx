@@ -10,11 +10,12 @@ import {
   updateProfile,
 } from 'firebase/auth';
 import { doc, getDoc, serverTimestamp, setDoc } from 'firebase/firestore';
-import { Check, Copy, Eye, EyeOff, RefreshCw, X } from 'lucide-react';
+import { Check, Copy, Eye, EyeOff, Globe, RefreshCw, X } from 'lucide-react';
 import friendsBackdrop from '../assets/images/friends_login_backdrop_1797503819745.jpg';
-import { mapAuthErrorBangla } from '../lib/bangla';
+import { mapAuthError } from '../lib/bangla';
 import { auth, db, googleProvider } from '../lib/firebase';
-import { LIMITS } from '../types/social';
+import { LANGUAGE_OPTIONS, useLanguage } from '../lib/i18n';
+import { LanguageCode, LIMITS } from '../types/social';
 
 const PRIMARY_LOGO_SRC = '/assets/aistudio/2_66909bc9.png';
 const FALLBACK_LOGO_SRC = '/2.png';
@@ -24,8 +25,9 @@ async function syncUserDocAfterAuth(
   displayName: string,
   email: string,
   photoUrl: string,
+  fallbackName = 'Friend',
 ) {
-  const cleanName = (displayName || email.split('@')[0] || 'নতুন বন্ধু')
+  const cleanName = (displayName || email.split('@')[0] || fallbackName)
     .trim()
     .slice(0, LIMITS.DISPLAY_NAME_MAX);
   const nameLower = `${cleanName} ${email.split('@')[0] || ''}`
@@ -70,21 +72,23 @@ async function syncUserDocAfterAuth(
 
 function BondhumelaLogo({
   className = 'w-14 h-14',
-  alt = 'বন্ধুমেলা লোগো',
+  alt,
 }: {
   className?: string;
   alt?: string;
 }) {
+  const { t, language } = useLanguage();
   const [src, setSrc] = useState(PRIMARY_LOGO_SRC);
   const [failedAll, setFailedAll] = useState(false);
+  const resolvedAlt = alt || t('brandName');
 
   if (failedAll) {
     return (
       <div
         className={`${className} rounded-full bg-[#064E3B] text-[#FBBF24] font-bold flex items-center justify-center select-none shadow-xs`}
-        aria-label={alt}
+        aria-label={resolvedAlt}
       >
-        ব
+        {language === 'bn' ? 'ব' : 'B'}
       </div>
     );
   }
@@ -92,7 +96,7 @@ function BondhumelaLogo({
   return (
     <img
       src={src}
-      alt={alt}
+      alt={resolvedAlt}
       referrerPolicy="no-referrer"
       onError={() => {
         if (src === PRIMARY_LOGO_SRC) {
@@ -171,6 +175,7 @@ function buildQrMatrix(seed: string, size = 25): boolean[][] {
 }
 
 function QrCodeBox({ code }: { code: string }) {
+  const { t, language } = useLanguage();
   const size = 25;
   const matrix = useMemo(() => buildQrMatrix(code, size), [code]);
 
@@ -181,7 +186,7 @@ function QrCodeBox({ code }: { code: string }) {
         className="w-full h-full"
         shapeRendering="crispEdges"
         role="img"
-        aria-label={`লগইন QR কোড ${code}`}
+        aria-label={language === 'bn' ? `লগইন QR কোড ${code}` : `Login QR code ${code}`}
       >
         <rect width={size} height={size} fill="#FFFFFF" />
         {matrix.map((row, r) =>
@@ -191,12 +196,12 @@ function QrCodeBox({ code }: { code: string }) {
         )}
       </svg>
 
-      {/* Centered বন্ধুমেলা circular logo inside QR code */}
+      {/* Centered Bondhumela circular logo inside QR code */}
       <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
         <div className="w-11 h-11 rounded-full bg-white p-0.5 shadow-sm flex items-center justify-center">
           <BondhumelaLogo
             className="w-full h-full rounded-full object-cover"
-            alt="বন্ধুমেলা QR লোগো"
+            alt={t('brandName')}
           />
         </div>
       </div>
@@ -205,6 +210,7 @@ function QrCodeBox({ code }: { code: string }) {
 }
 
 export function AuthView() {
+  const { language, setLanguage, t } = useLanguage();
   // Login form state
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
@@ -243,18 +249,19 @@ export function AuthView() {
             result.user.displayName || '',
             result.user.email || '',
             result.user.photoURL || '',
+            t('userBadge'),
           );
         }
       })
       .catch((err: unknown) => {
         if (!mounted) return;
         const code = (err as { code?: string })?.code || '';
-        if (code) setErrorMsg(mapAuthErrorBangla(code));
+        if (code) setErrorMsg(mapAuthError(code, language));
       });
     return () => {
       mounted = false;
     };
-  }, []);
+  }, [language]);
 
   const handleCopyCode = async () => {
     try {
@@ -278,6 +285,7 @@ export function AuthView() {
         cred.user.displayName || '',
         cred.user.email || '',
         cred.user.photoURL || '',
+        t('userBadge'),
       );
     } catch (err: unknown) {
       const code = (err as { code?: string })?.code || '';
@@ -285,16 +293,16 @@ export function AuthView() {
         code === 'auth/popup-blocked' ||
         code === 'auth/operation-not-supported-in-this-environment'
       ) {
-        setInfoMsg(mapAuthErrorBangla('auth/popup-blocked'));
+        setInfoMsg(mapAuthError('auth/popup-blocked', language));
         try {
           await signInWithRedirect(auth, googleProvider);
           return;
         } catch (redirErr: unknown) {
           const redirCode = (redirErr as { code?: string })?.code || '';
-          setErrorMsg(mapAuthErrorBangla(redirCode));
+          setErrorMsg(mapAuthError(redirCode, language));
         }
       } else {
-        setErrorMsg(mapAuthErrorBangla(code));
+        setErrorMsg(mapAuthError(code, language));
       }
     } finally {
       setLoading(false);
@@ -308,14 +316,12 @@ export function AuthView() {
 
     const cleanIdentifier = identifier.trim();
     if (!cleanIdentifier || !password) {
-      setErrorMsg('অনুগ্রহ করে ইমেইল ও পাসওয়ার্ড দিন।');
+      setErrorMsg(t('authEnterEmail'));
       return;
     }
 
     if (!cleanIdentifier.includes('@')) {
-      setErrorMsg(
-        'লগইন করতে আপনার নিবন্ধিত ইমেইল ঠিকানা ব্যবহার করুন অথবা নিচে Google দিয়ে লগইন করুন।',
-      );
+      setErrorMsg(t('authInvalidEmail'));
       return;
     }
 
@@ -327,10 +333,11 @@ export function AuthView() {
         cred.user.displayName || '',
         cred.user.email || cleanIdentifier,
         cred.user.photoURL || '',
+        t('userBadge'),
       );
     } catch (err: unknown) {
       const code = (err as { code?: string })?.code || '';
-      setErrorMsg(mapAuthErrorBangla(code));
+      setErrorMsg(mapAuthError(code, language));
     } finally {
       setLoading(false);
     }
@@ -344,15 +351,15 @@ export function AuthView() {
     const cleanEmail = signupEmail.trim();
 
     if (!cleanName) {
-      setSignupError('অনুগ্রহ করে আপনার পুরো নাম লিখুন।');
+      setSignupError(t('authEnterName'));
       return;
     }
     if (!cleanEmail || !cleanEmail.includes('@')) {
-      setSignupError('অনুগ্রহ করে একটি সঠিক ইমেইল ঠিকানা লিখুন।');
+      setSignupError(t('authInvalidEmail'));
       return;
     }
     if (signupPassword.length < 6) {
-      setSignupError('পাসওয়ার্ড কমপক্ষে ৬ অক্ষরের হতে হবে।');
+      setSignupError(t('authWeakPassword'));
       return;
     }
 
@@ -366,7 +373,7 @@ export function AuthView() {
       });
     } catch (err: unknown) {
       const code = (err as { code?: string })?.code || '';
-      setSignupError(mapAuthErrorBangla(code));
+      setSignupError(mapAuthError(code, language));
     } finally {
       setSignupLoading(false);
     }
@@ -379,19 +386,17 @@ export function AuthView() {
 
     const cleanResetEmail = resetEmail.trim();
     if (!cleanResetEmail || !cleanResetEmail.includes('@')) {
-      setResetError('অনুগ্রহ করে আপনার নিবন্ধিত ইমেইল ঠিকানা লিখুন।');
+      setResetError(t('authInvalidEmail'));
       return;
     }
 
     setResetLoading(true);
     try {
       await sendPasswordResetEmail(auth, cleanResetEmail);
-      setResetSuccess(
-        'আপনার ইমেইলে পাসওয়ার্ড রিসেট লিঙ্ক পাঠানো হয়েছে। অনুগ্রহ করে ইনবক্স বা স্প্যাম ফোল্ডার চেক করুন।',
-      );
+      setResetSuccess(t('authResetSent'));
     } catch (err: unknown) {
       const code = (err as { code?: string })?.code || '';
-      setResetError(mapAuthErrorBangla(code));
+      setResetError(mapAuthError(code, language));
     } finally {
       setResetLoading(false);
     }
@@ -401,12 +406,12 @@ export function AuthView() {
     <div className="min-h-screen grid grid-cols-1 lg:grid-cols-2 bg-white">
       {/* Left Panel: Lifestyle Photo + Dark Overlay + QR Code */}
       <section
-        aria-label="মোবাইল QR কোড লগইন"
+        aria-label={t('authPhoneTitle')}
         className="order-2 lg:order-1 relative min-h-[440px] lg:min-h-screen overflow-hidden flex items-center justify-center p-6 sm:p-10 bg-gradient-to-br from-amber-950 via-stone-900 to-slate-950"
       >
         <img
           src={friendsBackdrop}
-          alt="বন্ধুমেলা-তে বন্ধুদের আনন্দময় মুহূর্ত"
+          alt={t('brandTagline')}
           referrerPolicy="no-referrer"
           className="absolute inset-0 w-full h-full object-cover object-center"
         />
@@ -417,20 +422,20 @@ export function AuthView() {
 
         <div className="relative z-10 flex flex-col items-center text-center max-w-[300px]">
           <h2 className="text-white text-xl sm:text-[22px] font-semibold tracking-tight drop-shadow-sm mb-5">
-            মোবাইলে লগইন করা আছে?
+            {t('authPhoneTitle')}
           </h2>
 
           <QrCodeBox code={qrCode} />
 
           <p className="mt-5 text-white/95 text-sm leading-relaxed drop-shadow-sm">
-            আপনার ফোনের ক্যামেরা দিয়ে QR কোড স্ক্যান করুন এবং লগইন করতে কোডটি দিন।
+            {t('authQrSubtitle')}
           </p>
 
           <div className="mt-3 flex items-center gap-2">
             <button
               type="button"
               onClick={handleCopyCode}
-              title="কোড কপি করুন"
+              title={t('copyLinkBtn')}
               className="inline-flex items-center gap-2 px-3 py-1 rounded-lg bg-black/30 hover:bg-black/45 border border-white/15 text-white transition-colors cursor-pointer"
             >
               <span className="font-mono text-xl sm:text-[22px] font-bold tracking-wider">
@@ -446,33 +451,50 @@ export function AuthView() {
             <button
               type="button"
               onClick={() => setQrCode(generateSessionCode())}
-              title="নতুন কোড তৈরি করুন"
-              aria-label="নতুন কোড তৈরি করুন"
+              title={t('update')}
+              aria-label={t('update')}
               className="p-2 rounded-lg bg-black/30 hover:bg-black/45 border border-white/15 text-white/85 hover:text-white transition-colors cursor-pointer"
             >
               <RefreshCw className="w-4 h-4" />
             </button>
           </div>
           {copiedCode && (
-            <span className="mt-1.5 text-xs text-emerald-300 font-medium">কোড কপি হয়েছে</span>
+            <span className="mt-1.5 text-xs text-emerald-300 font-medium">{t('copySuccess')}</span>
           )}
         </div>
       </section>
 
       {/* Right Panel: Pure White Clean Login Form */}
-      <main className="order-1 lg:order-2 bg-white min-h-screen lg:min-h-0 flex flex-col items-center justify-between px-6 py-8 sm:px-10">
-        <div className="hidden lg:block h-4" aria-hidden="true" />
+      <main className="order-1 lg:order-2 bg-white min-h-screen lg:min-h-0 flex flex-col items-center justify-between px-6 py-6 sm:px-10">
+        {/* Top Language Switcher Bar */}
+        <div className="w-full flex items-center justify-end">
+          <div className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs text-slate-700">
+            <Globe className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+            <select
+              aria-label={t('languageLabel')}
+              value={language}
+              onChange={(e) => setLanguage(e.target.value as LanguageCode)}
+              className="bg-transparent font-medium text-slate-800 focus:outline-none cursor-pointer"
+            >
+              {LANGUAGE_OPTIONS.map((opt) => (
+                <option key={opt.code} value={opt.code}>
+                  {opt.nativeLabel} ({opt.englishLabel})
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
 
         <div className="w-full max-w-[400px] my-auto flex flex-col items-center">
           <div className="mb-4">
             <BondhumelaLogo
               className="w-14 h-14 sm:w-16 sm:h-16 rounded-full object-cover shadow-xs"
-              alt="বন্ধুমেলা"
+              alt={t('brandName')}
             />
           </div>
 
           <h1 className="text-center text-xl sm:text-[22px] font-bold text-[#1C1E21] tracking-tight mb-6">
-            বন্ধুমেলা-তে লগইন করুন
+            {t('authLoginTitle')}
           </h1>
 
           {errorMsg && (
@@ -501,8 +523,8 @@ export function AuthView() {
                 autoComplete="username"
                 value={identifier}
                 onChange={(e) => setIdentifier(e.target.value)}
-                placeholder="ইমেইল অথবা মোবাইল নম্বর"
-                aria-label="ইমেইল অথবা মোবাইল নম্বর"
+                placeholder={t('authEmailPlaceholder')}
+                aria-label={t('authEmailPlaceholder')}
                 maxLength={160}
                 className="w-full h-[52px] rounded-xl border border-slate-300 bg-white px-4 text-[15px] text-slate-900 placeholder:text-slate-500 focus:outline-none focus:border-[#0866FF] focus:ring-2 focus:ring-[#0866FF]/15 transition-colors"
               />
@@ -514,14 +536,14 @@ export function AuthView() {
                 autoComplete="current-password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                placeholder="পাসওয়ার্ড"
-                aria-label="পাসওয়ার্ড"
+                placeholder={t('authPasswordPlaceholder')}
+                aria-label={t('authPasswordPlaceholder')}
                 className="w-full h-[52px] rounded-xl border border-slate-300 bg-white pl-4 pr-11 text-[15px] text-slate-900 placeholder:text-slate-500 focus:outline-none focus:border-[#0866FF] focus:ring-2 focus:ring-[#0866FF]/15 transition-colors"
               />
               <button
                 type="button"
                 onClick={() => setShowPassword((prev) => !prev)}
-                aria-label={showPassword ? 'পাসওয়ার্ড লুকান' : 'পাসওয়ার্ড দেখুন'}
+                aria-label={t('authPasswordPlaceholder')}
                 className="absolute right-3 top-1/2 -translate-y-1/2 p-1.5 text-slate-400 hover:text-slate-700 transition-colors cursor-pointer"
               >
                 {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
@@ -533,7 +555,7 @@ export function AuthView() {
               disabled={loading}
               className="w-full h-[48px] rounded-full bg-[#0866FF] hover:bg-[#075CE5] active:bg-[#0652CC] text-white text-[15px] font-semibold transition-colors disabled:opacity-60 cursor-pointer"
             >
-              {loading ? 'অপেক্ষা করুন...' : 'লগইন করুন'}
+              {loading ? t('authLoggingIn') : t('authLoginBtn')}
             </button>
           </form>
 
@@ -547,12 +569,12 @@ export function AuthView() {
             }}
             className="mt-4 text-sm font-medium text-[#1C1E21] hover:text-[#0866FF] hover:underline transition-colors cursor-pointer"
           >
-            পাসওয়ার্ড ভুলে গেছেন?
+            {t('authForgotPassword')}
           </button>
 
           <div className="w-full flex items-center gap-3 my-5 text-xs text-slate-400">
             <div className="h-px bg-slate-200 flex-1" />
-            <span>অথবা</span>
+            <span>{t('authOr')}</span>
             <div className="h-px bg-slate-200 flex-1" />
           </div>
 
@@ -581,7 +603,7 @@ export function AuthView() {
                   d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"
                 />
               </svg>
-              <span>Google দিয়ে লগইন করুন</span>
+              <span>{t('authContinueGoogle')}</span>
             </button>
 
             <button
@@ -592,15 +614,15 @@ export function AuthView() {
               }}
               className="w-full h-[46px] rounded-full border border-[#0866FF] bg-white hover:bg-blue-50/70 text-[#0866FF] text-[15px] font-semibold transition-colors cursor-pointer"
             >
-              নতুন অ্যাকাউন্ট তৈরি করুন
+              {t('authCreateNewAccount')}
             </button>
           </div>
         </div>
 
         {/* Bottom Brand Mark */}
         <footer className="pt-8 pb-1 flex items-center justify-center gap-2">
-          <BondhumelaLogo className="w-5 h-5 rounded-full object-cover" alt="বন্ধুমেলা" />
-          <span className="text-sm font-bold tracking-tight text-slate-800">বন্ধুমেলা</span>
+          <BondhumelaLogo className="w-5 h-5 rounded-full object-cover" alt={t('brandName')} />
+          <span className="text-sm font-bold tracking-tight text-slate-800">{t('brandName')}</span>
         </footer>
       </main>
 
@@ -616,16 +638,16 @@ export function AuthView() {
             <div className="flex items-start justify-between px-6 pt-5 pb-4 border-b border-slate-100">
               <div>
                 <h2 id="signup-modal-title" className="text-xl font-bold text-slate-900">
-                  নতুন অ্যাকাউন্ট তৈরি করুন
+                  {t('authCreateAccountTitle')}
                 </h2>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  সহজ ও নিরাপদে বন্ধুমেলা-তে যুক্ত হোন
+                  {t('brandTagline')}
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setShowSignUpModal(false)}
-                aria-label="বন্ধ করুন"
+                aria-label={t('close')}
                 className="p-1.5 rounded-full text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
               >
                 <X className="w-5 h-5" />
@@ -644,13 +666,13 @@ export function AuthView() {
 
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1.5">
-                  আপনার পুরো নাম
+                  {t('authFullNamePlaceholder')}
                 </label>
                 <input
                   type="text"
                   value={signupName}
                   onChange={(e) => setSignupName(e.target.value)}
-                  placeholder="যেমন: তানভীর হাসান"
+                  placeholder={t('authFullNamePlaceholder')}
                   maxLength={LIMITS.DISPLAY_NAME_MAX}
                   className="w-full h-[46px] rounded-xl border border-slate-300 px-3.5 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#0866FF] focus:ring-2 focus:ring-[#0866FF]/15"
                 />
@@ -658,7 +680,7 @@ export function AuthView() {
 
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1.5">
-                  ইমেইল ঠিকানা
+                  {t('authEmailPlaceholder')}
                 </label>
                 <input
                   type="email"
@@ -672,20 +694,20 @@ export function AuthView() {
 
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1.5">
-                  নতুন পাসওয়ার্ড
+                  {t('authNewPasswordPlaceholder')}
                 </label>
                 <div className="relative">
                   <input
                     type={showSignupPassword ? 'text' : 'password'}
                     value={signupPassword}
                     onChange={(e) => setSignupPassword(e.target.value)}
-                    placeholder="কমপক্ষে ৬ অক্ষর"
+                    placeholder={t('authNewPasswordPlaceholder')}
                     className="w-full h-[46px] rounded-xl border border-slate-300 pl-3.5 pr-11 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#0866FF] focus:ring-2 focus:ring-[#0866FF]/15"
                   />
                   <button
                     type="button"
                     onClick={() => setShowSignupPassword((prev) => !prev)}
-                    aria-label={showSignupPassword ? 'পাসওয়ার্ড লুকান' : 'পাসওয়ার্ড দেখুন'}
+                    aria-label={t('authPasswordPlaceholder')}
                     className="absolute right-3 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
                   >
                     {showSignupPassword ? (
@@ -702,12 +724,12 @@ export function AuthView() {
                 disabled={signupLoading}
                 className="w-full h-[46px] rounded-full bg-[#0866FF] hover:bg-[#075CE5] text-white text-sm font-semibold transition-colors disabled:opacity-60 cursor-pointer"
               >
-                {signupLoading ? 'তৈরি হচ্ছে...' : 'সাইন আপ করুন'}
+                {signupLoading ? t('authCreatingAccount') : t('authSignupBtn')}
               </button>
 
               <div className="flex items-center gap-3 text-xs text-slate-400">
                 <div className="h-px bg-slate-200 flex-1" />
-                <span>অথবা</span>
+                <span>{t('authOr')}</span>
                 <div className="h-px bg-slate-200 flex-1" />
               </div>
 
@@ -735,7 +757,7 @@ export function AuthView() {
                     d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"
                   />
                 </svg>
-                <span>Google দিয়ে অ্যাকাউন্ট খুলুন</span>
+                <span>{t('authContinueGoogle')}</span>
               </button>
             </form>
           </div>
@@ -754,16 +776,16 @@ export function AuthView() {
             <div className="flex items-start justify-between px-6 pt-5 pb-4 border-b border-slate-100">
               <div>
                 <h2 id="forgot-modal-title" className="text-lg font-bold text-slate-900">
-                  পাসওয়ার্ড রিসেট করুন
+                  {t('authResetTitle')}
                 </h2>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  আপনার নিবন্ধিত ইমেইলে রিসেট লিঙ্ক পাঠানো হবে
+                  {t('authResetDesc')}
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setShowForgotModal(false)}
-                aria-label="বন্ধ করুন"
+                aria-label={t('close')}
                 className="p-1.5 rounded-full text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
               >
                 <X className="w-5 h-5" />
@@ -791,7 +813,7 @@ export function AuthView() {
 
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1.5">
-                  ইমেইল ঠিকানা
+                  {t('authResetEmailPlaceholder')}
                 </label>
                 <input
                   type="email"
@@ -809,14 +831,14 @@ export function AuthView() {
                   onClick={() => setShowForgotModal(false)}
                   className="flex-1 h-[44px] rounded-full border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-sm font-semibold transition-colors cursor-pointer"
                 >
-                  বাতিল
+                  {t('cancel')}
                 </button>
                 <button
                   type="submit"
                   disabled={resetLoading}
                   className="flex-1 h-[44px] rounded-full bg-[#0866FF] hover:bg-[#075CE5] text-white text-sm font-semibold transition-colors disabled:opacity-60 cursor-pointer"
                 >
-                  {resetLoading ? 'পাঠানো হচ্ছে...' : 'রিসেট লিঙ্ক পাঠান'}
+                  {resetLoading ? t('authSendingReset') : t('authSendResetBtn')}
                 </button>
               </div>
             </form>

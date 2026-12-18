@@ -25,12 +25,9 @@ import {
   STARTER_AD_PACKAGES,
   UserProfile,
 } from '../types/social';
-import {
-  compressImageToDataUrl,
-  formatBanglaTime,
-  toBanglaDigits,
-  toSafeHttpUrl,
-} from '../lib/bangla';
+import { compressImageToDataUrl, toSafeHttpUrl } from '../lib/bangla';
+import { TranslationKey } from '../lib/translations';
+import { useLanguage } from '../lib/i18n';
 import { UserAvatar } from './Avatar';
 
 export const PAYMENT_METHOD_LABELS: Record<PaymentMethod, string> = {
@@ -41,15 +38,28 @@ export const PAYMENT_METHOD_LABELS: Record<PaymentMethod, string> = {
   card_bank: 'কার্ড / ব্যাংক / SSLCommerz',
 };
 
-const TARGET_TYPE_LABELS: Record<AdCampaign['targetType'], string> = {
-  post: 'পোস্ট প্রচার',
-  page: 'পেজ প্রচার',
-  group: 'গ্রুপ প্রচার',
-  product: 'মার্কেটপ্লেস পণ্য',
-  custom: 'কাস্টম ওয়েব লিঙ্ক',
+const PAYMENT_METHOD_KEYS: Record<PaymentMethod, TranslationKey> = {
+  bkash: 'payMethodBkash',
+  nagad: 'payMethodNagad',
+  rocket: 'payMethodRocket',
+  upay: 'payMethodUpay',
+  card_bank: 'payMethodCardBank',
 };
 
-const CTA_PRESETS = ['বিস্তারিত দেখুন', 'এখনই কিনুন', 'ফলো করুন', 'যোগ দিন', 'যোগাযোগ করুন'];
+const TARGET_TYPE_KEYS: Record<AdCampaign['targetType'], TranslationKey> = {
+  post: 'adTargetPost',
+  page: 'adTargetPage',
+  group: 'adTargetGroup',
+  product: 'adTargetProduct',
+  custom: 'adTargetCustom',
+};
+
+const CTA_PRESET_KEYS: TranslationKey[] = [
+  'viewDetailsBtn',
+  'followPageBtn',
+  'joinGroupBtn',
+  'contactSellerBtn',
+];
 
 export interface AdCampaignFormPayload {
   title: string;
@@ -78,6 +88,7 @@ export function SponsoredAdCard({
   onAdClick: (ad: AdCampaign) => void;
   onOpenProfile: (uid: string) => void;
 }) {
+  const { t } = useLanguage();
   const [imgFailed, setImgFailed] = useState(false);
   const safeMedia = ad.mediaUrl
     ? ad.mediaUrl.startsWith('data:')
@@ -86,7 +97,7 @@ export function SponsoredAdCard({
     : '';
 
   return (
-    <article className="bg-white rounded-2xl border border-blue-200/80 p-4 sm:p-5 space-y-3.5">
+    <article className="bg-white dark:bg-slate-900 rounded-2xl border border-blue-200/80 dark:border-blue-900/60 p-4 sm:p-5 space-y-3.5">
       {/* Header */}
       <div className="flex items-start justify-between gap-3">
         <div className="flex items-center gap-3 min-w-0">
@@ -101,16 +112,16 @@ export function SponsoredAdCard({
             <button
               type="button"
               onClick={() => onOpenProfile(ad.advertiserId)}
-              className="text-sm font-semibold text-slate-900 hover:text-blue-700 truncate block text-left"
+              className="text-sm font-semibold text-slate-900 dark:text-slate-100 hover:text-blue-700 dark:hover:text-blue-400 truncate block text-left"
             >
               {ad.advertiserName}
             </button>
-            <div className="flex items-center gap-1.5 text-xs text-blue-700 font-semibold">
+            <div className="flex items-center gap-1.5 text-xs text-blue-700 dark:text-blue-400 font-semibold">
               <Megaphone className="w-3.5 h-3.5 shrink-0" />
-              <span>স্পন্সরড</span>
+              <span>{t('sponsoredLabel')}</span>
               <span aria-hidden="true" className="text-slate-400">·</span>
-              <span className="text-slate-500 font-normal">
-                {TARGET_TYPE_LABELS[ad.targetType]}
+              <span className="text-slate-500 dark:text-slate-400 font-normal">
+                {t(TARGET_TYPE_KEYS[ad.targetType])}
               </span>
             </div>
           </div>
@@ -118,16 +129,16 @@ export function SponsoredAdCard({
       </div>
 
       <div className="space-y-1.5">
-        <h3 className="text-base font-bold text-slate-900 leading-snug">{ad.title}</h3>
+        <h3 className="text-base font-bold text-slate-900 dark:text-slate-100 leading-snug">{ad.title}</h3>
         {ad.description && (
-          <p className="text-sm text-slate-700 leading-relaxed whitespace-pre-line">
+          <p className="text-sm text-slate-700 dark:text-slate-300 leading-relaxed whitespace-pre-line">
             {ad.description}
           </p>
         )}
       </div>
 
       {safeMedia && ad.mediaType === 'image' && !imgFailed && (
-        <div className="rounded-xl overflow-hidden bg-slate-100 border border-slate-200/70">
+        <div className="rounded-xl overflow-hidden bg-slate-100 dark:bg-slate-800 border border-slate-200/70 dark:border-slate-700">
           <img
             src={safeMedia}
             alt={ad.title}
@@ -139,7 +150,7 @@ export function SponsoredAdCard({
       )}
 
       {safeMedia && ad.mediaType === 'video' && (
-        <div className="rounded-xl overflow-hidden bg-black border border-slate-200">
+        <div className="rounded-xl overflow-hidden bg-black border border-slate-200 dark:border-slate-700">
           <video
             src={safeMedia}
             controls
@@ -150,18 +161,18 @@ export function SponsoredAdCard({
         </div>
       )}
 
-      <div className="pt-2 border-t border-slate-100 flex items-center justify-between gap-3">
-        <span className="text-xs text-slate-500 truncate">
+      <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-3">
+        <span className="text-xs text-slate-500 dark:text-slate-400 truncate">
           {ad.targetType === 'custom' && ad.targetUrl
             ? ad.targetUrl.replace(/^https?:\/\//i, '').slice(0, 40)
-            : 'বন্ধুমেলা বিজ্ঞাপন'}
+            : t('brandName')}
         </span>
         <button
           type="button"
           onClick={() => onAdClick(ad)}
           className="min-h-[42px] px-4 rounded-xl bg-blue-600 text-white text-xs sm:text-sm font-semibold hover:bg-blue-700 flex items-center gap-1.5 shrink-0 whitespace-nowrap"
         >
-          <span>{ad.ctaLabel || 'বিস্তারিত দেখুন'}</span>
+          <span>{ad.ctaLabel || t('viewDetailsBtn')}</span>
           <ExternalLink className="w-3.5 h-3.5" />
         </button>
       </div>
@@ -198,13 +209,14 @@ export function AdsManagerView({
   onCreateAd,
   onDeleteAd,
 }: AdsManagerViewProps) {
+  const { t, formatNumber, formatTime } = useLanguage();
   const [tab, setTab] = useState<'create' | 'list'>('create');
   const [targetType, setTargetType] = useState<AdCampaign['targetType']>('post');
   const [targetId, setTargetId] = useState('');
   const [targetUrl, setTargetUrl] = useState('');
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
-  const [ctaLabel, setCtaLabel] = useState(CTA_PRESETS[0]);
+  const [ctaLabel, setCtaLabel] = useState(() => t(CTA_PRESET_KEYS[0]));
   const [mediaDataUrl, setMediaDataUrl] = useState('');
   const [mediaUrlInput, setMediaUrlInput] = useState('');
   const [mediaKind, setMediaKind] = useState<'image' | 'video'>('image');
@@ -278,7 +290,7 @@ export function AdsManagerView({
     if (targetType === 'post') {
       return myPosts.map((p) => ({
         id: p.id,
-        label: p.text ? p.text.slice(0, 60) : 'ছবি/লিঙ্ক পোস্ট',
+        label: p.text ? p.text.slice(0, 60) : t('adTargetPost'),
       }));
     }
     if (targetType === 'page') {
@@ -290,46 +302,46 @@ export function AdsManagerView({
     if (targetType === 'product') {
       return myProducts.map((pr) => ({
         id: pr.id,
-        label: `${pr.title} (৳ ${toBanglaDigits(pr.price)})`,
+        label: `${pr.title} (৳ ${formatNumber(pr.price)})`,
       }));
     }
     return [];
-  }, [targetType, myPosts, myPages, myGroups, myProducts]);
+  }, [targetType, myPosts, myPages, myGroups, myProducts, formatNumber, t]);
 
   const selectedGatewayInfo = useMemo(() => {
     switch (paymentMethod) {
       case 'bkash':
         return {
-          title: 'বিকাশ (bKash)',
+          title: t('payMethodBkash'),
           number: paymentConfig.bkashNumber,
-          accountType: paymentConfig.bkashType || 'পার্সোনাল / মার্চেন্ট',
+          accountType: paymentConfig.bkashType || 'Personal / Merchant',
         };
       case 'nagad':
         return {
-          title: 'নগদ (Nagad)',
+          title: t('payMethodNagad'),
           number: paymentConfig.nagadNumber,
-          accountType: paymentConfig.nagadType || 'পার্সোনাল / মার্চেন্ট',
+          accountType: paymentConfig.nagadType || 'Personal / Merchant',
         };
       case 'rocket':
         return {
-          title: 'রকেট (Rocket)',
+          title: t('payMethodRocket'),
           number: paymentConfig.rocketNumber,
-          accountType: paymentConfig.rocketType || 'পার্সোনাল / মার্চেন্ট',
+          accountType: paymentConfig.rocketType || 'Personal / Merchant',
         };
       case 'upay':
         return {
-          title: 'উপায় (Upay)',
+          title: t('payMethodUpay'),
           number: paymentConfig.upayNumber,
-          accountType: paymentConfig.upayType || 'পার্সোনাল / মার্চেন্ট',
+          accountType: paymentConfig.upayType || 'Personal / Merchant',
         };
       case 'card_bank':
         return {
-          title: 'কার্ড / ব্যাংক / SSLCommerz',
+          title: t('payMethodCardBank'),
           number: paymentConfig.bankDetails,
-          accountType: 'ব্যাংক ট্রান্সফার / কার্ড পেমেন্ট',
+          accountType: t('payMethodBankAccount'),
         };
     }
-  }, [paymentMethod, paymentConfig]);
+  }, [paymentMethod, paymentConfig, t]);
 
   const handleCopyNumber = async (text: string, key: string) => {
     if (!text) return;
@@ -352,7 +364,7 @@ export function AdsManagerView({
       setMediaUrlInput('');
       setMediaKind('image');
     } catch (err: unknown) {
-      setFormError(err instanceof Error ? err.message : 'ছবি প্রসেস করা যায়নি।');
+      setFormError(err instanceof Error ? err.message : t('errorGeneric'));
     } finally {
       if (mediaFileRef.current) mediaFileRef.current.value = '';
     }
@@ -365,10 +377,10 @@ export function AdsManagerView({
 
     const cleanTitle = title.trim().slice(0, LIMITS.AD_TITLE_MAX);
     const cleanDesc = description.trim().slice(0, LIMITS.AD_DESC_MAX);
-    const cleanCta = (ctaLabel.trim() || CTA_PRESETS[0]).slice(0, LIMITS.AD_CTA_MAX);
+    const cleanCta = (ctaLabel.trim() || t(CTA_PRESET_KEYS[0])).slice(0, LIMITS.AD_CTA_MAX);
     const isCustom = selectedPackageId === 'custom';
     if (!selectedPackage && !isCustom) {
-      setFormError('অনুগ্রহ করে একটি বিজ্ঞাপন প্যাকেজ নির্বাচন করুন।');
+      setFormError(t('errorGeneric'));
       return;
     }
 
@@ -382,7 +394,7 @@ export function AdsManagerView({
     const cleanTrx = transactionId.trim().slice(0, LIMITS.TRX_ID_MAX);
 
     if (!cleanTitle) {
-      setFormError('বিজ্ঞাপনের শিরোনাম লিখুন।');
+      setFormError(t('errorGeneric'));
       return;
     }
 
@@ -390,14 +402,14 @@ export function AdsManagerView({
     if (targetType === 'custom') {
       const safe = toSafeHttpUrl(targetUrl);
       if (!safe) {
-        setFormError('সঠিক কাস্টম ওয়েব লিঙ্ক দিন (https://...)।');
+        setFormError(t('errorGeneric'));
         return;
       }
       resolvedUrl = safe.slice(0, LIMITS.LINK_URL_MAX);
     } else if (targetUrl.trim()) {
       const safe = toSafeHttpUrl(targetUrl);
       if (!safe) {
-        setFormError('ঐচ্ছিক লিঙ্কটি সঠিক http/https ফরম্যাটে দিন।');
+        setFormError(t('errorGeneric'));
         return;
       }
       resolvedUrl = safe.slice(0, LIMITS.LINK_URL_MAX);
@@ -408,7 +420,7 @@ export function AdsManagerView({
     if (!resolvedMedia && mediaUrlInput.trim()) {
       const safe = toSafeHttpUrl(mediaUrlInput);
       if (!safe) {
-        setFormError('সঠিক ছবি বা ভিডিও লিঙ্ক দিন (https://...)।');
+        setFormError(t('errorGeneric'));
         return;
       }
       resolvedMedia = safe.slice(0, LIMITS.PHOTO_MAX);
@@ -416,20 +428,17 @@ export function AdsManagerView({
         mediaKind === 'video' || /\.(mp4|webm|mov)(\?.*)?$/i.test(safe) ? 'video' : 'image';
     }
 
-    if (!Number.isFinite(budget) || budget < 50 || budget > 10000000) {
-      setFormError('বিজ্ঞাপনের বাজেট ন্যূনতম ৳৫০ টাকা হতে হবে।');
-      return;
-    }
-    if (!Number.isFinite(durationDays) || durationDays < 1 || durationDays > 365) {
-      setFormError('বিজ্ঞাপনের মেয়াদ ১ থেকে ৩৬৫ দিনের মধ্যে হতে হবে।');
-      return;
-    }
-    if (cleanSender.length < 3) {
-      setFormError('যে নম্বর বা অ্যাকাউন্ট থেকে টাকা পাঠিয়েছেন তা লিখুন (কমপক্ষে ৩ অক্ষর)।');
-      return;
-    }
-    if (cleanTrx.length < 3) {
-      setFormError('সঠিক Transaction ID (TrxID) লিখুন (কমপক্ষে ৩ অক্ষর)।');
+    if (
+      !Number.isFinite(budget) ||
+      budget < 50 ||
+      budget > 10000000 ||
+      !Number.isFinite(durationDays) ||
+      durationDays < 1 ||
+      durationDays > 365 ||
+      cleanSender.length < 3 ||
+      cleanTrx.length < 3
+    ) {
+      setFormError(t('errorGeneric'));
       return;
     }
 
@@ -445,7 +454,7 @@ export function AdsManagerView({
         mediaUrl: resolvedMedia,
         mediaType: resolvedMediaType,
         packageId: selectedPackage ? selectedPackage.id : 'custom',
-        packageName: selectedPackage ? selectedPackage.name : 'কাস্টম বাজেট',
+        packageName: selectedPackage ? selectedPackage.name : t('customBudgetTitle'),
         budget,
         durationDays,
         paymentMethod,
@@ -460,12 +469,10 @@ export function AdsManagerView({
       setMediaUrlInput('');
       setSenderNumber('');
       setTransactionId('');
-      setSuccessMsg(
-        'আপনার বিজ্ঞাপন ও পেমেন্টের তথ্য অ্যাডমিনের অনুমোদনের জন্য জমা হয়েছে।',
-      );
+      setSuccessMsg(t('savedToast'));
       setTab('list');
     } catch (err: unknown) {
-      setFormError(err instanceof Error ? err.message : 'বিজ্ঞাপন জমা দেওয়া যায়নি।');
+      setFormError(err instanceof Error ? err.message : t('errorGeneric'));
     } finally {
       setSubmitting(false);
     }
@@ -474,39 +481,39 @@ export function AdsManagerView({
   return (
     <div className="space-y-4">
       {/* Header Card */}
-      <div className="bg-white rounded-2xl border border-slate-200/80 p-4 sm:p-5 space-y-3.5">
+      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-4 sm:p-5 space-y-3.5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h1 className="font-display text-xl font-bold text-slate-900">অ্যাডস ম্যানেজার</h1>
-            <p className="text-xs text-slate-500 mt-0.5">
-              পোস্ট, পেজ, গ্রুপ, মার্কেটপ্লেস পণ্য বা ওয়েবসাইট প্রচার করুন বিকাশ, নগদ, রকেট, উপায় ও কার্ডে
+            <h1 className="font-display text-xl font-bold text-slate-900 dark:text-slate-100">{t('adsManagerTitle')}</h1>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              {t('adsManagerSubtitle')}
             </p>
           </div>
-          <div className="flex items-center gap-1.5 bg-slate-100 p-1 rounded-xl">
+          <div className="flex items-center gap-1.5 bg-slate-100 dark:bg-slate-800 p-1 rounded-xl">
             <button
               type="button"
               onClick={() => setTab('create')}
               className={`min-h-[38px] px-3.5 rounded-lg text-xs font-semibold whitespace-nowrap flex items-center gap-1.5 ${
-                tab === 'create' ? 'bg-white text-blue-700 shadow-xs' : 'text-slate-600'
+                tab === 'create' ? 'bg-white dark:bg-slate-700 text-blue-700 dark:text-blue-300 shadow-xs' : 'text-slate-600 dark:text-slate-300'
               }`}
             >
               <Plus className="w-3.5 h-3.5" />
-              <span>নতুন বিজ্ঞাপন</span>
+              <span>{t('newAdTab')}</span>
             </button>
             <button
               type="button"
               onClick={() => setTab('list')}
               className={`min-h-[38px] px-3.5 rounded-lg text-xs font-semibold whitespace-nowrap tabular-nums ${
-                tab === 'list' ? 'bg-white text-blue-700 shadow-xs' : 'text-slate-600'
+                tab === 'list' ? 'bg-white dark:bg-slate-700 text-blue-700 dark:text-blue-300 shadow-xs' : 'text-slate-600 dark:text-slate-300'
               }`}
             >
-              আমার বিজ্ঞাপন ({toBanglaDigits(myAds.length)})
+              {t('myAdsTabCount', { count: formatNumber(myAds.length) })}
             </button>
           </div>
         </div>
 
         {successMsg && (
-          <div className="rounded-xl bg-blue-50 border border-blue-200 px-3.5 py-2.5 text-xs text-blue-800 font-medium">
+          <div className="rounded-xl bg-blue-50 dark:bg-blue-950/50 border border-blue-200 dark:border-blue-800 px-3.5 py-2.5 text-xs text-blue-800 dark:text-blue-200 font-medium">
             {successMsg}
           </div>
         )}
@@ -515,34 +522,34 @@ export function AdsManagerView({
       {tab === 'create' ? (
         <form
           onSubmit={handleSubmit}
-          className="bg-white rounded-2xl border border-slate-200/80 p-4 sm:p-6 space-y-4"
+          className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-4 sm:p-6 space-y-4"
         >
           <div className="space-y-3">
-            <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+            <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
               <Megaphone className="w-4 h-4 text-blue-600" />
-              <span>১. বিজ্ঞাপনের বিষয়বস্তু ও লক্ষ্য</span>
+              <span>{t('adStep1Title')}</span>
             </h2>
 
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1.5">
-                কী প্রচার করতে চান?
+              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                {t('adTargetTypeQuestion')}
               </label>
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                {(Object.keys(TARGET_TYPE_LABELS) as AdCampaign['targetType'][]).map((t) => (
+                {(Object.keys(TARGET_TYPE_KEYS) as AdCampaign['targetType'][]).map((targetKey) => (
                   <button
-                    key={t}
+                    key={targetKey}
                     type="button"
                     onClick={() => {
-                      setTargetType(t);
+                      setTargetType(targetKey);
                       setTargetId('');
                     }}
                     className={`min-h-[40px] px-3 rounded-xl text-xs font-semibold border transition-colors ${
-                      targetType === t
+                      targetType === targetKey
                         ? 'bg-blue-600 text-white border-blue-600'
-                        : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                        : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700'
                     }`}
                   >
-                    {TARGET_TYPE_LABELS[t]}
+                    {t(TARGET_TYPE_KEYS[targetKey])}
                   </button>
                 ))}
               </div>
@@ -550,15 +557,15 @@ export function AdsManagerView({
 
             {targetType !== 'custom' && (
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">
-                  আপনার তৈরি আইটেম নির্বাচন করুন (ঐচ্ছিক)
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                  {t('adSelectTargetOptional')}
                 </label>
                 <select
                   value={targetId}
                   onChange={(e) => setTargetId(e.target.value)}
-                  className="w-full min-h-[44px] rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900"
+                  className="w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-sm text-slate-900 dark:text-slate-100"
                 >
-                  <option value="">-- তালিকা থেকে বেছে নিন ({toBanglaDigits(selectableTargets.length)}) --</option>
+                  <option value="">{t('adChooseFromList', { count: formatNumber(selectableTargets.length) })}</option>
                   {selectableTargets.map((item) => (
                     <option key={item.id} value={item.id}>
                       {item.label}
@@ -569,8 +576,8 @@ export function AdsManagerView({
             )}
 
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">
-                {targetType === 'custom' ? 'ওয়েবসাইট / গন্তব্য লিঙ্ক *' : 'ঐচ্ছিক বাহ্যিক লিঙ্ক (যদি থাকে)'}
+              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                {targetType === 'custom' ? t('adCustomUrlLabel') : t('adOptionalUrlLabel')}
               </label>
               <input
                 type="url"
@@ -578,59 +585,62 @@ export function AdsManagerView({
                 onChange={(e) => setTargetUrl(e.target.value)}
                 maxLength={LIMITS.LINK_URL_MAX}
                 placeholder="https://example.com"
-                className="w-full min-h-[44px] rounded-xl border border-slate-200 bg-slate-50 px-3.5 text-sm text-slate-900"
+                className="w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 text-sm text-slate-900 dark:text-slate-100"
               />
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">
-                বিজ্ঞাপনের শিরোনাম *
+              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                {t('adTitleLabel')}
               </label>
               <input
                 type="text"
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
                 maxLength={LIMITS.AD_TITLE_MAX}
-                placeholder="যেমন: ঈদ উপলক্ষে বিশেষ ছাড়ে নতুন কালেকশন!"
-                className="w-full min-h-[44px] rounded-xl border border-slate-200 bg-slate-50 px-3.5 text-sm text-slate-900"
+                placeholder={t('adTitleLabel')}
+                className="w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 text-sm text-slate-900 dark:text-slate-100"
               />
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">
-                বিজ্ঞাপনের বিবরণ
+              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                {t('adDescLabel')}
               </label>
               <textarea
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
                 maxLength={LIMITS.AD_DESC_MAX}
                 rows={3}
-                placeholder="ক্রেতা বা দর্শকদের আকৃষ্ট করতে সংক্ষিপ্ত বিবরণ লিখুন..."
-                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm text-slate-900"
+                placeholder={t('adDescLabel')}
+                className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 py-2.5 text-sm text-slate-900 dark:text-slate-100"
               />
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">
-                বাটনের লেখা (CTA)
+              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                {t('adCtaLabel')}
               </label>
               <select
                 value={ctaLabel}
                 onChange={(e) => setCtaLabel(e.target.value)}
-                className="w-full min-h-[44px] rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900"
+                className="w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-sm text-slate-900 dark:text-slate-100"
               >
-                {CTA_PRESETS.map((c) => (
-                  <option key={c} value={c}>
-                    {c}
-                  </option>
-                ))}
+                {CTA_PRESET_KEYS.map((key) => {
+                  const label = t(key);
+                  return (
+                    <option key={key} value={label}>
+                      {label}
+                    </option>
+                  );
+                })}
               </select>
             </div>
 
             {/* Media Image / Video */}
             <div className="space-y-2 pt-1">
-              <label className="block text-xs font-medium text-slate-700">
-                বিজ্ঞাপনের ছবি বা ভিডিও (ঐচ্ছিক)
+              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                {t('adMediaOptionalLabel')}
               </label>
               <input
                 ref={mediaFileRef}
@@ -643,26 +653,26 @@ export function AdsManagerView({
                 <button
                   type="button"
                   onClick={() => mediaFileRef.current?.click()}
-                  className="min-h-[40px] px-3.5 rounded-xl bg-blue-50 text-blue-700 text-xs font-semibold hover:bg-blue-100 flex items-center gap-1.5"
+                  className="min-h-[40px] px-3.5 rounded-xl bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 text-xs font-semibold hover:bg-blue-100 dark:hover:bg-blue-900/50 flex items-center gap-1.5"
                 >
                   <Camera className="w-4 h-4" />
-                  <span>ছবি আপলোড করুন</span>
+                  <span>{t('uploadPhotoBtn')}</span>
                 </button>
                 {mediaDataUrl && (
                   <button
                     type="button"
                     onClick={() => setMediaDataUrl('')}
-                    className="text-xs text-rose-600 font-medium hover:underline"
+                    className="text-xs text-rose-600 dark:text-rose-400 font-medium hover:underline"
                   >
-                    ছবি সরান
+                    {t('removePhoto')}
                   </button>
                 )}
               </div>
               {mediaDataUrl ? (
                 <img
                   src={mediaDataUrl}
-                  alt="বিজ্ঞাপন প্রিভিউ"
-                  className="w-full max-h-48 object-cover rounded-xl border border-slate-200"
+                  alt={t('adTitleLabel')}
+                  className="w-full max-h-48 object-cover rounded-xl border border-slate-200 dark:border-slate-700"
                 />
               ) : (
                 <div className="flex flex-col sm:flex-row gap-2">
@@ -670,18 +680,18 @@ export function AdsManagerView({
                     type="url"
                     value={mediaUrlInput}
                     onChange={(e) => setMediaUrlInput(e.target.value)}
-                    placeholder="অথবা ছবি বা .mp4 ভিডিও লিঙ্ক দিন (https://...)"
-                    className="flex-1 min-h-[42px] rounded-xl border border-slate-200 bg-slate-50 px-3.5 text-xs text-slate-900"
+                    placeholder={t('adMediaUrlPlaceholder')}
+                    className="flex-1 min-h-[42px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 text-xs text-slate-900 dark:text-slate-100"
                   />
                   <select
                     value={mediaKind}
                     onChange={(e) =>
                       setMediaKind(e.target.value === 'video' ? 'video' : 'image')
                     }
-                    className="min-h-[42px] rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs text-slate-900"
+                    className="min-h-[42px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-xs text-slate-900 dark:text-slate-100"
                   >
-                    <option value="image">ছবি</option>
-                    <option value="video">ভিডিও (.mp4)</option>
+                    <option value="image">{t('adMediaTypeImage')}</option>
+                    <option value="video">{t('adMediaTypeVideo')}</option>
                   </select>
                 </div>
               )}
@@ -689,27 +699,27 @@ export function AdsManagerView({
           </div>
 
           {/* Section 2: Dynamic Pricing Packages */}
-          <div className="pt-4 border-t border-slate-100 space-y-3">
+          <div className="pt-4 border-t border-slate-100 dark:border-slate-800 space-y-3">
             <div className="flex items-center justify-between gap-2">
-              <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+              <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
                 <Tag className="w-4 h-4 text-blue-600" />
-                <span>২. অ্যাড প্রাইস প্যাকেজ ও মেয়াদ নির্বাচন</span>
+                <span>{t('adStep2Title')}</span>
               </h2>
               {selectedPackage && (
-                <span className="text-[11px] font-semibold text-blue-700 inline-flex items-center gap-1">
+                <span className="text-[11px] font-semibold text-blue-700 dark:text-blue-400 inline-flex items-center gap-1">
                   <Lock className="w-3 h-3" />
-                  <span>প্যাকেজ নির্ধারিত</span>
+                  <span>{t('adPackageLockedBadge')}</span>
                 </span>
               )}
             </div>
 
             {adPackagesLoading ? (
-              <p className="text-xs text-slate-500 py-4 text-center">
-                প্যাকেজের তালিকা লোড হচ্ছে...
+              <p className="text-xs text-slate-500 dark:text-slate-400 py-4 text-center">
+                {t('adPackagesLoading')}
               </p>
             ) : activePackages.length === 0 && !allowCustomBudget ? (
-              <div className="rounded-xl bg-amber-50 border border-amber-200 p-3.5 text-xs text-amber-800">
-                বর্তমানে কোনো সক্রিয় বিজ্ঞাপন প্যাকেজ নেই। অনুগ্রহ করে অ্যাডমিনের সাথে যোগাযোগ করুন।
+              <div className="rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 p-3.5 text-xs text-amber-800 dark:text-amber-200">
+                {t('adNoActivePackages')}
               </div>
             ) : (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -722,30 +732,30 @@ export function AdsManagerView({
                       onClick={() => handleSelectPackage(pkg)}
                       className={`text-left rounded-2xl border p-4 space-y-2.5 transition-all ${
                         isSelected
-                          ? 'border-blue-600 bg-blue-50/70 ring-2 ring-blue-500/20'
-                          : 'border-slate-200 bg-white hover:border-blue-300'
+                          ? 'border-blue-600 bg-blue-50/70 dark:bg-blue-950/40 ring-2 ring-blue-500/20'
+                          : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800/50 hover:border-blue-300 dark:hover:border-blue-700'
                       }`}
                     >
                       <div className="flex items-start justify-between gap-2">
                         <div>
-                          <p className="text-sm font-bold text-slate-900">{pkg.name}</p>
-                          <p className="text-xs text-slate-500 mt-0.5 tabular-nums">
-                            মেয়াদ: {toBanglaDigits(pkg.durationDays)} দিন · {pkg.estimatedReach}
+                          <p className="text-sm font-bold text-slate-900 dark:text-slate-100">{pkg.name}</p>
+                          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
+                            {t('adDurationLabel')} {formatNumber(pkg.durationDays)} {t('daysUnit')} · {pkg.estimatedReach}
                           </p>
                         </div>
                         <div className="text-right shrink-0">
-                          <span className="text-base font-bold text-blue-700 tabular-nums">
-                            ৳ {toBanglaDigits(pkg.price)}
+                          <span className="text-base font-bold text-blue-700 dark:text-blue-400 tabular-nums">
+                            ৳ {formatNumber(pkg.price)}
                           </span>
                         </div>
                       </div>
 
                       {pkg.features.length > 0 && (
-                        <ul className="space-y-1 pt-1 border-t border-slate-100">
+                        <ul className="space-y-1 pt-1 border-t border-slate-100 dark:border-slate-700">
                           {pkg.features.map((feat, idx) => (
                             <li
                               key={idx}
-                              className="text-xs text-slate-700 flex items-start gap-1.5"
+                              className="text-xs text-slate-700 dark:text-slate-300 flex items-start gap-1.5"
                             >
                               <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0 mt-0.5" />
                               <span>{feat}</span>
@@ -763,19 +773,19 @@ export function AdsManagerView({
                     onClick={handleSelectCustom}
                     className={`text-left rounded-2xl border p-4 space-y-2 transition-all ${
                       selectedPackageId === 'custom'
-                        ? 'border-blue-600 bg-blue-50/70 ring-2 ring-blue-500/20'
-                        : 'border-dashed border-slate-300 bg-slate-50/60 hover:border-blue-400'
+                        ? 'border-blue-600 bg-blue-50/70 dark:bg-blue-950/40 ring-2 ring-blue-500/20'
+                        : 'border-dashed border-slate-300 dark:border-slate-700 bg-slate-50/60 dark:bg-slate-800/40 hover:border-blue-400'
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
+                      <span className="text-sm font-bold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
                         <SlidersHorizontal className="w-4 h-4 text-blue-600" />
-                        <span>কাস্টম বাজেট</span>
+                        <span>{t('customBudgetTitle')}</span>
                       </span>
-                      <span className="text-xs font-semibold text-blue-700">নিজে নির্ধারণ করুন</span>
+                      <span className="text-xs font-semibold text-blue-700 dark:text-blue-400">{t('customBudgetBadge')}</span>
                     </div>
-                    <p className="text-xs text-slate-600 leading-relaxed">
-                      আপনার নিজের পছন্দমতো বাজেট (সর্বনিম্ন ৳৫০) এবং প্রচারের দিন সংখ্যা নির্ধারণ করুন।
+                    <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+                      {t('customBudgetDesc')}
                     </p>
                   </button>
                 )}
@@ -785,8 +795,8 @@ export function AdsManagerView({
             {/* Locked or Custom Budget & Duration Inputs */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">
-                  বাজেট (BDT ৳) *
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                  {t('adBudgetInputLabel')}
                 </label>
                 <input
                   type="number"
@@ -797,14 +807,14 @@ export function AdsManagerView({
                   onChange={(e) => setBudgetStr(e.target.value)}
                   className={`w-full min-h-[44px] rounded-xl border px-3.5 text-sm tabular-nums ${
                     selectedPackage
-                      ? 'border-blue-200 bg-blue-50/50 text-blue-900 font-bold cursor-not-allowed'
-                      : 'border-slate-200 bg-slate-50 text-slate-900'
+                      ? 'border-blue-200 dark:border-blue-800 bg-blue-50/50 dark:bg-blue-950/40 text-blue-900 dark:text-blue-200 font-bold cursor-not-allowed'
+                      : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-slate-100'
                   }`}
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">
-                  মেয়াদ (দিন) *
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                  {t('adDurationInputLabel')}
                 </label>
                 <input
                   type="number"
@@ -815,8 +825,8 @@ export function AdsManagerView({
                   onChange={(e) => setDurationStr(e.target.value)}
                   className={`w-full min-h-[44px] rounded-xl border px-3.5 text-sm tabular-nums ${
                     selectedPackage
-                      ? 'border-blue-200 bg-blue-50/50 text-blue-900 font-bold cursor-not-allowed'
-                      : 'border-slate-200 bg-slate-50 text-slate-900'
+                      ? 'border-blue-200 dark:border-blue-800 bg-blue-50/50 dark:bg-blue-950/40 text-blue-900 dark:text-blue-200 font-bold cursor-not-allowed'
+                      : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-slate-100'
                   }`}
                 />
               </div>
@@ -824,39 +834,39 @@ export function AdsManagerView({
           </div>
 
           {/* Bangladesh Payment Gateways */}
-          <div className="pt-4 border-t border-slate-100 space-y-3">
-            <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+          <div className="pt-4 border-t border-slate-100 dark:border-slate-800 space-y-3">
+            <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
               <Wallet className="w-4 h-4 text-blue-600" />
-              <span>৩. পেমেন্ট সারাংশ ও বাংলাদেশি পেমেন্ট গেটওয়ে</span>
+              <span>{t('adStep3Title')}</span>
             </h2>
 
             {/* Selected Package Summary */}
-            <div className="rounded-2xl bg-slate-50 border border-slate-200/80 p-3.5 grid grid-cols-2 sm:grid-cols-3 gap-2.5 text-xs tabular-nums">
+            <div className="rounded-2xl bg-slate-50 dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700 p-3.5 grid grid-cols-2 sm:grid-cols-3 gap-2.5 text-xs tabular-nums">
               <div>
-                <span className="text-slate-500 block">নির্বাচিত প্যাকেজ</span>
-                <span className="font-bold text-slate-900">
-                  {selectedPackage ? selectedPackage.name : 'কাস্টম বাজেট'}
+                <span className="text-slate-500 dark:text-slate-400 block">{t('adSelectedPackageLabel')}</span>
+                <span className="font-bold text-slate-900 dark:text-slate-100">
+                  {selectedPackage ? selectedPackage.name : t('customBudgetTitle')}
                 </span>
               </div>
               <div>
-                <span className="text-slate-500 block">পরিশোধযোগ্য মূল্য</span>
-                <span className="font-bold text-blue-700">
-                  ৳ {toBanglaDigits(selectedPackage ? selectedPackage.price : Number(budgetStr) || 0)}
+                <span className="text-slate-500 dark:text-slate-400 block">{t('adPayableAmountLabel')}</span>
+                <span className="font-bold text-blue-700 dark:text-blue-400">
+                  ৳ {formatNumber(selectedPackage ? selectedPackage.price : Number(budgetStr) || 0)}
                 </span>
               </div>
               <div>
-                <span className="text-slate-500 block">মেয়াদ ও রিচ</span>
-                <span className="font-bold text-slate-900">
-                  {toBanglaDigits(
+                <span className="text-slate-500 dark:text-slate-400 block">{t('adDurationAndReachLabel')}</span>
+                <span className="font-bold text-slate-900 dark:text-slate-100">
+                  {formatNumber(
                     selectedPackage ? selectedPackage.durationDays : Number(durationStr) || 1,
                   )}{' '}
-                  দিন{selectedPackage ? ` · ${selectedPackage.estimatedReach}` : ''}
+                  {t('daysUnit')}{selectedPackage ? ` · ${selectedPackage.estimatedReach}` : ''}
                 </span>
               </div>
             </div>
 
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-              {(Object.keys(PAYMENT_METHOD_LABELS) as PaymentMethod[]).map((method) => (
+              {(Object.keys(PAYMENT_METHOD_KEYS) as PaymentMethod[]).map((method) => (
                 <button
                   key={method}
                   type="button"
@@ -864,36 +874,36 @@ export function AdsManagerView({
                   className={`min-h-[44px] px-3 rounded-xl text-xs font-semibold border transition-colors text-left ${
                     paymentMethod === method
                       ? 'bg-blue-600 text-white border-blue-600'
-                      : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                      : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700'
                   }`}
                 >
-                  {PAYMENT_METHOD_LABELS[method]}
+                  {t(PAYMENT_METHOD_KEYS[method])}
                 </button>
               ))}
             </div>
 
             {/* Selected Gateway Payment Instructions Box */}
-            <div className="rounded-2xl bg-blue-50/70 border border-blue-200 p-4 space-y-2">
+            <div className="rounded-2xl bg-blue-50/70 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-800 p-4 space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <p className="text-xs font-bold text-blue-900">{selectedGatewayInfo.title}</p>
-                  <p className="text-[11px] text-blue-700">{selectedGatewayInfo.accountType}</p>
+                  <p className="text-xs font-bold text-blue-900 dark:text-blue-200">{selectedGatewayInfo.title}</p>
+                  <p className="text-[11px] text-blue-700 dark:text-blue-400">{selectedGatewayInfo.accountType}</p>
                 </div>
                 {selectedGatewayInfo.number && paymentMethod !== 'card_bank' && (
                   <button
                     type="button"
                     onClick={() => handleCopyNumber(selectedGatewayInfo.number, paymentMethod)}
-                    className="min-h-[36px] px-3 rounded-xl bg-white border border-blue-200 text-blue-700 text-xs font-semibold hover:bg-blue-100 flex items-center gap-1.5"
+                    className="min-h-[36px] px-3 rounded-xl bg-white dark:bg-slate-800 border border-blue-200 dark:border-blue-700 text-blue-700 dark:text-blue-300 text-xs font-semibold hover:bg-blue-100 dark:hover:bg-slate-700 flex items-center gap-1.5"
                   >
                     {copiedKey === paymentMethod ? (
                       <>
                         <Check className="w-3.5 h-3.5" />
-                        <span>কপি হয়েছে</span>
+                        <span>{t('copiedLabel')}</span>
                       </>
                     ) : (
                       <>
                         <Copy className="w-3.5 h-3.5" />
-                        <span>নম্বর কপি</span>
+                        <span>{t('copyNumberBtn')}</span>
                       </>
                     )}
                   </button>
@@ -901,17 +911,17 @@ export function AdsManagerView({
               </div>
 
               {selectedGatewayInfo.number ? (
-                <p className="text-sm sm:text-base font-bold text-slate-900 whitespace-pre-line select-all tabular-nums">
+                <p className="text-sm sm:text-base font-bold text-slate-900 dark:text-slate-100 whitespace-pre-line select-all tabular-nums">
                   {selectedGatewayInfo.number}
                 </p>
               ) : (
-                <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">
-                  অ্যাডমিন এখনো এই পেমেন্ট মাধ্যমের নম্বর সেট করেননি। অনুগ্রহ করে অন্য সক্রিয় পেমেন্ট মাধ্যম ব্যবহার করুন অথবা অ্যাডমিনের সাথে যোগাযোগ করুন।
+                <p className="text-xs text-amber-800 dark:text-amber-200 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 rounded-xl px-3 py-2">
+                  {t('gatewayNotConfigured')}
                 </p>
               )}
 
               {paymentConfig.instructions && (
-                <p className="text-xs text-slate-700 leading-relaxed whitespace-pre-line pt-1">
+                <p className="text-xs text-slate-700 dark:text-slate-300 leading-relaxed whitespace-pre-line pt-1">
                   {paymentConfig.instructions}
                 </p>
               )}
@@ -919,35 +929,35 @@ export function AdsManagerView({
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">
-                  প্রেরকের নম্বর / অ্যাকাউন্ট *
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                  {t('senderNumberLabel')} *
                 </label>
                 <input
                   type="text"
                   value={senderNumber}
                   onChange={(e) => setSenderNumber(e.target.value)}
                   maxLength={40}
-                  placeholder="যেমন: 017XXXXXXXX"
-                  className="w-full min-h-[44px] rounded-xl border border-slate-200 bg-slate-50 px-3.5 text-sm text-slate-900"
+                  placeholder="017XXXXXXXX"
+                  className="w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 text-sm text-slate-900 dark:text-slate-100"
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">
-                  Transaction ID (TrxID) *
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                  {t('trxIdLabel')} *
                 </label>
                 <input
                   type="text"
                   value={transactionId}
                   onChange={(e) => setTransactionId(e.target.value)}
                   maxLength={LIMITS.TRX_ID_MAX}
-                  placeholder="যেমন: 9A7BC12D34"
-                  className="w-full min-h-[44px] rounded-xl border border-slate-200 bg-slate-50 px-3.5 text-sm text-slate-900"
+                  placeholder="9A7BC12D34"
+                  className="w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 text-sm text-slate-900 dark:text-slate-100"
                 />
               </div>
             </div>
           </div>
 
-          {formError && <p className="text-xs text-rose-600 font-medium">{formError}</p>}
+          {formError && <p className="text-xs text-rose-600 dark:text-rose-400 font-medium">{formError}</p>}
 
           <div className="flex justify-end pt-2">
             <button
@@ -955,35 +965,35 @@ export function AdsManagerView({
               disabled={submitting || currentUser.isBlocked}
               className="min-h-[46px] px-6 rounded-xl bg-blue-600 text-white text-sm font-semibold hover:bg-blue-700 disabled:opacity-50"
             >
-              {submitting ? 'জমা হচ্ছে...' : 'বিজ্ঞাপন ও পেমেন্ট জমা দিন'}
+              {submitting ? t('submittingLabel') : t('submitAdBtn')}
             </button>
           </div>
         </form>
       ) : (
         <div className="space-y-3">
           {loading ? (
-            <div className="bg-white rounded-2xl border border-slate-200/80 p-8 text-center text-sm text-slate-500">
-              বিজ্ঞাপনের তালিকা লোড হচ্ছে...
+            <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-8 text-center text-sm text-slate-500 dark:text-slate-400">
+              {t('adListLoading')}
             </div>
           ) : myAds.length === 0 ? (
-            <div className="bg-white rounded-2xl border border-slate-200/80 p-8 text-center space-y-2">
+            <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-8 text-center space-y-2">
               <Megaphone className="w-8 h-8 text-blue-400 mx-auto" />
-              <p className="text-sm font-semibold text-slate-800">
-                আপনি এখনো কোনো বিজ্ঞাপন তৈরি করেননি।
+              <p className="text-sm font-semibold text-slate-800 dark:text-slate-200">
+                {t('adListEmpty')}
               </p>
               <button
                 type="button"
                 onClick={() => setTab('create')}
                 className="min-h-[40px] px-4 rounded-xl bg-blue-600 text-white text-xs font-semibold hover:bg-blue-700 mt-1"
               >
-                প্রথম বিজ্ঞাপন তৈরি করুন
+                {t('adCreateFirstBtn')}
               </button>
             </div>
           ) : (
             myAds.map((ad) => (
               <article
                 key={ad.id}
-                className="bg-white rounded-2xl border border-slate-200/80 p-4 space-y-2.5"
+                className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-4 space-y-2.5"
               >
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
@@ -991,74 +1001,74 @@ export function AdsManagerView({
                       <span
                         className={
                           ad.status === 'approved'
-                            ? 'text-emerald-700'
+                            ? 'text-emerald-700 dark:text-emerald-400'
                             : ad.status === 'rejected'
-                              ? 'text-rose-600'
-                              : 'text-amber-700'
+                              ? 'text-rose-600 dark:text-rose-400'
+                              : 'text-amber-700 dark:text-amber-400'
                         }
                       >
                         {ad.status === 'approved'
-                          ? 'অনুমোদিত (চলমান)'
+                          ? t('adStatusRunning')
                           : ad.status === 'rejected'
-                            ? 'বাতিলকৃত'
-                            : 'অপেক্ষমাণ (যাচাই চলছে)'}
+                            ? t('rejected')
+                            : t('adStatusPendingVerify')}
                       </span>
-                      <span aria-hidden="true" className="text-slate-300">·</span>
-                      <span className="text-slate-500">{TARGET_TYPE_LABELS[ad.targetType]}</span>
-                      <span aria-hidden="true" className="text-slate-300">·</span>
-                      <span className="text-slate-500">{formatBanglaTime(ad.createdAtMs)}</span>
+                      <span aria-hidden="true" className="text-slate-300 dark:text-slate-600">·</span>
+                      <span className="text-slate-500 dark:text-slate-400">{t(TARGET_TYPE_KEYS[ad.targetType])}</span>
+                      <span aria-hidden="true" className="text-slate-300 dark:text-slate-600">·</span>
+                      <span className="text-slate-500 dark:text-slate-400">{formatTime(ad.createdAtMs)}</span>
                     </div>
-                    <h3 className="text-base font-bold text-slate-900 mt-1">{ad.title}</h3>
+                    <h3 className="text-base font-bold text-slate-900 dark:text-slate-100 mt-1">{ad.title}</h3>
                   </div>
 
                   {ad.status !== 'approved' && (
                     <button
                       type="button"
                       onClick={() => onDeleteAd(ad)}
-                      aria-label="বিজ্ঞাপন মুছুন"
-                      className="min-w-[40px] min-h-[40px] rounded-xl bg-rose-50 text-rose-600 hover:bg-rose-100 flex items-center justify-center shrink-0"
+                      aria-label={t('delete')}
+                      className="min-w-[40px] min-h-[40px] rounded-xl bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 hover:bg-rose-100 dark:hover:bg-rose-900/50 flex items-center justify-center shrink-0"
                     >
                       <Trash2 className="w-4 h-4" />
                     </button>
                   )}
                 </div>
 
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs bg-slate-50 rounded-xl p-3 tabular-nums">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs bg-slate-50 dark:bg-slate-800 rounded-xl p-3 tabular-nums">
                   <div>
-                    <span className="text-slate-500 block">প্যাকেজ ও বাজেট</span>
-                    <span className="font-bold text-slate-900">
-                      {ad.packageName ? `${ad.packageName} · ` : ''}৳ {toBanglaDigits(ad.budget)}
+                    <span className="text-slate-500 dark:text-slate-400 block">{t('adBudgetInputLabel').replace(' *', '')}</span>
+                    <span className="font-bold text-slate-900 dark:text-slate-100">
+                      {ad.packageName ? `${ad.packageName} · ` : ''}৳ {formatNumber(ad.budget)}
                     </span>
                   </div>
                   <div>
-                    <span className="text-slate-500 block">মেয়াদ</span>
-                    <span className="font-bold text-slate-900">
-                      {toBanglaDigits(ad.durationDays)} দিন
+                    <span className="text-slate-500 dark:text-slate-400 block">{t('adDurationLabel').replace(':', '')}</span>
+                    <span className="font-bold text-slate-900 dark:text-slate-100">
+                      {formatNumber(ad.durationDays)} {t('daysUnit')}
                     </span>
                   </div>
                   <div>
-                    <span className="text-slate-500 block">গেটওয়ে</span>
-                    <span className="font-bold text-slate-900 truncate block">
-                      {PAYMENT_METHOD_LABELS[ad.paymentMethod]}
+                    <span className="text-slate-500 dark:text-slate-400 block">{t('paymentMethodTitle')}</span>
+                    <span className="font-bold text-slate-900 dark:text-slate-100 truncate block">
+                      {t(PAYMENT_METHOD_KEYS[ad.paymentMethod])}
                     </span>
                   </div>
                   <div>
-                    <span className="text-slate-500 block">ক্লিক</span>
-                    <span className="font-bold text-blue-700 inline-flex items-center gap-1">
+                    <span className="text-slate-500 dark:text-slate-400 block">{t('clicksLabel')}</span>
+                    <span className="font-bold text-blue-700 dark:text-blue-400 inline-flex items-center gap-1">
                       <MousePointerClick className="w-3.5 h-3.5" />
-                      {toBanglaDigits(ad.clicks)}
+                      {formatNumber(ad.clicks)}
                     </span>
                   </div>
                 </div>
 
-                <p className="text-xs text-slate-600">
-                  প্রেরকের নম্বর: <strong className="text-slate-800">{ad.senderNumber}</strong> ·
-                  TrxID: <strong className="text-slate-800">{ad.transactionId}</strong>
+                <p className="text-xs text-slate-600 dark:text-slate-400">
+                  {t('senderNumberLabel')}: <strong className="text-slate-800 dark:text-slate-200">{ad.senderNumber}</strong> ·{' '}
+                  TrxID: <strong className="text-slate-800 dark:text-slate-200">{ad.transactionId}</strong>
                 </p>
 
                 {ad.adminNote && (
-                  <p className="text-xs text-slate-700 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">
-                    অ্যাডমিনের মন্তব্য: {ad.adminNote}
+                  <p className="text-xs text-slate-700 dark:text-amber-200 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 rounded-xl px-3 py-2">
+                    {t('adminNoteLabel')} {ad.adminNote}
                   </p>
                 )}
               </article>
