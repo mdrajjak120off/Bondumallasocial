@@ -1200,7 +1200,7 @@ service cloud.firestore {
       allow get: if isSignedIn() && isValidId(communityId) && (
         resource == null || resource.data.type in ['page', 'group']
       );
-      allow list: if isSignedIn() && resource.data.type in ['page', 'group'];
+      allow list: if isSignedIn() && (resource.data.type in ['page', 'group'] || isAdmin());
       allow create: if isSignedIn() && isValidId(communityId)
         && isCallerNotBlocked()
         && isValidCommunity(incoming())
@@ -1211,7 +1211,7 @@ service cloud.firestore {
       allow update: if isSignedIn() && isValidId(communityId)
         && isCallerNotBlocked()
         && isValidCommunity(incoming())
-        && incoming().creatorId == existing().creatorId
+        && (incoming().creatorId == existing().creatorId || isAdmin())
         && incoming().type == existing().type
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
@@ -1236,7 +1236,7 @@ service cloud.firestore {
       allow get: if isSignedIn() && isValidId(pageId) && (
         resource == null || resource.data.type == 'page'
       );
-      allow list: if isSignedIn() && resource.data.type == 'page';
+      allow list: if isSignedIn() && (resource.data.type == 'page' || isAdmin());
       allow create: if isSignedIn() && isValidId(pageId)
         && isCallerNotBlocked()
         && isValidCommunity(incoming())
@@ -1251,7 +1251,7 @@ service cloud.firestore {
       allow update: if isSignedIn() && isValidId(pageId)
         && isCallerNotBlocked()
         && isValidCommunity(incoming())
-        && incoming().creatorId == existing().creatorId
+        && (incoming().creatorId == existing().creatorId || isAdmin())
         && incoming().type == existing().type
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
@@ -1294,7 +1294,7 @@ service cloud.firestore {
       allow get: if isSignedIn() && isValidId(groupId) && (
         resource == null || resource.data.type == 'group'
       );
-      allow list: if isSignedIn() && resource.data.type == 'group';
+      allow list: if isSignedIn() && (resource.data.type == 'group' || isAdmin());
       allow create: if isSignedIn() && isValidId(groupId)
         && isCallerNotBlocked()
         && isValidCommunity(incoming())
@@ -1309,7 +1309,7 @@ service cloud.firestore {
       allow update: if isSignedIn() && isValidId(groupId)
         && isCallerNotBlocked()
         && isValidCommunity(incoming())
-        && incoming().creatorId == existing().creatorId
+        && (incoming().creatorId == existing().creatorId || isAdmin())
         && incoming().type == existing().type
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
@@ -1338,7 +1338,7 @@ service cloud.firestore {
       allow get: if isSignedIn() && isValidId(shortId) && (
         resource == null || resource.data.sourceType in ['upload', 'youtube', 'direct']
       );
-      allow list: if isSignedIn() && resource.data.sourceType in ['upload', 'youtube', 'direct'];
+      allow list: if isSignedIn() && (resource.data.sourceType in ['upload', 'youtube', 'direct'] || isAdmin());
       allow create: if isSignedIn() && isValidId(shortId)
         && isCallerNotBlocked()
         && isValidShortVideo(incoming())
@@ -1557,7 +1557,7 @@ service cloud.firestore {
         && isValidCreatorSettings(incoming(), scopeId)
         && incoming().scopeId == existing().scopeId
         && incoming().scopeType == existing().scopeType
-        && incoming().ownerId == existing().ownerId
+        && (incoming().ownerId == existing().ownerId || (isAdmin() && existing().scopeType == 'page'))
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
@@ -1567,7 +1567,7 @@ service cloud.firestore {
             ])) ||
           (isAdmin()
             && incoming().diff(existing()).affectedKeys().hasOnly([
-              'monetization', 'policyStatus', 'policyNote', 'updatedAt'
+              'monetization', 'policyStatus', 'policyNote', 'ownerId', 'updatedAt'
             ]))
         );
       allow delete: if isSignedIn() && isValidId(scopeId) && (

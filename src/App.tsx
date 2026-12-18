@@ -70,6 +70,12 @@ import {
 } from './lib/bangla';
 import { LanguageProvider, useLanguage } from './lib/i18n';
 import {
+  CascadeDeleteOptions,
+  CascadeDeletePlan,
+  CascadeDeleteSummary,
+  executeCascadeDelete,
+} from './lib/cascadeDelete';
+import {
   AdCampaign,
   AdPackage,
   AdminRevenueEntry,
@@ -3438,6 +3444,34 @@ function BondhumelaApp() {
     }
   };
 
+  const handleAdminCascadeDeleteUser = async (
+    target: UserProfile,
+    plan: CascadeDeletePlan,
+    options: CascadeDeleteOptions,
+  ): Promise<CascadeDeleteSummary> => {
+    if (!isAdmin || target.uid === currentUser?.uid) {
+      throw new Error(t('errorGeneric'));
+    }
+    try {
+      const summary = await executeCascadeDelete(plan, options);
+      const baseMsg = t('adminCascadeSuccessToast', {
+        name: target.displayName,
+        deleted: formatNumber(summary.deletedDocsCount),
+      });
+      const transferSuffix =
+        summary.transferredCommunitiesCount > 0
+          ? t('adminCascadeTransferSuccessSuffix', {
+              count: formatNumber(summary.transferredCommunitiesCount),
+            })
+          : '';
+      showToast(`${baseMsg}${transferSuffix}`);
+      return summary;
+    } catch (err) {
+      showToast(t('adminCascadeErrorToast'));
+      throw err;
+    }
+  };
+
   const handleAdminToggleApproveMarketplace = async (item: MarketplaceItem) => {
     if (!isAdmin) return;
     try {
@@ -5573,6 +5607,7 @@ function BondhumelaApp() {
                     onToggleBlockUser={handleAdminToggleBlockUser}
                     onToggleVerifyUser={handleAdminToggleVerifyUser}
                     onDeleteUser={handleAdminDeleteUser}
+                    onCascadeDeleteUser={handleAdminCascadeDeleteUser}
                     onDeletePost={handleDeletePost}
                     onDeleteShort={handleDeleteShort}
                     onDeletePage={(page) => handleDeleteCommunity('page', page)}

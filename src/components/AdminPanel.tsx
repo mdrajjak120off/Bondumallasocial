@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowLeft,
   BadgeCheck,
   Ban,
@@ -11,7 +12,9 @@ import {
   EyeOff,
   FileText,
   Headphones,
+  Info,
   LayoutDashboard,
+  Loader2,
   Megaphone,
   Pencil,
   Plus,
@@ -23,6 +26,7 @@ import {
   Tag,
   Trash2,
   Unlock,
+  UserX,
   Users,
   Wallet,
   X,
@@ -53,6 +57,14 @@ import {
   WithdrawalRequest,
 } from '../types/social';
 import { useLanguage } from '../lib/i18n';
+import {
+  CascadeDeleteOptions,
+  CascadeDeletePlan,
+  CascadeDeleteProgress,
+  CascadeDeleteSummary,
+  getCascadeCounts,
+  scanUserCascadeData,
+} from '../lib/cascadeDelete';
 import { UserAvatar, VerifiedBadge } from './Avatar';
 import { PAYMENT_METHOD_LABELS } from './AdsManagerView';
 import { createDefaultCreatorSettings } from './CreatorDashboardView';
@@ -99,6 +111,11 @@ interface AdminPanelProps {
   onToggleBlockUser: (user: UserProfile) => Promise<void>;
   onToggleVerifyUser: (user: UserProfile) => Promise<void>;
   onDeleteUser: (user: UserProfile) => Promise<void>;
+  onCascadeDeleteUser: (
+    user: UserProfile,
+    plan: CascadeDeletePlan,
+    options: CascadeDeleteOptions,
+  ) => Promise<CascadeDeleteSummary>;
   onDeletePost: (post: Post) => Promise<void>;
   onDeleteShort: (short: ShortVideo) => Promise<void>;
   onDeletePage: (page: Community) => Promise<void>;
@@ -191,6 +208,7 @@ export function AdminPanel({
   onToggleBlockUser,
   onToggleVerifyUser,
   onDeleteUser,
+  onCascadeDeleteUser,
   onDeletePost,
   onDeleteShort,
   onDeletePage,
@@ -231,6 +249,23 @@ export function AdminPanel({
   const [busy, setBusy] = useState(false);
   const [statusMsg, setStatusMsg] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
+
+  // Cascade Delete modal state
+  const [cascadeTarget, setCascadeTarget] = useState<UserProfile | null>(null);
+  const [cascadeLoading, setCascadeLoading] = useState(false);
+  const [cascadeScanError, setCascadeScanError] = useState('');
+  const [cascadePlan, setCascadePlan] = useState<CascadeDeletePlan | null>(null);
+  const [cascadeIncludeMarketplace, setCascadeIncludeMarketplace] = useState(true);
+  const [cascadeCommunityAction, setCascadeCommunityAction] = useState<'transfer' | 'delete'>(
+    'transfer',
+  );
+  const [cascadeOwnerSearch, setCascadeOwnerSearch] = useState('');
+  const [cascadeSelectedOwnerId, setCascadeSelectedOwnerId] = useState('');
+  const [cascadeConfirmChecked, setCascadeConfirmChecked] = useState(false);
+  const [cascadeConfirmText, setCascadeConfirmText] = useState('');
+  const [cascadeExecuting, setCascadeExecuting] = useState(false);
+  const [cascadeProgress, setCascadeProgress] = useState<CascadeDeleteProgress | null>(null);
+  const [cascadeExecError, setCascadeExecError] = useState('');
 
   // Support tickets & creator policy override state
   const [ticketFilter, setTicketFilter] = useState<'all' | 'open' | 'in_review' | 'resolved'>('all');
@@ -1373,7 +1408,7 @@ export function AdminPanel({
               return (
                 <div
                   key={u.uid}
-                  className="py-3 first:pt-0 last:pb-0 flex items-center justify-between gap-3"
+                  className="py-3 first:pt-0 last:pb-0 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                 >
                   <div className="flex items-center gap-3 min-w-0">
                     <UserAvatar name={u.displayName} photoUrl={u.photoUrl} size="sm" />
@@ -1393,7 +1428,7 @@ export function AdminPanel({
                       </p>
                     </div>
                   </div>
-                  <div className="flex items-center gap-1.5 shrink-0">
+                  <div className="flex flex-wrap items-center gap-1.5 sm:shrink-0">
                     <button
                       type="button"
                       onClick={() => onToggleVerifyUser(u)}
@@ -1432,10 +1467,46 @@ export function AdminPanel({
                         <button
                           type="button"
                           onClick={() => onDeleteUser(u)}
-                          aria-label={t('delete')}
+                          title={t('adminDeleteUserBtn')}
+                          aria-label={t('adminDeleteUserBtn')}
                           className="min-w-[38px] min-h-[38px] rounded-xl bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 hover:bg-rose-100 dark:hover:bg-rose-900/60 flex items-center justify-center"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            setCascadeTarget(u);
+                            setCascadeLoading(true);
+                            setCascadeScanError('');
+                            setCascadePlan(null);
+                            setCascadeIncludeMarketplace(true);
+                            setCascadeCommunityAction('transfer');
+                            setCascadeOwnerSearch('');
+                            const defaultOwner =
+                              users.find((x) => x.uid === currentUser.uid && x.uid !== u.uid) ||
+                              users.find((x) => x.uid !== u.uid && !x.isBlocked) ||
+                              null;
+                            setCascadeSelectedOwnerId(defaultOwner?.uid || '');
+                            setCascadeConfirmChecked(false);
+                            setCascadeConfirmText('');
+                            setCascadeProgress(null);
+                            setCascadeExecError('');
+                            try {
+                              const scanned = await scanUserCascadeData(u.uid);
+                              setCascadePlan(scanned);
+                            } catch (err: unknown) {
+                              setCascadeScanError(
+                                err instanceof Error ? err.message : t('adminCascadeScanError'),
+                              );
+                            } finally {
+                              setCascadeLoading(false);
+                            }
+                          }}
+                          className="min-h-[38px] px-2.5 rounded-xl bg-rose-600 text-white hover:bg-rose-700 text-xs font-semibold flex items-center gap-1 whitespace-nowrap"
+                        >
+                          <UserX className="w-3.5 h-3.5" />
+                          <span>{t('adminCascadeDeleteBtn')}</span>
                         </button>
                       </>
                     )}
@@ -2860,6 +2931,521 @@ export function AdminPanel({
       )}
         </div>
       </div>
+
+      {/* Cascade Delete & Ownership Transfer Modal */}
+      {cascadeTarget && (() => {
+        const ownedCommunitiesCount = cascadePlan
+          ? cascadePlan.ownedPages.length + cascadePlan.ownedGroups.length
+          : 0;
+        const counts = cascadePlan
+          ? getCascadeCounts(cascadePlan, cascadeIncludeMarketplace, cascadeCommunityAction)
+          : null;
+
+        const eligibleOwners = users
+          .filter((candidate) => candidate.uid !== cascadeTarget.uid && !candidate.isBlocked)
+          .sort((a, b) => {
+            const roleWeight = (r?: string) =>
+              r === 'admin' ? 0 : r === 'moderator' ? 1 : 2;
+            return roleWeight(a.role) - roleWeight(b.role);
+          });
+
+        const ownerQuery = cascadeOwnerSearch.trim().toLowerCase();
+        const filteredOwners = eligibleOwners.filter((candidate) => {
+          if (!ownerQuery) return true;
+          const roleText = candidate.role || 'user';
+          return (
+            candidate.displayName.toLowerCase().includes(ownerQuery) ||
+            candidate.uid.toLowerCase().includes(ownerQuery) ||
+            roleText.toLowerCase().includes(ownerQuery) ||
+            (candidate.city || '').toLowerCase().includes(ownerQuery)
+          );
+        });
+
+        const selectedOwner =
+          eligibleOwners.find((c) => c.uid === cascadeSelectedOwnerId) || null;
+
+        const needsTransferOwner =
+          ownedCommunitiesCount > 0 && cascadeCommunityAction === 'transfer';
+
+        const canSubmitCascade =
+          !cascadeLoading &&
+          !cascadeExecuting &&
+          Boolean(cascadePlan) &&
+          cascadeConfirmChecked &&
+          cascadeConfirmText.trim().toUpperCase() === 'DELETE' &&
+          (!needsTransferOwner || Boolean(selectedOwner));
+
+        const handleRetryScan = async () => {
+          if (!cascadeTarget) return;
+          setCascadeLoading(true);
+          setCascadeScanError('');
+          try {
+            const scanned = await scanUserCascadeData(cascadeTarget.uid);
+            setCascadePlan(scanned);
+          } catch (err: unknown) {
+            setCascadeScanError(
+              err instanceof Error ? err.message : t('adminCascadeScanError'),
+            );
+          } finally {
+            setCascadeLoading(false);
+          }
+        };
+
+        const handleRunCascade = async () => {
+          if (!cascadeTarget || !cascadePlan || !canSubmitCascade) return;
+          setCascadeExecuting(true);
+          setCascadeExecError('');
+          setCascadeProgress(null);
+          try {
+            const summary = await onCascadeDeleteUser(cascadeTarget, cascadePlan, {
+              includeMarketplace: cascadeIncludeMarketplace,
+              communityAction: cascadeCommunityAction,
+              transferToUser: needsTransferOwner ? selectedOwner : null,
+              onProgress: (prog) => setCascadeProgress(prog),
+            });
+            setStatusMsg(
+              t('adminCascadeSuccessToast', {
+                name: cascadeTarget.displayName,
+                deleted: formatNumber(summary.deletedDocsCount),
+              }) +
+                (summary.transferredCommunitiesCount > 0
+                  ? t('adminCascadeTransferSuccessSuffix', {
+                      count: formatNumber(summary.transferredCommunitiesCount),
+                    })
+                  : ''),
+            );
+            setCascadeTarget(null);
+            setCascadePlan(null);
+          } catch (err: unknown) {
+            setCascadeExecError(
+              err instanceof Error ? err.message : t('adminCascadeErrorToast'),
+            );
+          } finally {
+            setCascadeExecuting(false);
+          }
+        };
+
+        return (
+          <div
+            className="fixed inset-0 z-50 bg-slate-900/65 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="cascade-delete-modal-title"
+          >
+            <div className="w-full sm:max-w-2xl bg-white dark:bg-slate-900 rounded-t-3xl sm:rounded-3xl border border-slate-200 dark:border-slate-800 max-h-[90vh] flex flex-col overflow-hidden shadow-2xl">
+              {/* Header */}
+              <div className="px-5 py-4 border-b border-slate-100 dark:border-slate-800 flex items-start justify-between gap-3">
+                <div className="flex items-start gap-3 min-w-0">
+                  <div className="w-10 h-10 rounded-xl bg-rose-50 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0">
+                    <AlertTriangle className="w-5 h-5" />
+                  </div>
+                  <div className="min-w-0">
+                    <h2
+                      id="cascade-delete-modal-title"
+                      className="text-base font-bold text-slate-900 dark:text-slate-100"
+                    >
+                      {t('adminCascadeModalTitle')}
+                    </h2>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                      {t('adminCascadeModalSubtitle', { name: cascadeTarget.displayName })}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={cascadeExecuting}
+                  onClick={() => {
+                    if (!cascadeExecuting) setCascadeTarget(null);
+                  }}
+                  aria-label={t('close')}
+                  className="p-2 rounded-full text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              {/* Body */}
+              <div className="p-5 overflow-y-auto space-y-4">
+                {cascadeLoading && (
+                  <div className="py-10 flex flex-col items-center justify-center gap-2.5 text-slate-500 dark:text-slate-400">
+                    <Loader2 className="w-6 h-6 animate-spin text-blue-600 dark:text-blue-400" />
+                    <p className="text-xs font-medium">{t('adminCascadeScanning')}</p>
+                  </div>
+                )}
+
+                {!cascadeLoading && cascadeScanError && (
+                  <div className="rounded-xl border border-rose-200 dark:border-rose-900/60 bg-rose-50 dark:bg-rose-950/40 p-4 space-y-2.5">
+                    <p className="text-xs font-semibold text-rose-700 dark:text-rose-300">
+                      {cascadeScanError}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={handleRetryScan}
+                      className="min-h-[34px] px-3 rounded-lg bg-rose-600 text-white text-xs font-semibold hover:bg-rose-700"
+                    >
+                      {isBn ? 'আবার চেষ্টা করুন' : 'Retry'}
+                    </button>
+                  </div>
+                )}
+
+                {!cascadeLoading && cascadePlan && counts && (
+                  <>
+                    {/* Exact Affected Document Counts */}
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between">
+                        <h3 className="text-xs font-bold text-slate-800 dark:text-slate-200 uppercase tracking-wide">
+                          {t('adminCascadeAffectedDocs')}
+                        </h3>
+                        <span className="text-xs font-bold text-rose-600 dark:text-rose-400 tabular-nums">
+                          {formatNumber(counts.totalAffectedDocs)}{' '}
+                          {isBn ? 'ডকুমেন্ট' : 'docs'}
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 tabular-nums">
+                        {[
+                          { label: t('adminCascadeCountUsers'), val: counts.users },
+                          { label: t('adminCascadeCountPosts'), val: counts.posts },
+                          { label: t('adminCascadeCountShorts'), val: counts.shorts },
+                          { label: t('adminCascadeCountComments'), val: counts.comments },
+                          { label: t('adminCascadeCountMarketplace'), val: counts.marketplace },
+                          { label: t('adminCascadeCountPages'), val: counts.pages },
+                          { label: t('adminCascadeCountGroups'), val: counts.groups },
+                        ].map((stat) => (
+                          <div
+                            key={stat.label}
+                            className="rounded-xl border border-slate-200/80 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/60 px-3 py-2"
+                          >
+                            <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                              {stat.label}
+                            </p>
+                            <p className="text-sm font-bold text-slate-900 dark:text-slate-100 mt-0.5">
+                              {formatNumber(stat.val)}
+                            </p>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* Optional Marketplace Deletion Toggle */}
+                    {counts.totalMarketplaceAvailable > 0 && (
+                      <label className="flex items-center gap-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/60 dark:bg-slate-800/50 px-3.5 py-2.5 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={cascadeIncludeMarketplace}
+                          disabled={cascadeExecuting}
+                          onChange={(e) => setCascadeIncludeMarketplace(e.target.checked)}
+                          className="w-4 h-4 rounded text-blue-600 focus:ring-blue-500"
+                        />
+                        <span className="text-xs font-medium text-slate-800 dark:text-slate-200">
+                          {t('adminCascadeIncludeMarketplace', {
+                            count: formatNumber(counts.totalMarketplaceAvailable),
+                          })}
+                        </span>
+                      </label>
+                    )}
+
+                    {/* Pages & Groups Ownership Choice (Only if user owns Pages or Groups) */}
+                    {ownedCommunitiesCount > 0 && (
+                      <div className="rounded-2xl border border-blue-200 dark:border-blue-900/60 bg-blue-50/50 dark:bg-blue-950/25 p-4 space-y-3">
+                        <div>
+                          <h3 className="text-xs font-bold text-slate-900 dark:text-slate-100">
+                            {t('adminCascadeOwnershipTitle', {
+                              pages: formatNumber(cascadePlan.ownedPages.length),
+                              groups: formatNumber(cascadePlan.ownedGroups.length),
+                            })}
+                          </h3>
+                          <p className="text-[11px] text-slate-600 dark:text-slate-300 mt-0.5">
+                            {t('adminCascadeOwnershipDesc')}
+                          </p>
+                          <div className="flex flex-wrap gap-1.5 mt-2">
+                            {cascadePlan.ownedPages.map((pg) => (
+                              <span
+                                key={pg.id}
+                                className="text-[11px] font-medium px-2 py-0.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300"
+                              >
+                                {t('pageLabel')}: {pg.name}
+                              </span>
+                            ))}
+                            {cascadePlan.ownedGroups.map((grp) => (
+                              <span
+                                key={grp.id}
+                                className="text-[11px] font-medium px-2 py-0.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300"
+                              >
+                                {t('groupLabel')}: {grp.name}
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+
+                        <div className="space-y-2">
+                          {/* Option 1: Transfer Ownership */}
+                          <label
+                            className={`block rounded-xl border p-3 cursor-pointer transition-colors ${
+                              cascadeCommunityAction === 'transfer'
+                                ? 'border-blue-600 bg-white dark:bg-slate-900'
+                                : 'border-slate-200 dark:border-slate-700 bg-white/60 dark:bg-slate-900/50'
+                            }`}
+                          >
+                            <div className="flex items-start gap-2.5">
+                              <input
+                                type="radio"
+                                name="cascadeCommunityAction"
+                                value="transfer"
+                                checked={cascadeCommunityAction === 'transfer'}
+                                disabled={cascadeExecuting}
+                                onChange={() => setCascadeCommunityAction('transfer')}
+                                className="mt-0.5 text-blue-600 focus:ring-blue-500"
+                              />
+                              <div className="min-w-0">
+                                <p className="text-xs font-bold text-slate-900 dark:text-slate-100">
+                                  {t('adminCascadeTransferOption')}
+                                </p>
+                                <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 leading-relaxed">
+                                  {t('adminCascadeTransferOptionDesc')}
+                                </p>
+                              </div>
+                            </div>
+                          </label>
+
+                          {/* Searchable New Owner Picker */}
+                          {cascadeCommunityAction === 'transfer' && (
+                            <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-3 space-y-2">
+                              <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300">
+                                {t('adminCascadeSelectNewOwner')}
+                              </label>
+                              <div className="relative">
+                                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                                <input
+                                  type="search"
+                                  value={cascadeOwnerSearch}
+                                  disabled={cascadeExecuting}
+                                  onChange={(e) => setCascadeOwnerSearch(e.target.value)}
+                                  placeholder={t('adminCascadeSearchOwnerPlaceholder')}
+                                  className="w-full min-h-[36px] rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 pl-8 pr-3 text-xs text-slate-900 dark:text-slate-100"
+                                />
+                              </div>
+
+                              <div className="max-h-40 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800 rounded-lg border border-slate-100 dark:border-slate-800">
+                                {filteredOwners.length === 0 ? (
+                                  <p className="text-[11px] text-slate-500 dark:text-slate-400 p-2.5 text-center">
+                                    {t('adminCascadeNoOwnerFound')}
+                                  </p>
+                                ) : (
+                                  filteredOwners.map((candidate) => {
+                                    const isChosen = selectedOwner?.uid === candidate.uid;
+                                    const roleText =
+                                      candidate.role === 'admin'
+                                        ? t('adminBadge')
+                                        : candidate.role === 'moderator'
+                                          ? t('moderatorBadge')
+                                          : t('userBadge');
+                                    return (
+                                      <button
+                                        key={candidate.uid}
+                                        type="button"
+                                        disabled={cascadeExecuting}
+                                        onClick={() => setCascadeSelectedOwnerId(candidate.uid)}
+                                        className={`w-full px-2.5 py-2 flex items-center justify-between gap-2 text-left transition-colors ${
+                                          isChosen
+                                            ? 'bg-blue-50 dark:bg-blue-950/60'
+                                            : 'hover:bg-slate-50 dark:hover:bg-slate-800/70'
+                                        }`}
+                                      >
+                                        <div className="flex items-center gap-2 min-w-0">
+                                          <UserAvatar
+                                            name={candidate.displayName}
+                                            photoUrl={candidate.photoUrl}
+                                            size="sm"
+                                          />
+                                          <div className="min-w-0">
+                                            <p className="text-xs font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-1 truncate">
+                                              <span className="truncate">
+                                                {candidate.displayName}
+                                              </span>
+                                              {candidate.isVerified && <VerifiedBadge size="xs" />}
+                                            </p>
+                                            <p className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                                              {roleText}
+                                              {candidate.city ? ` · ${candidate.city}` : ''} ·{' '}
+                                              {candidate.uid.slice(0, 8)}
+                                            </p>
+                                          </div>
+                                        </div>
+                                        {isChosen && (
+                                          <Check className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
+                                        )}
+                                      </button>
+                                    );
+                                  })
+                                )}
+                              </div>
+
+                              {!selectedOwner && (
+                                <p className="text-[11px] font-medium text-amber-700 dark:text-amber-300">
+                                  {t('adminCascadeSelectOwnerRequired')}
+                                </p>
+                              )}
+
+                              {counts.preservedCommunityPostsCount > 0 && (
+                                <p className="text-[11px] text-blue-700 dark:text-blue-300 font-medium">
+                                  {t('adminCascadeCommunityPostsNote', {
+                                    count: formatNumber(counts.preservedCommunityPostsCount),
+                                  })}
+                                </p>
+                              )}
+                            </div>
+                          )}
+
+                          {/* Option 2: Delete Pages & Groups */}
+                          <label
+                            className={`block rounded-xl border p-3 cursor-pointer transition-colors ${
+                              cascadeCommunityAction === 'delete'
+                                ? 'border-rose-600 bg-rose-50/40 dark:bg-rose-950/20'
+                                : 'border-slate-200 dark:border-slate-700 bg-white/60 dark:bg-slate-900/50'
+                            }`}
+                          >
+                            <div className="flex items-start gap-2.5">
+                              <input
+                                type="radio"
+                                name="cascadeCommunityAction"
+                                value="delete"
+                                checked={cascadeCommunityAction === 'delete'}
+                                disabled={cascadeExecuting}
+                                onChange={() => setCascadeCommunityAction('delete')}
+                                className="mt-0.5 text-rose-600 focus:ring-rose-500"
+                              />
+                              <div className="min-w-0">
+                                <p className="text-xs font-bold text-rose-700 dark:text-rose-300">
+                                  {t('adminCascadeDeleteCommunitiesOption')}
+                                </p>
+                                <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 leading-relaxed">
+                                  {t('adminCascadeDeleteCommunitiesDesc')}
+                                </p>
+                              </div>
+                            </div>
+                          </label>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Firebase Auth Admin SDK Notice */}
+                    <div className="rounded-xl border border-amber-200 dark:border-amber-900/60 bg-amber-50 dark:bg-amber-950/40 px-3.5 py-2.5 flex items-start gap-2 text-xs text-amber-800 dark:text-amber-200">
+                      <Info className="w-4 h-4 shrink-0 mt-0.5" />
+                      <p className="leading-relaxed">{t('adminAuthDeleteNotice')}</p>
+                    </div>
+
+                    {/* Safety Guard: Checkbox + DELETE Text Input */}
+                    <div className="space-y-3 pt-1">
+                      <label className="flex items-start gap-2.5 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={cascadeConfirmChecked}
+                          disabled={cascadeExecuting}
+                          onChange={(e) => setCascadeConfirmChecked(e.target.checked)}
+                          className="w-4 h-4 mt-0.5 rounded text-rose-600 focus:ring-rose-500"
+                        />
+                        <span className="text-xs font-medium text-slate-700 dark:text-slate-300 leading-relaxed">
+                          {t('adminCascadeGuardCheckbox')}
+                        </span>
+                      </label>
+
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                          {t('adminCascadeTypeDeleteLabel')}
+                        </label>
+                        <input
+                          type="text"
+                          value={cascadeConfirmText}
+                          disabled={cascadeExecuting}
+                          onChange={(e) => setCascadeConfirmText(e.target.value)}
+                          placeholder={t('adminCascadeTypeDeletePlaceholder')}
+                          className="w-full min-h-[40px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-xs font-mono font-bold text-slate-900 dark:text-slate-100"
+                        />
+                      </div>
+                    </div>
+
+                    {/* Progress Bar */}
+                    {cascadeExecuting && (
+                      <div className="rounded-xl border border-blue-200 dark:border-blue-900/60 bg-blue-50/70 dark:bg-blue-950/30 p-3 space-y-2">
+                        <div className="flex items-center justify-between text-xs font-semibold text-blue-800 dark:text-blue-200">
+                          <span className="flex items-center gap-1.5">
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            <span>
+                              {cascadeProgress
+                                ? t('adminCascadeProgressLabel', {
+                                    batch: formatNumber(cascadeProgress.batchIndex),
+                                    totalBatches: formatNumber(cascadeProgress.totalBatches),
+                                    done: formatNumber(cascadeProgress.completedOps),
+                                    total: formatNumber(cascadeProgress.totalOps),
+                                  })
+                                : t('adminCascadeExecuting')}
+                            </span>
+                          </span>
+                          {cascadeProgress && cascadeProgress.totalOps > 0 && (
+                            <span className="tabular-nums">
+                              {formatNumber(
+                                Math.round(
+                                  (cascadeProgress.completedOps / cascadeProgress.totalOps) * 100,
+                                ),
+                              )}
+                              %
+                            </span>
+                          )}
+                        </div>
+                        <progress
+                          max={100}
+                          value={
+                            cascadeProgress && cascadeProgress.totalOps > 0
+                              ? Math.min(
+                                  100,
+                                  Math.round(
+                                    (cascadeProgress.completedOps / cascadeProgress.totalOps) * 100,
+                                  ),
+                                )
+                              : 12
+                          }
+                          className="w-full h-2 rounded-full overflow-hidden accent-blue-600"
+                        />
+                      </div>
+                    )}
+
+                    {cascadeExecError && (
+                      <div className="rounded-xl border border-rose-200 dark:border-rose-900/60 bg-rose-50 dark:bg-rose-950/40 px-3.5 py-2.5 text-xs font-medium text-rose-700 dark:text-rose-300">
+                        {cascadeExecError}
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+
+              {/* Footer */}
+              <div className="px-5 py-3.5 border-t border-slate-100 dark:border-slate-800 flex items-center justify-end gap-2 bg-slate-50/70 dark:bg-slate-900">
+                <button
+                  type="button"
+                  disabled={cascadeExecuting}
+                  onClick={() => setCascadeTarget(null)}
+                  className="min-h-[40px] px-4 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-50"
+                >
+                  {t('cancel')}
+                </button>
+                <button
+                  type="button"
+                  disabled={!canSubmitCascade}
+                  onClick={handleRunCascade}
+                  className="min-h-[40px] px-4 rounded-xl bg-rose-600 text-white text-xs font-semibold hover:bg-rose-700 disabled:opacity-50 flex items-center gap-1.5"
+                >
+                  {cascadeExecuting ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <UserX className="w-3.5 h-3.5" />
+                  )}
+                  <span>{t('adminCascadeConfirmBtn')}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Document / Screenshot Lightbox Modal */}
       {previewDocImage && (
