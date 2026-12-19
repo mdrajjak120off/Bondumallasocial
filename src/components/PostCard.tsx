@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Ban,
+  Bookmark,
   Check,
   CornerDownRight,
   ExternalLink,
@@ -38,7 +39,7 @@ import {
   toSafeHttpUrl,
 } from '../lib/bangla';
 import { useLanguage } from '../lib/i18n';
-import { UserAvatar, VerifiedBadge } from './Avatar';
+import { FollowButton, isUserActive, UserAvatar, UserBadges } from './Avatar';
 
 interface PostCardProps {
   post: Post;
@@ -75,6 +76,10 @@ interface PostCardProps {
   hideReactionCounts?: boolean;
   sponsoredAd?: AdCampaign | null;
   onAdEvent?: (ad: AdCampaign, post: Post) => void;
+  isSaved?: boolean;
+  onToggleSave?: (postId: string) => void;
+  isFollowingAuthor?: boolean;
+  onToggleFollow?: (targetUser: UserProfile) => Promise<void>;
 }
 
 export function PostCard({
@@ -106,6 +111,10 @@ export function PostCard({
   hideReactionCounts = false,
   sponsoredAd = null,
   onAdEvent,
+  isSaved = false,
+  onToggleSave,
+  isFollowingAuthor = false,
+  onToggleFollow,
 }: PostCardProps) {
   const { t, formatNumber, formatTime, language } = useLanguage();
   const isBn = language === 'bn';
@@ -127,8 +136,17 @@ export function PostCard({
   const [editingCommentId, setEditingCommentId] = useState<string | null>(null);
   const [editCommentText, setEditCommentText] = useState('');
   const [imgFailed, setImgFailed] = useState(false);
+  const [sharedImgFailed, setSharedImgFailed] = useState(false);
   const [showModeratedComments, setShowModeratedComments] = useState(false);
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    setImgFailed(false);
+  }, [post.photoUrl]);
+
+  useEffect(() => {
+    setSharedImgFailed(false);
+  }, [post.sharedPost?.originalPhotoUrl]);
 
   const resolvedAuthor = authorProfile || usersMap?.[post.authorId];
   const authorName = resolvedAuthor?.displayName || post.authorName;
@@ -254,10 +272,10 @@ export function PostCard({
   return (
     <article
       id={`post-${post.id}`}
-      className={`bg-white dark:bg-slate-900 rounded-2xl border p-4 sm:p-5 space-y-3.5 transition-shadow ${
+      className={`bg-white dark:bg-[#0e1a2b] rounded-[14px] border p-4 sm:p-5 space-y-3.5 transition-shadow ${
         highlighted
           ? 'border-blue-500 ring-2 ring-blue-500/20'
-          : 'border-slate-200/80 dark:border-slate-800'
+          : 'border-slate-200 dark:border-[#1c2c42]'
       }`}
     >
       {/* Header */}
@@ -268,7 +286,12 @@ export function PostCard({
             onClick={() => onOpenProfile(post.authorId)}
             className="shrink-0 rounded-full focus-visible:outline-2 focus-visible:outline-blue-600"
           >
-            <UserAvatar name={authorName} photoUrl={authorPhoto} size="md" />
+            <UserAvatar
+              name={authorName}
+              photoUrl={authorPhoto}
+              size="md"
+              online={isUserActive(resolvedAuthor)}
+            />
           </button>
           <div className="min-w-0">
             <div className="flex items-center gap-1.5 flex-wrap">
@@ -279,7 +302,14 @@ export function PostCard({
               >
                 {authorName}
               </button>
-              {resolvedAuthor?.isVerified && <VerifiedBadge size="xs" />}
+              <UserBadges user={resolvedAuthor} size="xs" />
+              {!isOwner && onToggleFollow && resolvedAuthor && !resolvedAuthor.isBlocked && (
+                <FollowButton
+                  isFollowing={isFollowingAuthor}
+                  compact
+                  onToggle={() => onToggleFollow(resolvedAuthor)}
+                />
+              )}
               {post.sharedPost && (
                 <span className="text-xs text-slate-500 dark:text-slate-400 inline-flex items-center gap-1">
                   <Repeat2 className="w-3.5 h-3.5 text-blue-600" />
@@ -287,13 +317,15 @@ export function PostCard({
                 </span>
               )}
             </div>
-            <div className="flex items-center gap-1.5 text-xs text-slate-500 flex-wrap">
+            <div className="flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400 flex-wrap">
               <Link
                 to={`/post/${post.id}`}
-                className="hover:text-blue-700 hover:underline transition-colors"
+                className="hover:text-blue-600 dark:hover:text-[#60a5fa] hover:underline transition-colors"
               >
                 {formatTime(post.createdAtMs)}
               </Link>
+              <span aria-hidden="true">·</span>
+              <Globe className="w-3 h-3 text-slate-400 shrink-0" aria-hidden="true" />
               {authorProfile?.city && (
                 <>
                   <span aria-hidden="true">·</span>
@@ -346,13 +378,36 @@ export function PostCard({
           </button>
 
           {menuOpen && (
-            <div className="absolute right-0 top-11 z-20 w-48 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-lg py-1.5">
+            <div className="absolute right-0 top-11 z-20 w-52 bg-white dark:bg-[#111f33] rounded-2xl border border-slate-200 dark:border-[#1c2c42] shadow-xl py-1.5">
+              {onToggleSave && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onToggleSave(post.id);
+                    setMenuOpen(false);
+                  }}
+                  className="w-full px-3.5 py-2.5 text-left text-sm text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-[#182a42] flex items-center gap-2.5"
+                >
+                  <Bookmark
+                    className={`w-4 h-4 ${isSaved ? 'text-purple-500 fill-purple-500' : 'text-purple-400'}`}
+                  />
+                  <span>
+                    {isSaved
+                      ? isBn
+                        ? 'আনসেভ করুন'
+                        : 'Unsave post'
+                      : isBn
+                        ? 'পোস্ট সেভ করুন'
+                        : 'Save post'}
+                  </span>
+                </button>
+              )}
               <Link
                 to={`/post/${post.id}`}
                 onClick={() => setMenuOpen(false)}
-                className="w-full px-3.5 py-2.5 text-left text-sm text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2.5"
+                className="w-full px-3.5 py-2.5 text-left text-sm text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-[#182a42] flex items-center gap-2.5"
               >
-                <ExternalLink className="w-4 h-4 text-blue-600" />
+                <ExternalLink className="w-4 h-4 text-blue-500" />
                 <span>{t('viewDetailsBtn')}</span>
               </Link>
               {isOwner && (
@@ -544,12 +599,13 @@ export function PostCard({
               {post.sharedPost.originalContent}
             </p>
           )}
-          {post.sharedPost.originalPhotoUrl && (
-            <div className="rounded-lg overflow-hidden border border-slate-200/70 dark:border-slate-700 bg-slate-100 dark:bg-slate-800">
+          {post.sharedPost.originalPhotoUrl && !sharedImgFailed && (
+            <div className="rounded-lg overflow-hidden border border-slate-200/70 dark:border-[#1c2c42] bg-slate-100 dark:bg-[#142338]">
               <img
                 src={post.sharedPost.originalPhotoUrl}
                 alt={isBn ? `${post.sharedPost.originalAuthor}-এর মূল পোস্টের ছবি` : `${post.sharedPost.originalAuthor}'s original post photo`}
                 referrerPolicy="no-referrer"
+                onError={() => setSharedImgFailed(true)}
                 className="w-full max-h-72 object-cover"
               />
             </div>
@@ -628,7 +684,7 @@ export function PostCard({
       )}
 
       {/* Action Bar */}
-      <div className="relative pt-1.5 border-t border-slate-100 dark:border-slate-800 flex items-center gap-1 sm:gap-2">
+      <div className="relative pt-1.5 border-t border-slate-100 dark:border-[#1c2c42] flex items-center gap-1 sm:gap-2">
         <div className="relative flex-1">
           <button
             type="button"
@@ -758,8 +814,8 @@ export function PostCard({
                             >
                               {comment.authorName}
                             </button>
-                            {usersMap?.[comment.authorId]?.isVerified && (
-                              <VerifiedBadge size="xs" />
+                            {usersMap?.[comment.authorId] && (
+                              <UserBadges user={usersMap[comment.authorId]} size="xs" />
                             )}
                             {isTopFan && (
                               <span className="inline-flex items-center gap-0.5 text-[10px] font-bold text-amber-700 dark:text-amber-400 shrink-0">
@@ -887,8 +943,8 @@ export function PostCard({
                                     >
                                       {reply.authorName}
                                     </button>
-                                    {usersMap?.[reply.authorId]?.isVerified && (
-                                      <VerifiedBadge size="xs" />
+                                    {usersMap?.[reply.authorId] && (
+                                      <UserBadges user={usersMap[reply.authorId]} size="xs" />
                                     )}
                                   </div>
                                   <span className="text-[11px] text-slate-400 shrink-0">

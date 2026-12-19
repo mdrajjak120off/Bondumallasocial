@@ -41,7 +41,7 @@ function interpolate(text: string, vars?: Record<string, string | number>): stri
 }
 
 function createTranslator(language: LanguageCode): TranslateFn {
-  const activeDict = TRANSLATIONS[language] || BN_TRANSLATIONS;
+  const activeDict = TRANSLATIONS[language] || EN_TRANSLATIONS;
   return (key, fallbackOrVars, maybeVars) => {
     const vars = typeof fallbackOrVars === 'object' ? fallbackOrVars : maybeVars;
     const explicitFallback = typeof fallbackOrVars === 'string' ? fallbackOrVars : undefined;
@@ -50,6 +50,7 @@ function createTranslator(language: LanguageCode): TranslateFn {
     const translated =
       activeDict[typedKey] ??
       (language === 'bn' ? BN_TRANSLATIONS[typedKey] : EN_TRANSLATIONS[typedKey]) ??
+      EN_TRANSLATIONS[typedKey] ??
       BN_TRANSLATIONS[typedKey];
 
     if (translated) {
@@ -65,14 +66,14 @@ function createTranslator(language: LanguageCode): TranslateFn {
   };
 }
 
-const defaultTranslator = createTranslator('bn');
+const defaultTranslator = createTranslator('en');
 
 const LanguageContext = createContext<LanguageContextValue>({
-  language: 'bn',
+  language: 'en',
   setLanguage: () => {},
   t: defaultTranslator,
-  formatNumber: (value: number) => toBanglaDigits(value),
-  formatTime: (ms: number) => formatRelativeTime(ms, 'bn'),
+  formatNumber: (value: number) => value.toLocaleString('en-US'),
+  formatTime: (ms: number) => formatRelativeTime(ms, 'en'),
   dir: 'ltr',
 });
 
@@ -90,7 +91,7 @@ export function LanguageProvider({
     } catch {
       // ignore storage errors
     }
-    return initialLanguage && TRANSLATIONS[initialLanguage] ? initialLanguage : 'bn';
+    return initialLanguage && TRANSLATIONS[initialLanguage] ? initialLanguage : 'en';
   });
 
   useEffect(() => {

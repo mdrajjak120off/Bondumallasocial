@@ -1,0 +1,212 @@
+Build a mobile-first social media app named "Bondhumela". All text in Bangla. Do not use the Facebook name or logo.
+Users: sign up with Google or email; profile with photo, cover, bio; news feed; create posts with text and photos; reactions (লাইক, লাভ, হাহা, ওয়াও, স্যাড); comments and replies; friend requests; one-to-one chat; notifications; search; report and block; delete account.
+Admin panel (only admins): dashboard of users and posts, delete any post or comment, block users, handle reports, post an announcement at the top of the feed.
+Security: users can only edit their own content; messages visible only to the two people.
+Design: white and blue, rounded cards, bottom navigation (হোম, বন্ধুরা, পোস্ট করুন, নোটিফিকেশন, মেনু).
+"Build a modern, mobile-responsive full-stack Social Media Web Application using HTML, Tailwind CSS, JavaScript, and Firebase (Authentication, Firestore Database, and Firebase Storage).
+Core Features Required:
+User Authentication: Google Sign-In and Email/Password Login & Signup using Firebase Auth. Show user profile picture and name.
+Create Post (Text, Image, Video): A clean 'Create Post' box at the top of the feed where logged-in users can write a caption, select an image file, or select a short video file. Upload media files to Firebase Storage and save the post metadata (text, mediaURL, mediaType, userId, userName, userPhoto, timestamp, likesCount) to Firestore. Include a progress bar during media upload.
+Dynamic Social Feed: Display all posts in real-time ordered by newest first. Render images cleanly and provide a custom HTML5 video player with controls for video posts.
+Interactions: Allow users to Like/Unlike posts (updating count in real-time in Firestore) and add/view Comments under each post.
+User Profile & Admin Control: Users can delete their own posts. Also include a simple Admin check (by specific admin email) that allows the admin to delete any post for moderation.
+UI/UX Design: Sleek dark/light modern social UI (similar to Instagram/Facebook/Reels), bottom navigation bar for mobile (Home, Upload, Profile), loading skeletons, and toast notifications.
+Important Setup Instruction: Put the firebaseConfig object clearly at the very top of the JavaScript section with placeholder comments so I can easily paste my own Firebase project credentials."
+২. আপনার Firebase প্রজেক্ট সেটআপ করার নিয়ম
+Google AI Studio থেকে কোডটি পাওয়ার পর আপনার নিজের Firebase-এর সাথে কানেক্ট করতে নিচের ৪টি ধাপ অনুসরণ করুন:
+প্রজেক্ট তৈরি: Firebase Console-এ গিয়ে Add Project ক্লিক করে নতুন একটি প্রজেক্ট তৈরি করুন।
+ওয়েব অ্যাপ যুক্ত করুন: প্রজেক্ট ড্যাশবোর্ডে </> (Web) আইকনে ক্লিক করে অ্যাপের একটি নাম দিন। এরপর আপনি firebaseConfig = { apiKey: "...", ... } নামে একটি কোড পাবেন—এটি কপি করে আপনার অ্যাপের কোডের নির্ধারিত জায়গায় বসিয়ে দিন।
+Authentication চালু করুন: বাম পাশের মেনু থেকে Build > Authentication > Sign-in method-এ গিয়ে Email/Password এবং Google অপশন দুটি Enable করুন।
+Database ও Storage চালু করুন:
+Firestore Database: Build > Firestore Database-এ গিয়ে Create database (Start in test mode সিলেক্ট করুন)।
+Storage (ছবি ও ভিডিও রাখার জন্য): Build > Storage-এ গিয়ে Get started ক্লিক করুন (এটিও test mode-এ চালু করুন যাতে ভিডিও ও ছবি আপলোড হতে পারে)।
+৩. একটি গুরুত্বপূর্ণ টিপস (ভিডিও হোস্টিং খরচ কমানো)
+Firebase Storage-এ ফ্রি প্ল্যানে প্রতিদিন নির্দিষ্ট পরিমাণ ডেটা ট্রান্সফার লিমিট (১ জিবি/দিন) থাকে। অ্যাপে ইউজার বেড়ে গেলে বা বড় ভিডিও আপলোড হলে ফ্রি লিমিট দ্রুত শেষ হয়ে যেতে পারে। তাই ভবিষ্যতে আপনি চাইলে ভিডিও আপলোডের জন্য Cloudinary (ফ্রি ২৫ জিবি পর্যন্ত দেয়) যুক্ত করে নিতে পারেন, আর পোস্টের তথ্য ও লগইন Firebase-এই রাখতে পারেন।
+Prompt 1 (Core Facebook UI, Feed, Stories & Reels):"Build a complete, modern Facebook-clone Social Media Web Application using React, Tailwind CSS, Lucide Icons, and Firebase (Authentication, Cloud Firestore, and Firebase Storage). Automatically enable and integrate Firebase for backend persistence and user authentication.1. Top & Bottom Facebook Navigation Bar:Top Header: Brand Logo on the left, live User & Post Search Bar, and Messenger Chat icon + Notification Bell icon (with unread red badge) on the right.Main Tabs (Top on Desktop, Bottom Bar on Mobile): Home Feed, Watch/Reels (Short Videos), Friends, Notifications, and Menu/Settings.2. Stories Section (24-Hour Auto-Expiring):Horizontal scrollable Story cards at the top of the Home Feed.'Create Story' card allowing users to upload an image or short video with text overlay, stored in Firebase with a timestamp, automatically hiding stories older than 24 hours.3. Rich 'Create Post' Box:Support uploading Text, Multiple Images, or Video with a real-time upload progress bar.Post Privacy Selector: Users can choose Public, Friends Only, or Only Me before posting.Feeling / Activity Tag (e.g., Feeling Happy, Watching, Gaming) and Background Color option for short text posts.4. Interactive Newsfeed & Reactions:Real-time feed filtered by post privacy rules.Facebook-style Reactions: Hover/long-press the Like button to pick Like 👍, Love ❤️, Haha 😂, Wow 😮, Sad 😢, Angry 😡 with live reaction counters.Comments & Replies: Nested comments with timestamp, ability to delete own comment, and a Share / Repost button.Dedicated Reels/Watch Tab: Full-screen vertical scrollable video feed for video posts."ধাপ ২: ফ্রেন্ড সিস্টেম, রিয়েল-টাইম মেসেঞ্জার চ্যাট ও প্রোফাইল (১ম ধাপ তৈরি হওয়ার পর এটি দিন)Prompt 2 (Friends System, Real-Time Chat & Full Profile):"Now upgrade the app by adding a complete Facebook Friends System, Real-Time Messenger Chat, and Full User Profiles synced with Firestore:1. Friends System (Friends Tab):People You May Know: List of all registered users with an Add Friend button.Friend Requests: Incoming requests list with Confirm and Delete buttons, plus Sent Requests cancellation.All Friends List: View current friends, Unfriend option, and Block User option.2. Real-Time 1-on-1 Messenger Chat:Clicking the Messenger icon or 'Message' button on a friend's profile opens a real-time chat drawer/page using Firestore onSnapshot.Support sending text messages, emojis, and image attachments, showing online status dot and message timestamps.3. Full Facebook-Style User Profile:Cover Photo upload + Circular Profile Picture upload with edit camera icons.Editable Bio, Work/Education, Current City, Relationship Status, and Join Date.Profile Tabs: Posts (user's timeline), About, Friends, and Photos/Videos grid gallery."ধাপ ৩: Facebook-এর মতো সব Settings ও Admin Control প্যানেল (সবশেষে এটি দিন)Prompt 3 (Complete Facebook Settings, Privacy & Admin Panel):"Now add the complete Menu & Settings page with all essential Facebook user settings and an Admin Control Dashboard:1. Account & Profile Settings:Change Display Name, Username, Bio, Profile Picture, and Cover Photo.Change Password (via Firebase Auth) and Email verification status.2. Privacy & Audience Settings:Default audience for future posts (Public / Friends / Only Me).Who can send you friend requests (Everyone / Friends of Friends).Who can see your Friends List (Public / Friends / Only Me).Blocking Manager: View list of blocked users and Unblock them anytime.3. App Preferences & Notifications:Dark Mode / Light Mode toggle saved to user preferences.Notification toggles (Likes, Comments, Friend Requests, Messages).Saved Posts (Bookmarks): Users can save any post to view later in the Saved section.Report Post System: Users can report any post for spam/abuse.4. Super Admin Control Panel (Visible only to Admin Email):Add an Admin Dashboard accessible from the Menu for a designated admin email.View total users, total posts, and Reported Posts Queue with one-click Delete Post, Dismiss Report, or Ban/Suspend User controls."Google AI Studio ও Firebase-এ গুরুত্বপূর্ণ কিছু বিষয় (২০২৬ আপডেট)অটোমেটিক Firebase কানেকশন: Google AI Studio-তে প্রম্পট দেওয়ার পর চ্যাটে "Enable Firebase" বাটন আসবে। সেটিতে ক্লিক করলে AI নিজেই আপনার প্রজেক্টের জন্য Firestore Database, Authentication এবং Security Rules সেটআপ করে দেবে। Firebase Storage (ভিডিও ও ছবির জন্য): অটোমেটিক সেটআপে অনেক সময় শুধু Firestore আর Auth চালু হয়। ছবি ও ভিডিও আপলোড কাজ করার জন্য আপনি Firebase Console-এ গিয়ে আপনার প্রজেক্টটি ওপেন করবেন এবং বাম পাশের Build > Storage অপশনে গিয়ে Get Started ক্লিক করে Storage চালু করে দেবেন। (নোট: Firebase-এর নতুন নিয়ম অনুযায়ী Cloud Storage ব্যবহার করতে ফ্রি Spark প্ল্যানের বদলে Blaze প্ল্যান—যেখানে প্রতি মাসে ৫ জিবি স্টোরেজ ও প্রতিদিন ১ জিবি ডাউনলোড ফ্রি—অ্যাক্টিভ করতে হতে পারে)।আপনার নিজের ইমেইলকে Admin বানানো: ধাপ ৩-এর কোড তৈরি হয়ে গেলে AI-কে শুধু বলবেন: "Set 	
+rahimspvlogs@gmail.com as the Super Admin email" — তাহলেই আপনার অ্যাকাউন্ট থেকে পুরো অ্যাপের যেকোনো পোস্ট বা ইউজার কন্ট্রোল করতে পারবেন।
+"Audit and fix all bugs in Authentication, Search, and Direct Messaging across this social media web application (Firebase Auth + Cloud Firestore). Do not remove or break any existing Bengali UI text, design system, or working pages. Apply these exact fixes:
+Authentication (Google Sign-In & Email/Password Sign-Up):
+Support both signInWithPopup and a clean fallback to signInWithRedirect if a popup is blocked or fails in a browser/mobile webview.
+Support Email/Password registration (createUserWithEmailAndPassword) and sign-in (signInWithEmailAndPassword) cleanly, storing the user's display name, email, lowercase search tokens (nameLower), photoURL/avatar, and createdAt timestamp in the users Firestore collection (setDoc(doc(db, 'users', user.uid), ..., { merge: true })).
+Listen to onAuthStateChanged globally so refreshes, redirects, and route transitions preserve the logged-in user and profile state.
+Map Firebase auth error codes (such as auth/email-already-in-use, auth/weak-password, auth/invalid-credential, auth/popup-blocked, auth/unauthorized-domain) to clear, helpful Bengali messages so users immediately see what went wrong.
+Search (Users & Posts):
+Fix search so typing in the search box queries Firestore users and posts without failing when composite indexes are missing or fields are optional.
+Perform client-side/normalized case-insensitive substring matching on fetched user names/usernames/emails and post titles/captions/content so partial Bangla or English keywords return matching results reliably.
+Handle empty queries, loading states, and 'no results found' states cleanly, and make clicking a user result open their profile or start a chat with them.
+Direct Messaging / Chat:
+Standardize conversation IDs deterministically (e.g., sorted UID pair [uid1, uid2].sort().join('_')) and store messages in a reliable Firestore structure (chats/{chatId}/messages or top-level messages filtered by chatId with client-side timestamp sorting so missing composite where + orderBy indexes never hide messages).
+Attach a real-time onSnapshot listener for incoming and outgoing messages, clear the input box on send, prevent duplicate or empty sends, and show visible Bengali feedback if sending fails.
+Ensure the chat list/inbox shows recent conversations and updates when a new message is sent or received.
+After updating the code, list every file changed and summarize what bug was fixed in Auth, Search, and Messaging."
+কোড আপডেটের পর যাচাই করার উপায় (Verification)
+Auth যাচাই: অ্যাপে নতুন ইমেইল/পাসওয়ার্ড বা Google দিয়ে লগইন করে পেজ Reload (F5) করুন—লগইন অবস্থায় থাকলে এবং Firestore-এর users কালেকশনে ইউজার ডকুমেন্ট তৈরি হলে Auth ঠিক আছে।
+Search যাচাই: সার্চ বক্সে বিদ্যমান কোনো ইউজারের নাম বা পোস্টের শব্দের অংশ লিখে দেখুন—রেজাল্ট কার্ড দেখালে Search কাজ করছে।
+"Extend this existing Firebase + Cloud Firestore social media web application with four new Facebook-style features. Keep the existing Bengali UI, layout, authentication, search, and messaging intact. Do not break any working feature.
+Post Share Option:
+Add a Share (শেয়ার করুন) button on every post card alongside Like and Comment.
+Clicking Share opens a clean modal with two options:
+a) Copy Link (লিঙ্ক কপি করুন) — copies a direct post URL (/post/{postId} or query param) to clipboard and shows a Bengali toast notification.
+b) Share to Feed (ফিডে শেয়ার করুন) — lets the logged-in user add an optional caption and repost the original post to their own feed, storing a sharedPost reference (originalPostId, originalAuthor, originalContent) in the posts collection. Increment a shareCount field on the original post.
+Pages & Groups Creation System:
+Add a dedicated Pages & Groups (পেজ ও গ্রুপ) section/tab in the navigation menu.
+Allow logged-in users to create a new Page or Group with: Name, Type (page or group), Category, Description, and optional Cover/Profile image URL. Store them in a Firestore communities (or pages & groups) collection with creatorId, members array, and createdAt.
+Allow other users to Follow (Page) or Join (Group), view the Page/Group detail page, and create posts directly inside that Page or Group (communityId field on posts).
+Shorts Videos Upload & Feed:
+Add a Shorts (শর্টস) tab in the navigation bar with a vertical 9:16 video feed (scrollable, one video per view or clean vertical cards with play/pause, mute/unmute, like, comment, and share buttons).
+Add a Upload Short (শর্টস আপলোড) modal/form where users can upload a short video file (via Firebase Storage if configured, with clear file size validation) or paste a direct video URL (.mp4, YouTube Shorts link, etc.) along with a title/caption. Store records in a Firestore shorts collection.
+Link Upload / Link Preview Post:
+In the main Create Post box, add a Link (লিঙ্ক যুক্ত করুন) button/input toggle.
+When a user pastes a URL (article, YouTube video, Facebook/TikTok/website link), detect the URL type automatically:
+If it is a YouTube link, render an embedded YouTube player cleanly inside the post card.
+For any other web URL, render a clean clickable link preview card displaying the domain name, URL, and user's caption.
+Store linkUrl and linkType (youtube, video, web) in the Firestore posts document.
+General Requirements:
+Use client-side sorting by timestamp where needed so missing Firestore composite indexes never break loading.
+Show clear Bengali loading states, empty states, and error messages for every upload/create action.
+After making the changes, list the files updated and summarize the new Firestore collections/fields used."
+ফিচারগুলো যুক্ত করার পর ১টি গুরুত্বপূর্ণ কাজ (Firebase)
+যেহেতু এতে নতুন কালেকশন (communities, shorts) এবং ফাইল আপলোড (ভিডিও) যুক্ত হচ্ছে, তাই কোড আপডেট করার পর নিশ্চিত করুন যে:
+Firebase Console > Storage (যদি সরাসরি ভিডিও ফাইল আপলোড ব্যবহার করেন) চালু আছে এবং Rules সেট করা আছে।
+Firestore Database-এর Rules-এ লগইন করা ইউজারদের জন্য নতুন কালেকশনগুলোতে read/write অনুমোদন রয়েছে (আগের request.auth != null রুলটি দেওয়া থাকলে সেটিই সব নতুন কালেকশনে কাজ করবে)।
+Upgrade this existing Firebase + Cloud Firestore social media web application with the following major features. Keep the existing Bengali UI, authentication, search, messaging, post sharing, and link preview working cleanly. Do not break any existing feature.
+Separate Pages & Groups with Edit Option:
+Split 'Pages & Groups' into two completely separate navigation tabs and views: Pages (পেজ) and Groups (গ্রুপ).
+Store them cleanly in separate Firestore collections (pages and groups) or clearly separated by type.
+Users can create a Page or Group with Name, Category, Description, Cover Image URL, and Profile Image URL.
+Add an Edit (এডিট করুন) button visible only to the Page/Group creator (creatorId === currentUser.uid) so they can update the name, category, description, profile image, and cover image anytime. Also allow creators to delete their Page or Group.
+Show Uploaded Shorts inside the Main Feed:
+Keep the dedicated Shorts (শর্টস) tab, AND also integrate uploaded Shorts into the main home Feed (ফিড) alongside regular posts.
+Render Shorts cleanly inside the feed as a vertical/compact video card (or a horizontal scrollable Shorts carousel inside the feed) with a 'Short ভিডিও' badge, play/pause, like, comment, and share buttons.
+Marketplace (মার্কেটপ্লেস - All Categories):
+Add a Marketplace (মার্কেটপ্লেস) tab in the main navigation.
+Allow logged-in users to Sell a Product (পণ্য বিক্রি করুন) with: Product Title, Price (BDT ৳), Category (Electronics/ইলেকট্রনিক্স, Mobile/মোবাইল, Fashion/ফ্যাশন, Home & Living/হোম অ্যান্ড লিভিং, Vehicles/গাড়ি ও বাইক, Property/প্রপার্টি, Books/বই, Services/সার্ভিস, Other/অন্যান্য), Condition (New/Used), Location (বিভাগ/জেলা), Description, Phone/Contact info, and Image URLs.
+Store listings in a Firestore marketplace collection. Include category filter tabs, search by product name/location, a product detail modal, and a Message Seller (বিক্রেতাকে মেসেজ করুন) button that opens direct messaging with the seller. Allow sellers to edit, mark as sold, or delete their own listings.
+Ads Manager (বিজ্ঞাপন ও স্পন্সর) with Bangladesh Payment Gateways:
+Add an Ads Manager (অ্যাডস ম্যানেজার) tab where users can sponsor/promote their posts, pages, products, or custom links.
+Allow creating a custom ad campaign with: Ad Title, Target URL/Post, Description, Image/Video URL, Budget (BDT ৳), and Duration (Days).
+Include a Payment Section supporting all major Bangladeshi payment methods:
+bKash (বিকাশ)
+Nagad (নগদ)
+Rocket (রকেট)
+Upay (উপায়)
+Card / Bank Transfer / SSLCommerz
+Since live merchant API keys aren't connected yet, implement a clean manual/merchant payment verification flow: show the admin's payment number/instructions (fetched from Firestore settings/paymentConfig), let the user select the payment method, enter their Sender Number and Transaction ID (TrxID), and submit the ad with status pending.
+Once approved by Admin (status === 'approved'), automatically display the active sponsored ads cleanly inside the main feed with a Sponsored (স্পন্সরড) badge and clickable CTA button.
+Complete Admin Panel Update (অ্যাডমিন প্যানেল):
+Update the Admin Panel (accessible only to admin users) with dedicated tabs to control everything:
+Overview: Total Users, Posts, Shorts, Pages, Groups, Marketplace items, Active Ads, and Pending Ad Payments.
+Users Management: View, search, ban/unban, or delete users.
+Content Moderation: View and delete Posts, Shorts, Pages, and Groups.
+Marketplace Control: Approve, feature, or remove product listings.
+Ads & Payment Control: View all submitted ad campaigns with their bKash/Nagad/Rocket/Upay TrxID & Sender Number; add Approve (অনুমোদন) and Reject (বাতিল) buttons to control whether the ad goes live.
+Payment Settings: Allow the Admin to edit and save the site's bKash, Nagad, Rocket, Upay merchant/personal numbers and bank/SSLCommerz details in Firestore (settings/paymentConfig) so users see updated numbers in Ads Manager.
+Technical Reliability:
+Use client-side timestamp sorting where needed so missing Firestore composite indexes never cause errors.
+Show clear Bengali loading states, success toasts, and error messages across all new forms.
+After updating, list all modified/new files and summarize the new Firestore collections."
+কোড আপডেটের পর ছোট একটি চেকলিস্ট
+পেমেন্ট নাম্বার সেট করা: নতুন ভার্সন লাইভ হলে প্রথমে আপনার Admin Panel > Payment Settings-এ গিয়ে আপনার আসল বিকাশ, নগদ, রকেট বা উপায় নাম্বারগুলো সেভ করে দেবেন, যাতে ইউজাররা অ্যাড দেওয়ার সময় সেই নাম্বার দেখতে পায়।
+লাইভ পেমেন্ট API (ভবিষ্যতে): আপনি যখন ব্যবসায়িকভাবে বড় করবেন, তখন বিকাশ/নগদ বা SSLCommerz থেকে Merchant API key নিয়ে অটোমেটিক পেমেন্ট ভেরিফিকেশন যুক্ত করতে পারবেন। এখনকার TrxID ভেরিফিকেশন সিস্টেমটি শুরু করার জন্য সবচেয়ে নিরাপদ এবং কোনো এক্সট্রা চার্জ ছাড়াই কাজ করে।
+"Add a dynamic Ad Pricing System (অ্যাড প্রাইস ও প্যাকেজ লিস্ট) to the Ads Manager and Admin Panel of this Firebase + Cloud Firestore social media web application. Keep all existing features, Bengali UI, Pages, Groups, Shorts, Marketplace, Payment Gateways (bKash, Nagad, Rocket, Upay, Card/Bank/SSLCommerz), and Admin controls working cleanly.
+Admin Ad Price List Management (অ্যাডমিন প্যানেল থেকে প্রাইস লিস্ট সেট করা):
+Inside the Admin Panel, add a dedicated Ad Pricing / Packages (অ্যাড প্রাইস লিস্ট) tab/section.
+Allow the Admin to create, edit, activate/deactivate, or delete pricing packages/tiers stored in a Firestore adPackages collection.
+Each pricing package should support:
+Package Name (e.g., স্টার্টার বুস্ট, পপুলার প্রোমোশন, মেগা ক্যাম্পেইন, or custom name)
+Price in BDT (৳)
+Duration in Days (e.g., ১ দিন, ৩ দিন, ৭ দিন, ৩০ দিন)
+Estimated Reach / Impressions (e.g., ৫,০০০+ রিচ)
+Placements / Features included (e.g., মেইন ফিডে স্পন্সরড কার্ড, হাইলাইটেড ব্যাজ, প্রায়োরিটি ডিসপ্লে)
+Active status toggle (isActive) so Admin can hide or show any package immediately.
+Provide sensible default starter packages if adPackages is initially empty, while letting Admin customize or add unlimited new packages.
+User Ads Manager Price List Selection (ইউজারদের কাছে প্রাইস লিস্ট দেখানো):
+Inside Ads Manager, display all active pricing packages from adPackages as clean, selectable Price Cards / List so users clearly see the exact price (৳), duration, reach, and features before creating an ad.
+When a user selects a pricing package card, automatically fill/lock the campaign budget (৳) and duration (days) to match that package (and also allow a 'Custom Budget' option if enabled by Admin).
+Show the selected package summary clearly in the payment step (bKash, Nagad, Rocket, Upay, Card/Bank/SSLCommerz) along with the Sender Number and Transaction ID (TrxID) fields.
+Real-Time Sync & Reliability:
+Use Firestore real-time updates (onSnapshot) or clean fetch logic with client-side sorting so changes made in the Admin price list appear immediately in user Ads Manager without composite index errors.
+Include clear Bengali labels, loading indicators, confirmation messages, and error handling.
+After updating, list all modified/new files and summarize the adPackages Firestore structure."
+আপডেটের পর যা চেক করবেন
+Admin Panel > Ad Pricing: এখানে ঢুকে আপনি আপনার পছন্দমতো প্যাকেজ (যেমন: ১ দিনের বুস্ট ১০০ টাকা, ৩ দিনের বুস্ট ২৫০ টাকা, ৭ দিনের বুস্ট ৫০০ টাকা) যোগ করে সেভ করুন।
+Ads Manager (User View): সাধারণ ইউজার অ্যাকাউন্ট থেকে Ads Manager-এ গেলে সেই তালিকাটি সুন্দর কার্ড আকারে দেখা যাবে এবং ইউজার যেকোনো প্যাকেজ সিলেক্ট করে পেমেন্ট সাবমিট করতে পারবেন।
+"Redesign the Login / Landing Page of this Firebase + Cloud Firestore social media web application to match the exact split-screen layout of the attached Facebook login reference (1.jpg), completely rebranded for বন্ধুমেলা (Bondhumela) using the attached logo (2.png). Keep all existing Firebase authentication logic (Email/Password login & sign-up, Google Sign-In, forgot password) working cleanly without breaking any backend feature.Left Panel (50% width on desktop, hidden or stacked neatly on mobile):Full-height warm lifestyle/friends background photo with a dark translucent overlay so foreground text is crisp and readable.Centered overlay content:Heading: Logged in on your phone? (or Bengali equivalent: মোবাইলে লগইন করা আছে?)A clean white rounded square QR Code box with the বন্ধুমেলা (2.png) circular logo centered inside it.Short subtitle below the QR code: Scan the QR code with your phone's camera and enter this code to log in. (or Bengali: আপনার ফোনের ক্যামেরা দিয়ে QR কোড স্ক্যান করুন এবং লগইন করতে কোডটি দিন।)A bold login code displayed below (e.g., dynamically generated or sample GAF-CLD-YSUU).Right Panel (50% width on desktop, full width on mobile, clean pure white #FFFFFF background):Vertically and horizontally centered login form (max-width: 400px):At the top: display the বন্ধুমেলা (2.png) logo (circular/rounded icon, ~56px–64px) replacing the blue Facebook f icon.Heading below the logo: Log in to বন্ধুমেলা (or বন্ধুমেলা-তে লগইন করুন).Rounded input fields (border-radius: 12px, light gray border):Email address or mobile number (ইমেইল অথবা মোবাইল নম্বর)Password (পাসওয়ার্ড)Full-width primary pill button (border-radius: 9999px, bright blue #0866FF or brand-matched button): Log in (লগইন করুন).Centered text link below button: Forgotten password? (পাসওয়ার্ড ভুলে গেছেন?) wired to Firebase sendPasswordResetEmail.Below that, add a clean Google Sign-In button (or keep it seamlessly styled) so existing Google login users can still log in easily.Outline pill button (border-radius: 9999px, subtle blue border & text): Create new account (নতুন অ্যাকাউন্ট তৈরি করুন) which opens the Sign-Up modal/view cleanly.Bottom footer brand mark: replace Meta completely with the বন্ধুমেলা logo (small icon) + bold text বন্ধুমেলা (no mention of 'Facebook' or 'Meta' anywhere on the page).Responsive & Polish:Ensure the split-screen fills min-h-screen cleanly with no unwanted scrollbars on desktop.On mobile screens, stack the white login form cleanly first (full width) so users can log in immediately.Show clear Bengali error/loading states for login, sign-up, and password reset.After updating, list the modified files and confirm where the 2.png logo asset is referenced."আপডেটের পর যা চেক করবেনলোগো পাথ: যদি লোগোটি সাইটে না দেখায়, তবে public ফোল্ডারে 2.png রেখে কোডে src="/2.png" ব্যবহার করতে বলবেন। Firebase Auth: নতুন ডিজাইনে Email/Password, Google Sign-In এবং Forgotten password? বাটন চাপলে কাজ করছে কি না তা লাইভ Vercel সাইটে (Ctrl + F5 দিয়ে রিফ্রেশ করে) একবার টেস্ট করে নিন।
+"Add a complete Creator / Page & Profile Dashboard (পারফরম্যান্স, টুলস ও গাইডলাইন ড্যাশবোর্ড) to this Firebase + Cloud Firestore বন্ধুমেলা social media application, keeping all existing features, Bengali UI, pages, groups, shorts, marketplace, ads manager, payment methods, and admin panel intact.
+Organize the dashboard cleanly into three main sections in Bengali with English terms in parentheses where helpful:
+Performance / Insights (পারফরম্যান্স ও ইনসাইটস):
+Display real-time or calculated metrics from Firestore (posts, shorts, pages, groups, users) with fallback/sample tracking where needed:
+Reach (রিচ): Total reach across posts/videos/shorts.
+Engagement (এনগেজমেন্ট): Total likes, comments, shares, and clicks.
+Net Followers (নেট ফলোয়ার): New followers/members gained over a selected period.
+Video / Reels / Shorts Views: Total views and average watch duration/seconds.
+Add a See more insights (বিস্তারিত ইনসাইটস দেখুন) modal/drawer showing audience country breakdown, age groups, and most active hours/days.
+Tools (টুলস / প্রয়োজনীয় অপশনসমূহ):
+Provide interactive panels/shortcuts for each tool:
+Monetization (মনিটাইজেশন): Show eligibility progress and status for Stars, Ads on Reels/Shorts, In-stream ads, Subscriptions, and Bonuses, stored per creator/page in Firestore so admins or progress rules can update eligibility.
+Ad Center (অ্যাড সেন্টার): Quick launch/shortcut into the Ads Manager to boost posts, pages, products, or custom links using the configured Bangladeshi payment gateways (bKash, Nagad, Rocket, Upay, Card/Bank/SSLCommerz) and admin price list.
+Content Library (কন্টেন্ট লাইব্রেরি): View, filter, edit, or delete all user/page posts, shorts, and saved drafts in one place.
+Fan Engagement Tools (ফ্যান এনগেজমেন্ট টুলস): Manage Top Fan Badge recipients/settings and supporter interactions.
+Invite Friends (ইনভাইট ফ্রেন্ডস): Select friends/users from Firestore users to invite to follow a Page or join a Group, saving invites in Firestore.
+Moderation Assist (মডারেশন অ্যাসিস্ট): Configure automated spam/bad-word comment filtering/hiding rules saved to Firestore.
+Page / Profile Access: Add or manage Admin or Editor roles (roles / editors / admins) for a user's created Pages.
+Branded Content: Toggle and tag sponsored/brand partnerships on posts with brand disclosure labels.
+Linked Accounts: Save/link external social handles or contact links (such as Instagram, WhatsApp, YouTube, TikTok) to the user's profile.
+Guidance / Next Steps (গাইডলাইন ও সাহায্য):
+Levels / Progress (লেভেল): Show creator/page level progress with tasks/milestones (e.g., publishing weekly shorts/posts, growing followers) and completion progress bars.
+Inspiration Hub: Provide content ideas, trending topics/audio prompts, and posting tips for creators.
+Creator Support / Help: Provide a support ticket/help request form that saves user issues to a Firestore supportTickets collection (and allows Admin Panel to view/reply).
+Profile / Page Recommendation: Show recommendation status and policy/violation status (clean / warning / restricted) so users can see if their profile/page is eligible for recommendations.
+Ensure all new Firestore queries use client-side sorting where needed to avoid missing index errors, include clear Bengali labels, loading/empty states, and toast notifications, and list all updated/created files after applying changes."
+"Upgrade this existing Firebase + Cloud Firestore বন্ধুমেলা (Bondhumela) social media web application with the following complete set of production-ready features. Remove all dummy/demo accounts and demo posts, and keep all existing working modules intact (Auth, Search, Messaging, Pages, Groups, Shorts, Marketplace, Ads Manager with bKash/Nagad/Rocket/Upay/Card/Bank/SSLCommerz, Ad Pricing, and the Split-Screen Login page with 2.png logo).
+Remove All Demo Data (ডেমো অ্যাকাউন্ট ও পোস্ট ডিলিট):
+Remove all hardcoded/mock/demo users, demo posts, demo shorts, demo pages, and demo groups from the codebase and initial seeders. Ensure the app displays only real data stored in Firebase Cloud Firestore, with clean Bengali empty states when a section has no real data yet.
+Creator & Page Dashboard — Monetization Program & 50/50 Revenue Share:
+Add a Monetization Program and Qualifications section showing exact targets configured dynamically by the Admin (settings/monetizationConfig): required followers, required post/video/short views, and required published posts.
+Display live progress bars. Once all targets are met, enable the Apply for Monetization (আবেদন করুন) button, saving an application in monetizationApplications with status pending.
+When Admin approves an application (monetizationStatus: 'approved'):
+Automatically display sponsored ads inside/around that creator's posts, videos, and shorts.
+Track generated ad revenue with an automatic 50% / 50% split: 50% credited to the user's walletBalance and 50% credited to the platform/admin revenue ledger (adminRevenue).
+Add a Withdraw Earnings (টাকা উত্তোলন) form inside Monetization where creators can request payouts via bKash, Nagad, Rocket, Upay, or Bank Transfer with account number and amount validation (saved to withdrawalRequests for Admin approval).
+Verification (ব্লু ব্যাজ ভেরিফিকেশন):
+Add a Verification section inside Creator & Page Dashboard where users can apply to verify their Profile or Page.
+Include a submission form for Identity Type (NID / Passport / Driving License or Identity Card), Full Name, Document Number, and Document Image URL/Upload. Save requests to verificationRequests.
+When Admin approves the request, set isVerified: true on the user profile or page and display a crisp Blue Verified Badge next to their name across posts, comments, profiles, pages, search, and chats.
+Post Likes List & View Counters:
+Make the Like count below every post clickable so a modal opens listing everyone who liked that post (avatar, name, blue badge if verified, link to profile).
+Add and track a real View Counter (ভিউ সংখ্যা) on all posts, videos, and shorts so users can see how many times each piece of content has been viewed (displayed clearly on cards and in insights).
+Unified Create Post Box (Facebook-style):
+Combine Photo, Link, Brand Tags, Shorts/Video, and @Mention inside one single Facebook-style Create Post composer on the feed.
+Support @mention autocomplete: typing @ in a post opens a dropdown of real users from Firestore users, tagging them as clickable profile links in the published post and notifying them.
+Ensure every post and short created by a user automatically appears on their Profile page as well as the main feed (with tabs like Posts and Shorts / Videos on the profile).
+Multiple Admins & Moderators for Pages and Groups:
+Allow creators of any Page or Group to add/remove multiple Admins and Moderators from existing users (admins: [], moderators: [] arrays in Firestore).
+Give Admins full control (edit info, manage roles, delete posts/members) and Moderators moderation control (approve/remove posts, manage comments).
+Complete Settings & Privacy Section:
+Build a well-organized Settings & Privacy page with all of these sections (saving user preferences to users/{uid}.settings in Firestore):
+Accounts & Security: Personal details (Contact info, Birthday, Identity confirmation, Account ownership and control), Password and security (Change password, 2FA toggle, Saved login, Where you're logged in, Login alerts), Your information and permissions (Access/Download/Transfer info, Off-site activity), Ad preferences, Payment methods & transaction history, Subscriptions.
+Tools and Resources: Privacy Checkup, Supervision (Family Center / Parental controls), Default audience settings.
+Preferences: Notifications (Push, Email, SMS, Comments, Tags, Reminders), Reaction preferences (Hide reaction count), Language and region, Media (Video quality, Autoplay, Sounds, Upload quality), Your time on Bondhumela (Daily limit, Quiet mode), Browser settings, Dark mode (On / Off / System), Navigation bar shortcuts, Accessibility (Captions, Keyboard shortcuts, Reduced motion).
+Audience and Visibility: Profile locking (Lock/Unlock profile), Profile details (Work, Education, Contact, Basic info), How people find and contact you (Friend requests, Friends list visibility, Email/Phone lookup, Search engine indexing), Posts (Future/Past audience), Stories (Privacy, Sharing, Archive, Muted), Reels/Shorts (Default audience, Remix/Share), Followers and public content, Profile and tagging (Review tags before appearing), Blocking (Manage blocked users/pages), Active Status (Show online status).
+Help & Support (আলাদা অপশন):
+Create a dedicated Help & Support section containing:
+Help Center: Searchable guides, FAQs, and step-by-step articles (password recovery, privacy, pages, monetization).
+Support Inbox: View status of reports made about others and any personal policy/copyright alerts.
+Report a Problem: Bug/error report form with category and screenshot URL/upload saved to supportTickets.
+Terms & Policies / Safety Center: Community Standards, Terms of Service, Privacy Policy, and safety resources.
+Language Switcher (আলাদা অপশন):
+Add a dedicated Language option/switcher supporting major languages (বাংলা, English, हिन्दी, اردو, العربية, Español, Français, etc.). Selecting a language updates the app's UI strings dynamically via a clean translation dictionary/context and persists in user settings & localStorage.
+Advanced & Modern Admin Panel:
+Upgrade the Admin Panel with a clean sidebar dashboard and full real-time control over everything:
+Overview analytics & platform 50% revenue ledger (adminRevenue).
+Monetization settings (monetizationConfig: required followers, views, posts), Monetization applications (Approve/Reject), and Withdrawal requests (Approve/Mark Paid/Reject).
+Verification requests queue (view NID/Passport details, Approve/Reject blue badge).
+Users, Posts, Shorts, Pages, Groups, Marketplace listings, Ads Manager campaigns & TrxID payments, Ad Price List, Payment Gateway numbers, Support Tickets, and Reported Content.
+After updating, list all modified/new files and summarize the Firestore collections/fields added."
+সোশ্যাল মিডিয়া সাইটের জন্য অতিরিক্ত ৫টি প্রয়োজনীয় অপশন (সাজেশন)
+আপনার বন্ধুমেলা সাইটটিকে আরও বড় ও প্রফেশনাল করতে চাইলে ভবিষ্যতে নিচের ৫টি ফিচার যোগ করতে পারেন:
+Stories (২৪ ঘণ্টার স্টোরি): ফিডের একদম উপরে ছোট ছবি বা ভিডিও স্টোরি দেওয়ার অপশন, যা ২৪ ঘণ্টা পর অটোমেটিক চলে যায়—এতে ইউজাররা প্রতিদিন সাইটে ফিরে আসে।
+Real-Time Notifications Center (নোটিফিকেশন বেল): কেউ লাইক, কমেন্ট, @mention, ফ্রেন্ড রিকোয়েস্ট, শেয়ার বা ভেরিফিকেশন/মনিটাইজেশন অ্যাপ্রুভ করলে সাথে সাথে নোটিফিকেশন পাওয়ার ব্যবস্থা।
+Save / Bookmark Posts (সেভড পোস্ট): পছন্দের পোস্ট, ভিডিও, শর্টস বা মার্কেটপ্লেস প্রোডাক্ট পরে দেখার জন্য সেভ করে রাখার আলাদা ট্যাব।
+Audio / Video Call বা Voice Note: মেসেঞ্জার চ্যাটের ভেতরে ছোট ভয়েস মেসেজ পাঠানো বা কল করার সুবিধা।
+PWA / Mobile App Install Prompt: যাতে মোবাইল ইউজাররা ব্রাউজার থেকেই এক ক্লিকে বন্ধুমেলা অ্যাপের মতো ফোনের হোম স্ক্রিনে ইনস্টল করে ব্যবহার করতে পারে।

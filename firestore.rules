@@ -41,7 +41,7 @@ service cloud.firestore {
     function isAdmin() {
       return isVerified() && (
         exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
-        request.auth.token.email == 'rahimspvlogs@gmail.com'
+        ('email' in request.auth.token && request.auth.token.email.lower() == 'rahimspvlogs@gmail.com')
       );
     }
 
@@ -94,7 +94,9 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'uid', 'displayName', 'nameLower', 'bio', 'city', 'photoUrl', 'coverUrl',
           'isBlocked', 'isBanned', 'status', 'suspendReason', 'role',
-          'isSample', 'isVerified', 'monetizationStatus', 'walletBalance',
+          'isSample', 'isVerified', 'badgeType', 'verificationStatus', 'isModerator', 'isPopular',
+          'isOnline', 'lastSeen', 'followersCount', 'followingCount',
+          'monetizationStatus', 'walletBalance', 'adWalletBalance', 'emailNote',
           'isProfileLocked', 'work', 'education', 'relationshipStatus', 'settings',
           'createdAt', 'updatedAt'
         ])
@@ -112,8 +114,18 @@ service cloud.firestore {
         && (!('role' in data) || data.role in ['user', 'moderator', 'admin'])
         && data.isSample is bool
         && (!('isVerified' in data) || data.isVerified is bool)
+        && (!('badgeType' in data) || data.badgeType in ['none', 'blue', 'creator', 'short_creator', 'gaming'])
+        && (!('verificationStatus' in data) || data.verificationStatus in ['none', 'pending', 'approved', 'rejected'])
+        && (!('isModerator' in data) || data.isModerator is bool)
+        && (!('isPopular' in data) || data.isPopular is bool)
+        && (!('isOnline' in data) || data.isOnline is bool)
+        && (!('lastSeen' in data) || data.lastSeen is timestamp)
+        && (!('followersCount' in data) || (data.followersCount is int && data.followersCount >= 0 && data.followersCount <= 100000000))
+        && (!('followingCount' in data) || (data.followingCount is int && data.followingCount >= 0 && data.followingCount <= 100000000))
         && (!('monetizationStatus' in data) || data.monetizationStatus in ['none', 'pending', 'approved', 'rejected'])
         && (!('walletBalance' in data) || (data.walletBalance is number && data.walletBalance >= 0 && data.walletBalance <= 100000000))
+        && (!('adWalletBalance' in data) || (data.adWalletBalance is number && data.adWalletBalance >= 0 && data.adWalletBalance <= 100000000))
+        && (!('emailNote' in data) || (data.emailNote is string && data.emailNote.size() <= 160))
         && (!('isProfileLocked' in data) || data.isProfileLocked is bool)
         && (!('work' in data) || (data.work is string && data.work.size() <= 120))
         && (!('education' in data) || (data.education is string && data.education.size() <= 120))
@@ -353,7 +365,7 @@ service cloud.firestore {
         && (!('packageName' in data) || (data.packageName is string && data.packageName.size() <= 80))
         && data.budget is number && data.budget >= 50 && data.budget <= 10000000
         && data.durationDays is int && data.durationDays >= 1 && data.durationDays <= 365
-        && data.paymentMethod in ['bkash', 'nagad', 'rocket', 'upay', 'card_bank']
+        && data.paymentMethod in ['bkash', 'nagad', 'rocket', 'upay', 'card', 'bank', 'sslcommerz', 'card_bank']
         && data.senderNumber is string && data.senderNumber.size() >= 3 && data.senderNumber.size() <= 40
         && data.transactionId is string && data.transactionId.size() >= 3 && data.transactionId.size() <= 80
         && data.status in ['pending', 'approved', 'rejected']
@@ -514,7 +526,7 @@ service cloud.firestore {
           'friend_request', 'friend_accept', 'reaction', 'comment',
           'reply', 'announcement', 'page_invite', 'support_reply',
           'mention', 'verification', 'monetization', 'withdrawal',
-          'wallet_adjustment', 'account_status'
+          'wallet_adjustment', 'account_status', 'follow', 'ad_fund'
         ]
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
         && data.postId is string && data.postId.size() <= 128
@@ -689,12 +701,16 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'requiredFollowers', 'requiredViews', 'requiredPosts',
-          'adRevenuePerEvent', 'creatorSharePercent', 'minWithdrawalAmount', 'updatedAt'
+          'adRevenuePerEvent', 'ratePerViewPost', 'ratePerViewVideo', 'ratePerViewShort',
+          'creatorSharePercent', 'minWithdrawalAmount', 'updatedAt'
         ])
         && data.requiredFollowers is int && data.requiredFollowers >= 0 && data.requiredFollowers <= 100000000
         && data.requiredViews is int && data.requiredViews >= 0 && data.requiredViews <= 1000000000
         && data.requiredPosts is int && data.requiredPosts >= 0 && data.requiredPosts <= 100000
         && data.adRevenuePerEvent is number && data.adRevenuePerEvent >= 0.1 && data.adRevenuePerEvent <= 20
+        && (!('ratePerViewPost' in data) || (data.ratePerViewPost is number && data.ratePerViewPost >= 0 && data.ratePerViewPost <= 50))
+        && (!('ratePerViewVideo' in data) || (data.ratePerViewVideo is number && data.ratePerViewVideo >= 0 && data.ratePerViewVideo <= 50))
+        && (!('ratePerViewShort' in data) || (data.ratePerViewShort is number && data.ratePerViewShort >= 0 && data.ratePerViewShort <= 50))
         && data.creatorSharePercent is int && data.creatorSharePercent == 50
         && data.minWithdrawalAmount is number && data.minWithdrawalAmount >= 10 && data.minWithdrawalAmount <= 100000
         && data.updatedAt is timestamp;
@@ -760,6 +776,7 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'userId', 'userName', 'userPhoto', 'targetType', 'targetId', 'targetName',
+          'badgeType', 'channelLink', 'followerProof', 'reason',
           'identityType', 'fullName', 'documentNumber', 'documentImageUrl',
           'status', 'adminNote', 'createdAt', 'updatedAt'
         ])
@@ -769,6 +786,10 @@ service cloud.firestore {
         && data.targetType in ['profile', 'page']
         && isValidId(data.targetId)
         && data.targetName is string && data.targetName.size() >= 1 && data.targetName.size() <= 80
+        && (!('badgeType' in data) || data.badgeType in ['blue', 'creator', 'short_creator', 'gaming'])
+        && (!('channelLink' in data) || (data.channelLink is string && data.channelLink.size() <= 600))
+        && (!('followerProof' in data) || (data.followerProof is string && data.followerProof.size() <= 400))
+        && (!('reason' in data) || (data.reason is string && data.reason.size() <= 600))
         && data.identityType in ['nid', 'passport', 'driving_license', 'identity_card']
         && data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 100
         && data.documentNumber is string && data.documentNumber.size() >= 3 && data.documentNumber.size() <= 80
@@ -824,6 +845,142 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidFollowRelation(data) {
+      return data.keys().hasAll(['followerId', 'followingId', 'createdAt'])
+        && data.keys().hasOnly(['followerId', 'followingId', 'createdAt'])
+        && isValidId(data.followerId)
+        && isValidId(data.followingId)
+        && data.followerId != data.followingId
+        && data.createdAt is timestamp;
+    }
+
+    function isValidAdFundRequest(data) {
+      return data.keys().hasAll([
+          'userId', 'userName', 'userPhoto', 'amount', 'paymentMethod',
+          'senderNumber', 'transactionId', 'status', 'adminNote', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'userId', 'userName', 'userPhoto', 'amount', 'paymentMethod',
+          'senderNumber', 'transactionId', 'status', 'adminNote', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.userId)
+        && data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 80
+        && data.userPhoto is string && data.userPhoto.size() <= 220000
+        && data.amount is number && data.amount >= 50 && data.amount <= 10000000
+        && data.paymentMethod in ['bkash', 'nagad', 'rocket', 'upay', 'card', 'bank', 'sslcommerz', 'card_bank']
+        && data.senderNumber is string && data.senderNumber.size() >= 3 && data.senderNumber.size() <= 40
+        && data.transactionId is string && data.transactionId.size() >= 3 && data.transactionId.size() <= 80
+        && data.status in ['pending', 'approved', 'rejected']
+        && data.adminNote is string && data.adminNote.size() <= 300
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAdminAuditLog(data) {
+      return data.keys().hasAll([
+          'adminId', 'adminName', 'action', 'targetType', 'targetId',
+          'targetName', 'details', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'adminId', 'adminName', 'action', 'targetType', 'targetId',
+          'targetName', 'details', 'createdAt'
+        ])
+        && isValidId(data.adminId)
+        && data.adminName is string && data.adminName.size() >= 1 && data.adminName.size() <= 80
+        && data.action is string && data.action.size() >= 1 && data.action.size() <= 80
+        && data.targetType in ['user', 'monetization', 'verification', 'ad_fund', 'wallet', 'earnings', 'config', 'ad']
+        && isValidId(data.targetId)
+        && data.targetName is string && data.targetName.size() <= 100
+        && data.details is string && data.details.size() <= 500
+        && data.createdAt is timestamp;
+    }
+
+    function isValidSocialEvent(data) {
+      return data.keys().hasAll([
+          'creatorId', 'creatorName', 'creatorPhoto', 'title', 'description',
+          'location', 'meetingLink', 'startDateIso', 'visibility', 'category',
+          'goingIds', 'interestedIds', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'creatorId', 'creatorName', 'creatorPhoto', 'title', 'description',
+          'location', 'meetingLink', 'startDateIso', 'visibility', 'category',
+          'goingIds', 'interestedIds', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.creatorId)
+        && data.creatorName is string && data.creatorName.size() >= 1 && data.creatorName.size() <= 80
+        && data.creatorPhoto is string && data.creatorPhoto.size() <= 220000
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && data.description is string && data.description.size() <= 1000
+        && data.location is string && data.location.size() <= 160
+        && data.meetingLink is string && data.meetingLink.size() <= 600
+        && data.startDateIso is string && data.startDateIso.size() >= 1 && data.startDateIso.size() <= 60
+        && data.visibility in ['public', 'private', 'online']
+        && data.category in ['community', 'gaming', 'music', 'business', 'education', 'sports', 'other']
+        && data.goingIds is list && data.goingIds.size() <= 200
+        && (data.goingIds.size() == 0 || data.goingIds[0] is string)
+        && data.interestedIds is list && data.interestedIds.size() <= 200
+        && (data.interestedIds.size() == 0 || data.interestedIds[0] is string)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFundraiser(data) {
+      return data.keys().hasAll([
+          'creatorId', 'creatorName', 'creatorPhoto', 'title', 'description',
+          'category', 'location', 'contactInfo', 'bloodGroup',
+          'targetAmount', 'raisedAmount', 'supportersCount', 'status',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'creatorId', 'creatorName', 'creatorPhoto', 'title', 'description',
+          'category', 'location', 'contactInfo', 'bloodGroup',
+          'targetAmount', 'raisedAmount', 'supportersCount', 'status',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.creatorId)
+        && data.creatorName is string && data.creatorName.size() >= 1 && data.creatorName.size() <= 80
+        && data.creatorPhoto is string && data.creatorPhoto.size() <= 220000
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 140
+        && data.description is string && data.description.size() <= 1200
+        && data.category in ['crisis_response', 'blood_donation', 'community_help', 'education', 'medical', 'climate']
+        && data.location is string && data.location.size() <= 120
+        && data.contactInfo is string && data.contactInfo.size() <= 120
+        && data.bloodGroup is string && data.bloodGroup.size() <= 16
+        && data.targetAmount is number && data.targetAmount >= 0 && data.targetAmount <= 100000000
+        && data.raisedAmount is number && data.raisedAmount >= 0 && data.raisedAmount <= 100000000
+        && data.supportersCount is int && data.supportersCount >= 0 && data.supportersCount <= 1000000
+        && data.status in ['active', 'closed']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSiteFeature(data) {
+      return data.keys().hasAll(['name', 'category', 'status', 'visibility', 'order', 'updatedAt'])
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
+        && (!('nameBn' in data) || (data.nameBn is string && data.nameBn.size() <= 120))
+        && (!('description' in data) || (data.description is string && data.description.size() <= 400))
+        && (!('icon' in data) || (data.icon is string && data.icon.size() <= 50))
+        && data.category is string && data.category.size() >= 1 && data.category.size() <= 50
+        && data.status in ['enabled', 'disabled', 'hidden', 'coming_soon']
+        && data.visibility in ['all', 'verified_only', 'admin_only', 'specific_country']
+        && (!('countryCode' in data) || (data.countryCode is string && data.countryCode.size() <= 10))
+        && data.order is int && data.order >= 0 && data.order <= 10000
+        && (!('parentId' in data) || (data.parentId is string && data.parentId.size() <= 128))
+        && (!('routePath' in data) || (data.routePath is string && data.routePath.size() <= 120))
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBroadcast(data) {
+      return data.keys().hasAll(['title', 'message', 'audience', 'channel', 'authorId', 'authorName', 'createdAt'])
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 140
+        && data.message is string && data.message.size() >= 1 && data.message.size() <= 1200
+        && data.audience in ['all', 'verified', 'creators', 'admins']
+        && data.channel in ['notification', 'banner', 'both']
+        && isValidId(data.authorId)
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80
+        && data.createdAt is timestamp;
+    }
+
     // -------------------------------------------------------------------------
     // Collection Rules
     // -------------------------------------------------------------------------
@@ -847,40 +1004,105 @@ service cloud.firestore {
             && (!('role' in incoming()) || incoming().role == 'user')
             && (!('suspendReason' in incoming()) || incoming().suspendReason == '')
             && (!('isVerified' in incoming()) || incoming().isVerified == false)
+            && (!('badgeType' in incoming()) || incoming().badgeType == 'none')
+            && (!('verificationStatus' in incoming()) || incoming().verificationStatus == 'none')
+            && (!('isModerator' in incoming()) || incoming().isModerator == false)
+            && (!('isPopular' in incoming()) || incoming().isPopular == false)
+            && (!('followersCount' in incoming()) || incoming().followersCount == 0)
+            && (!('followingCount' in incoming()) || incoming().followingCount == 0)
             && (!('monetizationStatus' in incoming()) || incoming().monetizationStatus == 'none')
-            && (!('walletBalance' in incoming()) || incoming().walletBalance == 0)) ||
+            && (!('walletBalance' in incoming()) || incoming().walletBalance == 0)
+            && (!('adWalletBalance' in incoming()) || incoming().adWalletBalance == 0)) ||
           isAdmin()
         );
-      allow update: if isSignedIn() && isValidId(userId) && isValidUserProfile(incoming())
-        && incoming().uid == existing().uid
-        && incoming().createdAt == existing().createdAt
+      allow update: if isSignedIn() && isValidId(userId)
         && incoming().updatedAt == request.time
-        && incoming().isSample == existing().isSample
         && (
-          (isOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly([
-            'displayName', 'nameLower', 'bio', 'city', 'photoUrl', 'coverUrl',
-            'isProfileLocked', 'work', 'education', 'relationshipStatus', 'settings', 'updatedAt'
-          ])) ||
-          (isOwner(userId)
-            && 'walletBalance' in existing() && existing().walletBalance is number
-            && incoming().walletBalance is number && incoming().walletBalance >= 0
-            && existing().walletBalance - incoming().walletBalance >= 50
-            && incoming().diff(existing()).affectedKeys().hasOnly(['walletBalance', 'updatedAt'])) ||
-          (isCallerNotBlocked()
-            && 'monetizationStatus' in existing() && existing().monetizationStatus == 'approved'
-            && incoming().walletBalance is number
-            && (
-              (!('walletBalance' in existing()) && incoming().walletBalance > 0 && incoming().walletBalance <= 10) ||
-              ('walletBalance' in existing() && existing().walletBalance is number
-                && incoming().walletBalance > existing().walletBalance
-                && (incoming().walletBalance - existing().walletBalance) <= 10)
-            )
-            && incoming().diff(existing()).affectedKeys().hasOnly(['walletBalance', 'updatedAt'])) ||
           (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
             'isBlocked', 'isBanned', 'status', 'suspendReason', 'role',
-            'isVerified', 'monetizationStatus', 'walletBalance',
+            'isVerified', 'badgeType', 'verificationStatus', 'isModerator', 'isPopular',
+            'monetizationStatus', 'walletBalance', 'adWalletBalance', 'emailNote',
             'displayName', 'nameLower', 'bio', 'city', 'photoUrl', 'coverUrl', 'updatedAt'
-          ]))
+          ])
+            && (!('isBlocked' in incoming()) || incoming().isBlocked is bool)
+            && (!('isBanned' in incoming()) || incoming().isBanned is bool)
+            && (!('status' in incoming()) || incoming().status in ['active', 'suspended', 'banned'])
+            && (!('role' in incoming()) || incoming().role in ['user', 'moderator', 'admin'])
+            && (!('isVerified' in incoming()) || incoming().isVerified is bool)
+            && (!('badgeType' in incoming()) || incoming().badgeType in ['none', 'blue', 'creator', 'short_creator', 'gaming'])
+            && (!('verificationStatus' in incoming()) || incoming().verificationStatus in ['none', 'pending', 'approved', 'rejected'])
+            && (!('isModerator' in incoming()) || incoming().isModerator is bool)
+            && (!('isPopular' in incoming()) || incoming().isPopular is bool)
+            && (!('monetizationStatus' in incoming()) || incoming().monetizationStatus in ['none', 'pending', 'approved', 'rejected'])
+            && (!('walletBalance' in incoming()) || (incoming().walletBalance is number && incoming().walletBalance >= 0 && incoming().walletBalance <= 100000000))
+            && (!('adWalletBalance' in incoming()) || (incoming().adWalletBalance is number && incoming().adWalletBalance >= 0 && incoming().adWalletBalance <= 100000000))
+            && (!('emailNote' in incoming()) || (incoming().emailNote is string && incoming().emailNote.size() <= 160))
+            && (!('suspendReason' in incoming()) || (incoming().suspendReason is string && incoming().suspendReason.size() <= 300))
+            && (!('displayName' in incoming()) || (incoming().displayName is string && incoming().displayName.size() >= 1 && incoming().displayName.size() <= 80))
+            && (!('nameLower' in incoming()) || (incoming().nameLower is string && incoming().nameLower.size() <= 100))
+            && (!('bio' in incoming()) || (incoming().bio is string && incoming().bio.size() <= 300))
+            && (!('city' in incoming()) || (incoming().city is string && incoming().city.size() <= 60))
+            && (!('photoUrl' in incoming()) || (incoming().photoUrl is string && incoming().photoUrl.size() <= 220000))
+            && (!('coverUrl' in incoming()) || (incoming().coverUrl is string && incoming().coverUrl.size() <= 220000))
+          ) ||
+          (isValidUserProfile(incoming())
+            && incoming().uid == existing().uid
+            && incoming().createdAt == existing().createdAt
+            && incoming().isSample == existing().isSample
+            && (
+              (isOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly([
+                'displayName', 'nameLower', 'bio', 'city', 'photoUrl', 'coverUrl',
+                'isProfileLocked', 'work', 'education', 'relationshipStatus', 'settings',
+                'isOnline', 'lastSeen', 'updatedAt'
+              ])) ||
+              (isOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly([
+                'isOnline', 'lastSeen', 'updatedAt'
+              ])) ||
+              (isOwner(userId)
+                && incoming().verificationStatus == 'pending'
+                && incoming().diff(existing()).affectedKeys().hasOnly([
+                  'verificationStatus', 'updatedAt'
+                ])) ||
+              (isOwner(userId)
+                && 'followingCount' in incoming() && incoming().followingCount is int
+                && (
+                  (!('followingCount' in existing()) && incoming().followingCount <= 1) ||
+                  ('followingCount' in existing() && existing().followingCount is int
+                    && (incoming().followingCount == existing().followingCount + 1
+                      || incoming().followingCount == existing().followingCount - 1))
+                )
+                && incoming().diff(existing()).affectedKeys().hasOnly(['followingCount', 'updatedAt'])) ||
+              (isCallerNotBlocked()
+                && 'followersCount' in incoming() && incoming().followersCount is int
+                && (
+                  (!('followersCount' in existing()) && incoming().followersCount == 1) ||
+                  ('followersCount' in existing() && existing().followersCount is int
+                    && (incoming().followersCount == existing().followersCount + 1
+                      || incoming().followersCount == existing().followersCount - 1))
+                )
+                && incoming().diff(existing()).affectedKeys().hasOnly(['followersCount', 'updatedAt'])) ||
+              (isOwner(userId)
+                && 'walletBalance' in existing() && existing().walletBalance is number
+                && incoming().walletBalance is number && incoming().walletBalance >= 0
+                && existing().walletBalance - incoming().walletBalance >= 50
+                && incoming().diff(existing()).affectedKeys().hasOnly(['walletBalance', 'updatedAt'])) ||
+              (isOwner(userId)
+                && 'adWalletBalance' in existing() && existing().adWalletBalance is number
+                && incoming().adWalletBalance is number && incoming().adWalletBalance >= 0
+                && incoming().adWalletBalance <= existing().adWalletBalance
+                && incoming().diff(existing()).affectedKeys().hasOnly(['adWalletBalance', 'updatedAt'])) ||
+              (isCallerNotBlocked()
+                && 'monetizationStatus' in existing() && existing().monetizationStatus == 'approved'
+                && incoming().walletBalance is number
+                && (
+                  (!('walletBalance' in existing()) && incoming().walletBalance > 0 && incoming().walletBalance <= 10) ||
+                  ('walletBalance' in existing() && existing().walletBalance is number
+                    && incoming().walletBalance > existing().walletBalance
+                    && (incoming().walletBalance - existing().walletBalance) <= 10)
+                )
+                && incoming().diff(existing()).affectedKeys().hasOnly(['walletBalance', 'updatedAt']))
+            )
+          )
         );
       allow delete: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin());
 
@@ -1157,10 +1379,7 @@ service cloud.firestore {
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isAdmin() && isValidId(reportId)
-        && isValidReport(incoming())
-        && existing().status == 'open'
-        && incoming().reporterId == existing().reporterId
-        && incoming().createdAt == existing().createdAt
+        && incoming().status in ['open', 'resolved', 'dismissed']
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
       allow delete: if isAdmin() && isValidId(reportId);
@@ -1715,10 +1934,8 @@ service cloud.firestore {
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isAdmin() && isValidId(reqId)
-        && isValidVerificationRequest(incoming())
-        && incoming().userId == existing().userId
-        && incoming().targetId == existing().targetId
-        && incoming().createdAt == existing().createdAt
+        && incoming().status in ['pending', 'approved', 'rejected']
+        && (!('adminNote' in incoming()) || (incoming().adminNote is string && incoming().adminNote.size() <= 300))
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminNote', 'updatedAt']);
       allow delete: if isSignedIn() && isValidId(reqId) && (
@@ -1756,6 +1973,158 @@ service cloud.firestore {
         && incoming().createdAt == request.time;
       allow update: if false;
       allow delete: if isAdmin() && isValidId(adjustmentId);
+    }
+
+    // 23. Follow Relationships (followerId_followingId)
+    match /follows/{followId} {
+      allow get: if isSignedIn() && isValidId(followId);
+      allow list: if isSignedIn() && (
+        resource.data.followerId == request.auth.uid ||
+        resource.data.followingId == request.auth.uid ||
+        isAdmin()
+      );
+      allow create: if isSignedIn() && isValidId(followId)
+        && isCallerNotBlocked()
+        && isValidFollowRelation(incoming())
+        && incoming().followerId == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isSignedIn() && isValidId(followId) && (
+        existing().followerId == request.auth.uid ||
+        existing().followingId == request.auth.uid ||
+        isAdmin()
+      );
+    }
+
+    // 24. Ad Center Wallet Add Fund Requests
+    match /adFundRequests/{reqId} {
+      allow get: if isSignedIn() && isValidId(reqId) && (
+        isAdmin() || resource.data.userId == request.auth.uid
+      );
+      allow list: if isSignedIn() && (
+        isAdmin() || resource.data.userId == request.auth.uid
+      );
+      allow create: if isSignedIn() && isValidId(reqId)
+        && isCallerNotBlocked()
+        && isValidAdFundRequest(incoming())
+        && incoming().userId == request.auth.uid
+        && incoming().status == 'pending'
+        && incoming().adminNote == ''
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin() && isValidId(reqId)
+        && isValidAdFundRequest(incoming())
+        && incoming().userId == existing().userId
+        && incoming().amount == existing().amount
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminNote', 'updatedAt']);
+      allow delete: if isAdmin() && isValidId(reqId);
+    }
+
+    // 25. Immutable Admin Audit Logs
+    match /adminAuditLogs/{logId} {
+      allow get, list: if isAdmin();
+      allow create: if isAdmin() && isValidId(logId)
+        && isValidAdminAuditLog(incoming())
+        && incoming().adminId == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if false;
+    }
+
+    // 26. Community Events (Public, Private, Online)
+    match /events/{eventId} {
+      allow get: if isSignedIn() && isValidId(eventId) && (
+        resource == null || resource.data.visibility != 'private' ||
+        resource.data.creatorId == request.auth.uid || isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        resource.data.visibility != 'private' ||
+        resource.data.creatorId == request.auth.uid || isAdmin()
+      );
+      allow create: if isSignedIn() && isValidId(eventId)
+        && isCallerNotBlocked()
+        && isValidSocialEvent(incoming())
+        && incoming().creatorId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn() && isValidId(eventId)
+        && isCallerNotBlocked()
+        && isValidSocialEvent(incoming())
+        && incoming().creatorId == existing().creatorId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          existing().creatorId == request.auth.uid ||
+          isAdmin() ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['goingIds', 'interestedIds', 'updatedAt'])
+        );
+      allow delete: if isSignedIn() && isValidId(eventId) && (
+        existing().creatorId == request.auth.uid || isAdmin()
+      );
+    }
+
+    // 27. Fundraisers, Blood Donations & Social Good
+    match /fundraisers/{fundraiserId} {
+      allow get: if isSignedIn() && isValidId(fundraiserId);
+      allow list: if isSignedIn() && resource.data.status in ['active', 'closed'];
+      allow create: if isSignedIn() && isValidId(fundraiserId)
+        && isCallerNotBlocked()
+        && isValidFundraiser(incoming())
+        && incoming().creatorId == request.auth.uid
+        && incoming().raisedAmount == 0
+        && incoming().supportersCount == 0
+        && incoming().status == 'active'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn() && isValidId(fundraiserId)
+        && isCallerNotBlocked()
+        && isValidFundraiser(incoming())
+        && incoming().creatorId == existing().creatorId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          existing().creatorId == request.auth.uid ||
+          isAdmin() ||
+          (incoming().diff(existing()).affectedKeys().hasOnly(['raisedAmount', 'supportersCount', 'updatedAt'])
+            && incoming().raisedAmount >= existing().raisedAmount
+            && incoming().raisedAmount - existing().raisedAmount <= 1000000
+            && incoming().supportersCount == existing().supportersCount + 1)
+        );
+      allow delete: if isSignedIn() && isValidId(fundraiserId) && (
+        existing().creatorId == request.auth.uid || isAdmin()
+      );
+    }
+
+    // 28. Dynamic Site Feature & Option Flags (Live Admin Control Center)
+    match /siteFeatures/{featureId} {
+      allow get, list: if isSignedIn();
+      allow create, update: if isAdmin() && isValidId(featureId)
+        && isValidSiteFeature(incoming())
+        && incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(featureId);
+    }
+
+    // 29. Global Site Configuration (General, Banner, Messenger, Security, Storage, Roles, Translations)
+    match /siteConfig/{configId} {
+      allow get: if isSignedIn() && isValidId(configId) && (
+        configId in ['general', 'banner', 'messenger', 'storage', 'translations'] || isAdmin()
+      );
+      allow list: if isAdmin();
+      allow create, update: if isAdmin() && isValidId(configId);
+      allow delete: if isAdmin() && isValidId(configId);
+    }
+
+    // 30. Platform Broadcasts & Notification Campaigns
+    match /broadcasts/{broadcastId} {
+      allow get, list: if isSignedIn();
+      allow create: if isAdmin() && isValidId(broadcastId)
+        && isValidBroadcast(incoming())
+        && incoming().authorId == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if isAdmin() && isValidId(broadcastId);
+      allow delete: if isAdmin() && isValidId(broadcastId);
     }
   }
 }

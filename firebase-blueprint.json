@@ -60,12 +60,46 @@
         "isVerified": {
           "type": "boolean"
         },
+        "badgeType": {
+          "type": "string",
+          "enum": ["none", "blue", "creator", "short_creator", "gaming"]
+        },
+        "verificationStatus": {
+          "type": "string",
+          "enum": ["none", "pending", "approved", "rejected"]
+        },
+        "isModerator": {
+          "type": "boolean"
+        },
+        "isPopular": {
+          "type": "boolean"
+        },
+        "isOnline": {
+          "type": "boolean"
+        },
+        "lastSeen": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "followersCount": {
+          "type": "integer"
+        },
+        "followingCount": {
+          "type": "integer"
+        },
         "monetizationStatus": {
           "type": "string",
           "enum": ["none", "pending", "approved", "rejected"]
         },
         "walletBalance": {
           "type": "number"
+        },
+        "adWalletBalance": {
+          "type": "number"
+        },
+        "emailNote": {
+          "type": "string",
+          "maxLength": 160
         },
         "isProfileLocked": {
           "type": "boolean"
@@ -486,7 +520,9 @@
             "monetization",
             "withdrawal",
             "wallet_adjustment",
-            "account_status"
+            "account_status",
+            "follow",
+            "ad_fund"
           ]
         },
         "title": { "type": "string", "minLength": 1, "maxLength": 160 },
@@ -795,7 +831,7 @@
         "packageName": { "type": "string", "maxLength": 80 },
         "budget": { "type": "number" },
         "durationDays": { "type": "integer" },
-        "paymentMethod": { "type": "string", "enum": ["bkash", "nagad", "rocket", "upay", "card_bank"] },
+        "paymentMethod": { "type": "string", "enum": ["bkash", "nagad", "rocket", "upay", "card", "bank", "sslcommerz", "card_bank"] },
         "senderNumber": { "type": "string", "minLength": 3, "maxLength": 40 },
         "transactionId": { "type": "string", "minLength": 3, "maxLength": 80 },
         "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
@@ -932,6 +968,9 @@
         "requiredViews": { "type": "integer" },
         "requiredPosts": { "type": "integer" },
         "adRevenuePerEvent": { "type": "number" },
+        "ratePerViewPost": { "type": "number" },
+        "ratePerViewVideo": { "type": "number" },
+        "ratePerViewShort": { "type": "number" },
         "creatorSharePercent": { "type": "integer" },
         "minWithdrawalAmount": { "type": "number" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -1027,6 +1066,10 @@
         "targetType": { "type": "string", "enum": ["profile", "page"] },
         "targetId": { "type": "string", "minLength": 1, "maxLength": 128 },
         "targetName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "badgeType": { "type": "string", "enum": ["blue", "creator", "short_creator", "gaming"] },
+        "channelLink": { "type": "string", "maxLength": 600 },
+        "followerProof": { "type": "string", "maxLength": 400 },
+        "reason": { "type": "string", "maxLength": 600 },
         "identityType": { "type": "string", "enum": ["nid", "passport", "driving_license", "identity_card"] },
         "fullName": { "type": "string", "minLength": 2, "maxLength": 100 },
         "documentNumber": { "type": "string", "minLength": 3, "maxLength": 80 },
@@ -1112,6 +1155,95 @@
         "reason",
         "createdAt"
       ]
+    },
+    "SocialEvent": {
+      "title": "SocialEvent",
+      "description": "User-created community, gaming, or online event with RSVP lists.",
+      "type": "object",
+      "properties": {
+        "creatorId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "creatorName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "creatorPhoto": { "type": "string", "maxLength": 220000 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "description": { "type": "string", "maxLength": 1000 },
+        "location": { "type": "string", "maxLength": 160 },
+        "meetingLink": { "type": "string", "maxLength": 600 },
+        "startDateIso": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "visibility": { "type": "string", "enum": ["public", "private", "online"] },
+        "category": { "type": "string", "enum": ["community", "gaming", "music", "business", "education", "sports", "other"] },
+        "goingIds": { "type": "array" },
+        "interestedIds": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "creatorId", "creatorName", "creatorPhoto", "title", "description",
+        "location", "meetingLink", "startDateIso", "visibility", "category",
+        "goingIds", "interestedIds", "createdAt", "updatedAt"
+      ]
+    },
+    "Fundraiser": {
+      "title": "Fundraiser",
+      "description": "Community fundraiser, blood donation, crisis response, or social good post.",
+      "type": "object",
+      "properties": {
+        "creatorId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "creatorName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "creatorPhoto": { "type": "string", "maxLength": 220000 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "description": { "type": "string", "maxLength": 1200 },
+        "category": { "type": "string", "enum": ["crisis_response", "blood_donation", "community_help", "education", "medical", "climate"] },
+        "location": { "type": "string", "maxLength": 120 },
+        "contactInfo": { "type": "string", "maxLength": 120 },
+        "bloodGroup": { "type": "string", "maxLength": 16 },
+        "targetAmount": { "type": "number" },
+        "raisedAmount": { "type": "number" },
+        "supportersCount": { "type": "integer" },
+        "status": { "type": "string", "enum": ["active", "closed"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "creatorId", "creatorName", "creatorPhoto", "title", "description",
+        "category", "location", "contactInfo", "bloodGroup",
+        "targetAmount", "raisedAmount", "supportersCount", "status",
+        "createdAt", "updatedAt"
+      ]
+    },
+    "SiteFeature": {
+      "title": "SiteFeature",
+      "description": "Dynamic feature and option flag controlled live from the Admin Panel.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "nameBn": { "type": "string" },
+        "description": { "type": "string" },
+        "icon": { "type": "string" },
+        "category": { "type": "string" },
+        "status": { "type": "string", "enum": ["enabled", "disabled", "hidden", "coming_soon"] },
+        "visibility": { "type": "string", "enum": ["all", "verified_only", "admin_only", "specific_country"] },
+        "countryCode": { "type": "string" },
+        "order": { "type": "integer" },
+        "parentId": { "type": "string" },
+        "routePath": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "category", "status", "visibility", "order", "updatedAt"]
+    },
+    "Broadcast": {
+      "title": "Broadcast",
+      "description": "Admin-issued platform broadcast announcement.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "message": { "type": "string" },
+        "audience": { "type": "string", "enum": ["all", "verified", "creators", "admins"] },
+        "channel": { "type": "string", "enum": ["notification", "banner", "both"] },
+        "authorId": { "type": "string" },
+        "authorName": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "message", "audience", "channel", "authorId", "authorName", "createdAt"]
     }
   },
   "firestore": {
@@ -1242,6 +1374,34 @@
     "/walletAdjustments/{adjustmentId}": {
       "schema": { "$ref": "#/entities/WalletAdjustment" },
       "description": "Admin manual wallet balance adjustment audit log."
+    },
+    "/follows/{followId}": {
+      "description": "Follower to following relationship edges."
+    },
+    "/adFundRequests/{reqId}": {
+      "description": "Ad Center Add Fund wallet top-up requests awaiting admin approval."
+    },
+    "/adminAuditLogs/{logId}": {
+      "description": "Immutable audit trail of all admin actions."
+    },
+    "/events/{eventId}": {
+      "schema": { "$ref": "#/entities/SocialEvent" },
+      "description": "Community, online, and gaming events with RSVP status."
+    },
+    "/fundraisers/{fundraiserId}": {
+      "schema": { "$ref": "#/entities/Fundraiser" },
+      "description": "Fundraisers, blood donations, crisis response, and social good campaigns."
+    },
+    "/siteFeatures/{featureId}": {
+      "schema": { "$ref": "#/entities/SiteFeature" },
+      "description": "Dynamic feature and option flags read live by the main app."
+    },
+    "/siteConfig/{configId}": {
+      "description": "Global site configuration documents (general, banner, messenger, security, storage, rolePermissions, translations)."
+    },
+    "/broadcasts/{broadcastId}": {
+      "schema": { "$ref": "#/entities/Broadcast" },
+      "description": "Admin broadcast notifications history."
     }
   }
 }

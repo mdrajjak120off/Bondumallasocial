@@ -2,15 +2,21 @@ import React, { useMemo, useRef, useState } from 'react';
 import { getDownloadURL, ref as storageRef, uploadBytesResumable } from 'firebase/storage';
 import {
   AtSign,
+  BarChart2,
   Bookmark,
+  Briefcase,
   ExternalLink,
   Film,
+  Globe,
   Handshake,
   ImagePlus,
   Link2,
+  MapPin,
   PlaySquare,
   Send,
+  Sparkles,
   Upload,
+  Video,
   X,
 } from 'lucide-react';
 import { storage } from '../lib/firebase';
@@ -26,6 +32,44 @@ import { useLanguage } from '../lib/i18n';
 import { UserAvatar, VerifiedBadge } from './Avatar';
 
 const MAX_VIDEO_BYTES = 25 * 1024 * 1024;
+
+const FEELING_OPTIONS = [
+  { id: '', labelBn: 'অনুভূতি', labelEn: 'Feeling', emoji: '' },
+  { id: 'happy', labelBn: 'খুশি', labelEn: 'Happy', emoji: '😊' },
+  { id: 'excited', labelBn: 'উচ্ছ্বসিত', labelEn: 'Excited', emoji: '🤩' },
+  { id: 'grateful', labelBn: 'কৃতজ্ঞ', labelEn: 'Grateful', emoji: '🙏' },
+  { id: 'blessed', labelBn: 'ধন্য', labelEn: 'Blessed', emoji: '✨' },
+  { id: 'thoughtful', labelBn: 'ভাবুক', labelEn: 'Thoughtful', emoji: '🤔' },
+  { id: 'sad', labelBn: 'মন খারাপ', labelEn: 'Sad', emoji: '😔' },
+];
+
+const BG_COLOR_OPTIONS = [
+  { id: 'none', labelBn: 'রং: সাধারণ', labelEn: 'Color: Default', previewClass: '' },
+  {
+    id: 'blue',
+    labelBn: 'রং: নীল',
+    labelEn: 'Color: Blue',
+    previewClass: 'bg-gradient-to-br from-[#1d4ed8] to-[#0ea5e9] text-white placeholder:text-white/75',
+  },
+  {
+    id: 'emerald',
+    labelBn: 'রং: সবুজ',
+    labelEn: 'Color: Emerald',
+    previewClass: 'bg-gradient-to-br from-[#047857] to-[#14b8a6] text-white placeholder:text-white/75',
+  },
+  {
+    id: 'purple',
+    labelBn: 'রং: বেগুনি',
+    labelEn: 'Color: Purple',
+    previewClass: 'bg-gradient-to-br from-[#6d28d9] to-[#ec4899] text-white placeholder:text-white/75',
+  },
+  {
+    id: 'orange',
+    labelBn: 'রং: কমলা',
+    labelEn: 'Color: Orange',
+    previewClass: 'bg-gradient-to-br from-[#c2410c] to-[#f59e0b] text-white placeholder:text-white/75',
+  },
+];
 
 export interface ComposePostPayload {
   text: string;
@@ -62,7 +106,8 @@ export function ComposeView({
   onDone,
   compact = false,
 }: ComposeViewProps) {
-  const { t, formatNumber } = useLanguage();
+  const { t, formatNumber, language } = useLanguage();
+  const isBn = language === 'bn';
   const [composerMode, setComposerMode] = useState<'post' | 'short'>('post');
   const [text, setText] = useState('');
   const [photoUrl, setPhotoUrl] = useState('');
@@ -70,6 +115,18 @@ export function ComposeView({
   const [rawLink, setRawLink] = useState('');
   const [isBranded, setIsBranded] = useState(false);
   const [brandPartnerName, setBrandPartnerName] = useState('');
+  const [feeling, setFeeling] = useState('');
+  const [bgColor, setBgColor] = useState('none');
+  const [privacy, setPrivacy] = useState<'public' | 'draft'>('public');
+  const [showLocation, setShowLocation] = useState(false);
+  const [locationText, setLocationText] = useState('');
+  const [showPoll, setShowPoll] = useState(false);
+  const [pollOptions, setPollOptions] = useState<string[]>(['', '']);
+  const [showLifeEvent, setShowLifeEvent] = useState(false);
+  const [lifeEventText, setLifeEventText] = useState('');
+  const [showJobPost, setShowJobPost] = useState(false);
+  const [jobRole, setJobRole] = useState('');
+  const [jobSalary, setJobSalary] = useState('');
   const [submitting, setSubmitting] = useState<'public' | 'draft' | 'short' | null>(null);
   const [errorMsg, setErrorMsg] = useState('');
   const fileRef = useRef<HTMLInputElement>(null);
@@ -106,10 +163,12 @@ export function ComposeView({
   }, [mentionQueryMatch, mentionCandidates, currentUser.uid]);
 
   const linkInfo = useMemo(() => detectLinkInfo(rawLink), [rawLink]);
+  const selectedBg = BG_COLOR_OPTIONS.find((c) => c.id === bgColor) || BG_COLOR_OPTIONS[0];
+  const selectedFeeling = FEELING_OPTIONS.find((f) => f.id === feeling);
 
   if (currentUser.isBlocked) {
     return (
-      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-rose-200 dark:border-rose-900/50 p-5 text-center space-y-2">
+      <div className="bg-white dark:bg-[#0e1a2b] rounded-[14px] border border-rose-200 dark:border-rose-900/50 p-5 text-center space-y-2">
         <p className="text-sm font-semibold text-rose-700 dark:text-rose-400">
           {t('accountRestrictedDesc')}
         </p>
@@ -154,6 +213,7 @@ export function ComposeView({
     try {
       const compressed = await compressImageToDataUrl(file);
       setPhotoUrl(compressed);
+      setBgColor('none');
     } catch (err: unknown) {
       setErrorMsg(err instanceof Error ? err.message : t('errorGeneric'));
     } finally {
@@ -166,14 +226,49 @@ export function ComposeView({
     if (!file) return;
     setErrorMsg('');
     if (!file.type.startsWith('video/') || file.size > MAX_VIDEO_BYTES) {
-      setErrorMsg(t('errorGeneric'));
+      setErrorMsg(
+        isBn
+          ? 'ভিডিও ফাইলটি অবশ্যই ২৫ মেগাবাইটের নিচে হতে হবে।'
+          : 'Video file must be under 25 MB.',
+      );
       return;
     }
     setShortFile(file);
   };
 
   const submitPost = async (visibility: 'public' | 'draft') => {
-    const cleanText = text.trim().slice(0, LIMITS.POST_TEXT_MAX);
+    const feelingSuffix =
+      selectedFeeling && selectedFeeling.id
+        ? ` — ${isBn ? 'অনুভূতি' : 'feeling'}: ${selectedFeeling.emoji} ${isBn ? selectedFeeling.labelBn : selectedFeeling.labelEn}`
+        : '';
+    const extraParts: string[] = [];
+    if (showLocation && locationText.trim()) {
+      extraParts.push(`📍 ${isBn ? 'স্থান' : 'Check-in'}: ${locationText.trim()}`);
+    }
+    if (showLifeEvent && lifeEventText.trim()) {
+      extraParts.push(`✨ ${isBn ? 'জীবনের ঘটনা' : 'Life Event'}: ${lifeEventText.trim()}`);
+    }
+    if (showJobPost && jobRole.trim()) {
+      extraParts.push(
+        `💼 ${isBn ? 'চাকরির বিজ্ঞপ্তি' : 'Job Opening'}: ${jobRole.trim()}${
+          jobSalary.trim() ? ` (${jobSalary.trim()})` : ''
+        }`,
+      );
+    }
+    const filledPoll = showPoll ? pollOptions.map((o) => o.trim()).filter(Boolean) : [];
+    if (filledPoll.length >= 2) {
+      extraParts.push(
+        `📊 ${isBn ? 'পোল' : 'Poll'}:\n${filledPoll.map((o, i) => `${i + 1}. ${o}`).join('\n')}`,
+      );
+    }
+    const baseText = text.trim();
+    const composed = [
+      baseText ? `${baseText}${feelingSuffix}` : feelingSuffix.replace(/^ — /, ''),
+      ...extraParts,
+    ]
+      .filter(Boolean)
+      .join('\n\n');
+    const cleanText = composed.slice(0, LIMITS.POST_TEXT_MAX);
     const trimmedLink = rawLink.trim();
     if (trimmedLink && !linkInfo.safeUrl) {
       setErrorMsg(t('errorGeneric'));
@@ -209,6 +304,18 @@ export function ComposeView({
       setShowLinkInput(false);
       setIsBranded(false);
       setBrandPartnerName('');
+      setFeeling('');
+      setBgColor('none');
+      setPrivacy('public');
+      setShowLocation(false);
+      setLocationText('');
+      setShowPoll(false);
+      setPollOptions(['', '']);
+      setShowLifeEvent(false);
+      setLifeEventText('');
+      setShowJobPost(false);
+      setJobRole('');
+      setJobSalary('');
       onDone?.();
     } catch (err: unknown) {
       setErrorMsg(err instanceof Error ? err.message : t('errorGeneric'));
@@ -306,11 +413,13 @@ export function ComposeView({
     if (composerMode === 'short') {
       await submitShort();
     } else {
-      await submitPost('public');
+      await submitPost(community ? 'public' : privacy);
     }
   };
 
-  const hasPostContent = Boolean(text.trim() || photoUrl || linkInfo.safeUrl);
+  const hasPostContent = Boolean(
+    text.trim() || photoUrl || linkInfo.safeUrl || (selectedFeeling && selectedFeeling.id),
+  );
   const hasShortContent = Boolean(
     (shortSourceMode === 'file' && shortFile) ||
       (shortSourceMode === 'url' && toSafeHttpUrl(shortRawUrl)),
@@ -319,55 +428,15 @@ export function ComposeView({
   return (
     <form
       onSubmit={handleSubmit}
-      className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-4 sm:p-5 space-y-3.5"
+      className="bg-white dark:bg-[#0e1a2b] rounded-[14px] border border-slate-200 dark:border-[#1c2c42] p-4 space-y-3"
     >
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        {community ? (
-          <div className="text-xs font-semibold text-blue-700 dark:text-blue-400">
-            {community.name}
-          </div>
-        ) : (
-          <span className="text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wide">
-            {t('composeTitle')}
-          </span>
-        )}
+      {community && (
+        <div className="text-xs font-semibold text-blue-600 dark:text-[#60a5fa]">
+          {community.name}
+        </div>
+      )}
 
-        {onCreateShort && !community && (
-          <div className="inline-flex rounded-xl bg-slate-100 dark:bg-slate-800 p-1 gap-1">
-            <button
-              type="button"
-              onClick={() => {
-                setComposerMode('post');
-                setErrorMsg('');
-              }}
-              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
-                composerMode === 'post'
-                  ? 'bg-white dark:bg-slate-700 text-blue-700 dark:text-blue-300 shadow-xs'
-                  : 'text-slate-600 dark:text-slate-400'
-              }`}
-            >
-              {t('profilePostsTab')}
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setComposerMode('short');
-                setErrorMsg('');
-              }}
-              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors flex items-center gap-1 whitespace-nowrap ${
-                composerMode === 'short'
-                  ? 'bg-white dark:bg-slate-700 text-blue-700 dark:text-blue-300 shadow-xs'
-                  : 'text-slate-600 dark:text-slate-400'
-              }`}
-            >
-              <Film className="w-3.5 h-3.5" />
-              <span>{t('navShorts')}</span>
-            </button>
-          </div>
-        )}
-      </div>
-
-      {/* Main Avatar + Text Input + Mention Autocomplete */}
+      {/* Main Avatar + Rounded Input + Mention Autocomplete */}
       <div className="flex items-start gap-3">
         <UserAvatar name={currentUser.displayName} photoUrl={currentUser.photoUrl} size="md" />
         <div className="flex-1 min-w-0 relative">
@@ -377,28 +446,52 @@ export function ComposeView({
               value={text}
               onChange={(e) => setText(e.target.value)}
               maxLength={LIMITS.POST_TEXT_MAX}
-              rows={compact ? 3 : 4}
+              rows={compact ? 2 : 3}
               placeholder={
                 community
                   ? `${community.name} — ${t('composePlaceholder')}`
-                  : `${currentUser.displayName}, ${t('whatsOnYourMind')}`
+                  : isBn
+                    ? `${currentUser.displayName}, আপনার মনে কী আছে? (@ দিয়ে কাউকে মেনশন করুন)`
+                    : `${currentUser.displayName}, what's on your mind? (type @ to mention)`
               }
-              className="w-full resize-none rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700 px-3.5 py-2.5 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500"
+              className={`w-full resize-none rounded-2xl border px-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/30 transition-colors ${
+                bgColor !== 'none' && !photoUrl
+                  ? `${selectedBg.previewClass} border-transparent font-semibold text-center py-6 text-base`
+                  : 'bg-slate-50 dark:bg-[#142338] border-slate-200 dark:border-[#243652] text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-400/80 focus:border-blue-500/60'
+              }`}
             />
           ) : (
-            <input
-              type="text"
-              value={shortTitle}
-              onChange={(e) => setShortTitle(e.target.value)}
-              maxLength={LIMITS.SHORT_TITLE_MAX}
-              placeholder={t('shortTitlePlaceholder')}
-              className="w-full min-h-[44px] rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700 px-3.5 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500/30"
-            />
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-purple-600 dark:text-purple-400 flex items-center gap-1.5">
+                  <Film className="w-3.5 h-3.5" />
+                  <span>{isBn ? 'ভিডিও / শর্টস আপলোড' : 'Upload Video / Short'}</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setComposerMode('post');
+                    setErrorMsg('');
+                  }}
+                  className="text-xs text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200"
+                >
+                  {t('cancel')}
+                </button>
+              </div>
+              <input
+                type="text"
+                value={shortTitle}
+                onChange={(e) => setShortTitle(e.target.value)}
+                maxLength={LIMITS.SHORT_TITLE_MAX}
+                placeholder={t('shortTitlePlaceholder')}
+                className="w-full min-h-[44px] rounded-2xl bg-slate-50 dark:bg-[#142338] border border-slate-200 dark:border-[#243652] px-4 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+              />
+            </div>
           )}
 
           {/* @Mention Autocomplete Dropdown */}
           {mentionSuggestions.length > 0 && (
-            <div className="absolute left-0 right-0 mt-1 z-30 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-700 shadow-xl py-1 max-h-52 overflow-y-auto">
+            <div className="absolute left-0 right-0 mt-1 z-30 bg-white dark:bg-[#111f33] rounded-xl border border-slate-200 dark:border-[#1c2c42] shadow-xl py-1 max-h-52 overflow-y-auto">
               <div className="px-3 py-1 text-[11px] font-semibold text-slate-400 dark:text-slate-500">
                 {t('composeTagFriend')}
               </div>
@@ -407,7 +500,7 @@ export function ComposeView({
                   key={u.uid}
                   type="button"
                   onClick={() => handleInsertMention(u)}
-                  className="w-full px-3 py-2 flex items-center gap-2.5 hover:bg-blue-50 dark:hover:bg-slate-800 text-left transition-colors"
+                  className="w-full px-3 py-2 flex items-center gap-2.5 hover:bg-blue-50 dark:hover:bg-[#182a42] text-left transition-colors"
                 >
                   <UserAvatar name={u.displayName} photoUrl={u.photoUrl} size="xs" />
                   <div className="min-w-0 flex-1">
@@ -434,9 +527,9 @@ export function ComposeView({
       {composerMode === 'post' && (
         <>
           {showLinkInput && (
-            <div className="rounded-xl border border-blue-200 dark:border-blue-900/60 bg-blue-50/40 dark:bg-blue-950/30 p-3 space-y-2.5">
+            <div className="rounded-xl border border-sky-200 dark:border-sky-900/60 bg-sky-50/40 dark:bg-[#0b1829] p-3 space-y-2.5">
               <div className="flex items-center justify-between gap-2">
-                <label className="text-xs font-semibold text-blue-800 dark:text-blue-300 flex items-center gap-1.5">
+                <label className="text-xs font-semibold text-sky-700 dark:text-sky-400 flex items-center gap-1.5">
                   <Link2 className="w-3.5 h-3.5" />
                   <span>{t('composeAddLink')}</span>
                 </label>
@@ -447,7 +540,7 @@ export function ComposeView({
                     setRawLink('');
                   }}
                   aria-label={t('close')}
-                  className="w-7 h-7 rounded-lg text-slate-500 hover:bg-slate-200/60 dark:hover:bg-slate-800 flex items-center justify-center"
+                  className="w-7 h-7 rounded-lg text-slate-500 hover:bg-slate-200/60 dark:hover:bg-[#142338] flex items-center justify-center"
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -458,27 +551,24 @@ export function ComposeView({
                 onChange={(e) => setRawLink(e.target.value)}
                 maxLength={LIMITS.LINK_URL_MAX}
                 placeholder="https://youtube.com/... / https://example.com"
-                className="w-full min-h-[42px] rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 px-3.5 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+                className="w-full min-h-[40px] rounded-xl bg-white dark:bg-[#142338] border border-slate-200 dark:border-[#243652] px-3.5 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/30"
               />
-
               {linkInfo.safeUrl && (
-                <div className="rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 p-3 flex items-center justify-between gap-3">
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <div className="w-9 h-9 rounded-lg bg-blue-50 dark:bg-blue-950 text-blue-600 dark:text-blue-400 flex items-center justify-center shrink-0">
-                      {linkInfo.linkType === 'youtube' || linkInfo.linkType === 'video' ? (
-                        <PlaySquare className="w-4 h-4" />
-                      ) : (
-                        <ExternalLink className="w-4 h-4" />
-                      )}
-                    </div>
-                    <div className="min-w-0">
-                      <p className="text-xs font-bold text-slate-900 dark:text-slate-100 truncate">
-                        {linkInfo.domain || t('composeAddLink')}
-                      </p>
-                      <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                        {linkInfo.safeUrl}
-                      </p>
-                    </div>
+                <div className="rounded-xl bg-white dark:bg-[#142338] border border-slate-200 dark:border-[#1c2c42] p-2.5 flex items-center gap-2.5">
+                  <div className="w-8 h-8 rounded-lg bg-sky-50 dark:bg-sky-950/60 text-sky-600 dark:text-sky-400 flex items-center justify-center shrink-0">
+                    {linkInfo.linkType === 'youtube' || linkInfo.linkType === 'video' ? (
+                      <PlaySquare className="w-4 h-4" />
+                    ) : (
+                      <ExternalLink className="w-4 h-4" />
+                    )}
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-slate-900 dark:text-slate-100 truncate">
+                      {linkInfo.domain || t('composeAddLink')}
+                    </p>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                      {linkInfo.safeUrl}
+                    </p>
                   </div>
                 </div>
               )}
@@ -486,9 +576,9 @@ export function ComposeView({
           )}
 
           {isBranded && (
-            <div className="rounded-xl border border-indigo-200 dark:border-indigo-900/60 bg-indigo-50/50 dark:bg-indigo-950/30 p-3 space-y-2">
+            <div className="rounded-xl border border-orange-200 dark:border-orange-900/50 bg-orange-50/40 dark:bg-[#1a1822] p-3 space-y-2">
               <div className="flex items-center justify-between gap-2">
-                <label className="text-xs font-semibold text-indigo-800 dark:text-indigo-300 flex items-center gap-1.5">
+                <label className="text-xs font-semibold text-orange-700 dark:text-orange-400 flex items-center gap-1.5">
                   <Handshake className="w-3.5 h-3.5" />
                   <span>{t('composeBrandedToggle')}</span>
                 </label>
@@ -499,7 +589,7 @@ export function ComposeView({
                     setBrandPartnerName('');
                   }}
                   aria-label={t('close')}
-                  className="w-7 h-7 rounded-lg text-slate-500 hover:bg-slate-200/60 dark:hover:bg-slate-800 flex items-center justify-center"
+                  className="w-7 h-7 rounded-lg text-slate-500 hover:bg-slate-200/60 dark:hover:bg-[#142338] flex items-center justify-center"
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -510,24 +600,158 @@ export function ComposeView({
                 onChange={(e) => setBrandPartnerName(e.target.value)}
                 maxLength={LIMITS.BRAND_PARTNER_MAX}
                 placeholder={t('composeBrandNamePlaceholder')}
-                className="w-full min-h-[40px] rounded-xl bg-white dark:bg-slate-800 border border-indigo-200 dark:border-indigo-800 px-3 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
+                className="w-full min-h-[40px] rounded-xl bg-white dark:bg-[#142338] border border-orange-200 dark:border-orange-900/60 px-3 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-orange-500/30"
               />
             </div>
           )}
 
+          {showLocation && (
+            <div className="rounded-xl border border-rose-200 dark:border-rose-900/50 bg-rose-50/40 dark:bg-[#171625] p-3 flex items-center gap-2">
+              <MapPin className="w-4 h-4 text-rose-500 shrink-0" />
+              <input
+                type="text"
+                value={locationText}
+                onChange={(e) => setLocationText(e.target.value)}
+                maxLength={100}
+                placeholder={isBn ? 'আপনি এখন কোথায় আছেন?' : 'Where are you checking in?'}
+                className="flex-1 min-h-[36px] rounded-lg bg-white dark:bg-[#142338] border border-slate-200 dark:border-[#243652] px-3 text-xs text-slate-900 dark:text-slate-100"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  setShowLocation(false);
+                  setLocationText('');
+                }}
+                className="p-1 text-slate-400 hover:text-slate-600"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          )}
+
+          {showPoll && (
+            <div className="rounded-xl border border-indigo-200 dark:border-indigo-900/50 bg-indigo-50/40 dark:bg-[#121c33] p-3 space-y-2">
+              <div className="flex items-center justify-between text-xs font-semibold text-indigo-600 dark:text-indigo-400">
+                <span className="flex items-center gap-1.5">
+                  <BarChart2 className="w-3.5 h-3.5" />
+                  {isBn ? 'পোল অপশনসমূহ' : 'Poll Options'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowPoll(false);
+                    setPollOptions(['', '']);
+                  }}
+                  className="text-slate-400 hover:text-slate-600"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              {pollOptions.map((opt, idx) => (
+                <input
+                  key={idx}
+                  type="text"
+                  value={opt}
+                  maxLength={80}
+                  onChange={(e) =>
+                    setPollOptions((prev) => prev.map((v, i) => (i === idx ? e.target.value : v)))
+                  }
+                  placeholder={isBn ? `অপশন ${idx + 1}` : `Option ${idx + 1}`}
+                  className="w-full min-h-[36px] rounded-lg bg-white dark:bg-[#142338] border border-slate-200 dark:border-[#243652] px-3 text-xs text-slate-900 dark:text-slate-100"
+                />
+              ))}
+              {pollOptions.length < 4 && (
+                <button
+                  type="button"
+                  onClick={() => setPollOptions((prev) => [...prev, ''])}
+                  className="text-[11px] font-semibold text-indigo-600 dark:text-indigo-400 hover:underline"
+                >
+                  + {isBn ? 'আরও অপশন যোগ করুন' : 'Add Option'}
+                </button>
+              )}
+            </div>
+          )}
+
+          {showLifeEvent && (
+            <div className="rounded-xl border border-amber-200 dark:border-amber-900/50 bg-amber-50/40 dark:bg-[#1a1822] p-3 flex items-center gap-2">
+              <Sparkles className="w-4 h-4 text-amber-500 shrink-0" />
+              <input
+                type="text"
+                value={lifeEventText}
+                onChange={(e) => setLifeEventText(e.target.value)}
+                maxLength={120}
+                placeholder={isBn ? 'যেমন: নতুন চাকরি, গ্র্যাজুয়েশন...' : 'e.g. Started a new job, Graduated...'}
+                className="flex-1 min-h-[36px] rounded-lg bg-white dark:bg-[#142338] border border-slate-200 dark:border-[#243652] px-3 text-xs text-slate-900 dark:text-slate-100"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  setShowLifeEvent(false);
+                  setLifeEventText('');
+                }}
+                className="p-1 text-slate-400 hover:text-slate-600"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          )}
+
+          {showJobPost && (
+            <div className="rounded-xl border border-cyan-200 dark:border-cyan-900/50 bg-cyan-50/40 dark:bg-[#10202e] p-3 space-y-2">
+              <div className="flex items-center justify-between text-xs font-semibold text-cyan-700 dark:text-cyan-400">
+                <span className="flex items-center gap-1.5">
+                  <Briefcase className="w-3.5 h-3.5" />
+                  {isBn ? 'চাকরির পোস্ট' : 'Job Opening Details'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowJobPost(false);
+                    setJobRole('');
+                    setJobSalary('');
+                  }}
+                  className="text-slate-400 hover:text-slate-600"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <input
+                  type="text"
+                  value={jobRole}
+                  onChange={(e) => setJobRole(e.target.value)}
+                  maxLength={80}
+                  placeholder={isBn ? 'পদের নাম *' : 'Job title *'}
+                  className="min-h-[36px] rounded-lg bg-white dark:bg-[#142338] border border-slate-200 dark:border-[#243652] px-3 text-xs text-slate-900 dark:text-slate-100"
+                />
+                <input
+                  type="text"
+                  value={jobSalary}
+                  onChange={(e) => setJobSalary(e.target.value)}
+                  maxLength={60}
+                  placeholder={isBn ? 'বেতন / স্থান (ঐচ্ছিক)' : 'Salary / Location (optional)'}
+                  className="min-h-[36px] rounded-lg bg-white dark:bg-[#142338] border border-slate-200 dark:border-[#243652] px-3 text-xs text-slate-900 dark:text-slate-100"
+                />
+              </div>
+            </div>
+          )}
+
           {photoUrl && (
-            <div className="relative rounded-xl overflow-hidden border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800">
+            <div className="relative rounded-xl overflow-hidden border border-slate-200 dark:border-[#1c2c42] bg-slate-100 dark:bg-[#142338]">
               <img
                 src={photoUrl}
                 alt={t('composeAddPhoto')}
                 referrerPolicy="no-referrer"
+                onError={(e) => {
+                  e.currentTarget.style.display = 'none';
+                }}
                 className="w-full max-h-80 object-cover"
               />
               <button
                 type="button"
                 onClick={() => setPhotoUrl('')}
                 aria-label={t('removePhoto')}
-                className="absolute top-2 right-2 min-w-[40px] min-h-[40px] rounded-full bg-slate-900/75 text-white flex items-center justify-center hover:bg-slate-900 transition-colors"
+                className="absolute top-2 right-2 w-9 h-9 rounded-full bg-slate-950/75 text-white flex items-center justify-center hover:bg-slate-950 transition-colors"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -536,17 +760,17 @@ export function ComposeView({
         </>
       )}
 
-      {/* Shorts / Video upload mode inside Unified Composer */}
+      {/* Shorts / Video upload mode */}
       {composerMode === 'short' && (
-        <div className="rounded-xl border border-blue-200/80 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/50 p-3.5 space-y-3">
+        <div className="rounded-xl border border-slate-200 dark:border-[#243652] bg-slate-50/70 dark:bg-[#0b1628] p-3.5 space-y-3">
           <div className="grid grid-cols-2 gap-2">
             <button
               type="button"
               onClick={() => setShortSourceMode('file')}
-              className={`min-h-[40px] rounded-xl text-xs font-semibold border flex items-center justify-center gap-1.5 ${
+              className={`min-h-[38px] rounded-xl text-xs font-semibold border flex items-center justify-center gap-1.5 transition-colors ${
                 shortSourceMode === 'file'
-                  ? 'bg-blue-600 text-white border-blue-600'
-                  : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                  ? 'bg-[#1877f2] text-white border-[#1877f2]'
+                  : 'bg-white dark:bg-[#142338] text-slate-700 dark:text-slate-300 border-slate-200 dark:border-[#1c2c42]'
               }`}
             >
               <Upload className="w-3.5 h-3.5" />
@@ -555,10 +779,10 @@ export function ComposeView({
             <button
               type="button"
               onClick={() => setShortSourceMode('url')}
-              className={`min-h-[40px] rounded-xl text-xs font-semibold border flex items-center justify-center gap-1.5 ${
+              className={`min-h-[38px] rounded-xl text-xs font-semibold border flex items-center justify-center gap-1.5 transition-colors ${
                 shortSourceMode === 'url'
-                  ? 'bg-blue-600 text-white border-blue-600'
-                  : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                  ? 'bg-[#1877f2] text-white border-[#1877f2]'
+                  : 'bg-white dark:bg-[#142338] text-slate-700 dark:text-slate-300 border-slate-200 dark:border-[#1c2c42]'
               }`}
             >
               <Link2 className="w-3.5 h-3.5" />
@@ -578,7 +802,7 @@ export function ComposeView({
               <button
                 type="button"
                 onClick={() => videoFileRef.current?.click()}
-                className="w-full min-h-[78px] rounded-xl border-2 border-dashed border-blue-300 dark:border-blue-800 bg-blue-50/50 dark:bg-blue-950/30 hover:bg-blue-50 p-3 flex flex-col items-center justify-center gap-1 text-blue-700 dark:text-blue-300"
+                className="w-full min-h-[76px] rounded-xl border-2 border-dashed border-blue-300 dark:border-[#224675] bg-blue-50/40 dark:bg-[#122b4d]/40 hover:bg-blue-50 dark:hover:bg-[#122b4d]/60 p-3 flex flex-col items-center justify-center gap-1 text-blue-700 dark:text-[#60a5fa]"
               >
                 <Film className="w-5 h-5" />
                 <span className="text-xs font-semibold">
@@ -587,9 +811,9 @@ export function ComposeView({
               </button>
               {submitting === 'short' && uploadProgress > 0 && (
                 <div className="space-y-1">
-                  <div className="h-2 rounded-full bg-slate-200 dark:bg-slate-700 overflow-hidden">
+                  <div className="h-2 rounded-full bg-slate-200 dark:bg-[#142338] overflow-hidden">
                     <div
-                      className="h-full bg-blue-600 transition-all"
+                      className="h-full bg-[#1877f2] transition-all"
                       style={{ width: `${uploadProgress}%` }}
                     />
                   </div>
@@ -606,104 +830,260 @@ export function ComposeView({
               onChange={(e) => setShortRawUrl(e.target.value)}
               maxLength={LIMITS.SHORT_VIDEO_URL_MAX}
               placeholder={t('shortUrlPlaceholder')}
-              className="w-full min-h-[42px] rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 px-3.5 text-sm text-slate-900 dark:text-slate-100"
+              className="w-full min-h-[40px] rounded-xl bg-white dark:bg-[#142338] border border-slate-200 dark:border-[#243652] px-3.5 text-sm text-slate-900 dark:text-slate-100"
             />
           )}
         </div>
       )}
 
-      {errorMsg && <p className="text-xs text-rose-600 font-medium">{errorMsg}</p>}
+      {errorMsg && <p className="text-xs text-rose-500 font-medium">{errorMsg}</p>}
 
-      <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-100 dark:border-slate-800">
-        <div className="flex flex-wrap items-center gap-1.5">
-          {composerMode === 'post' && (
-            <>
-              <input
-                ref={fileRef}
-                type="file"
-                accept="image/*"
-                onChange={handleFileChange}
-                className="hidden"
-              />
-              <button
-                type="button"
-                onClick={() => fileRef.current?.click()}
-                className="min-h-[42px] px-3 rounded-xl text-xs sm:text-sm font-medium text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-950/60 hover:bg-blue-100 dark:hover:bg-blue-900/60 transition-colors flex items-center gap-1.5 whitespace-nowrap"
-              >
-                <ImagePlus className="w-4 h-4" />
-                <span>{t('composeAddPhoto')}</span>
-              </button>
+      {/* Colored Action Chips Row (matching 11.png) */}
+      <div className="pt-2.5 border-t border-slate-100 dark:border-[#1c2c42] flex flex-wrap items-center gap-1 sm:gap-2">
+        <input
+          ref={fileRef}
+          type="file"
+          accept="image/*"
+          onChange={handleFileChange}
+          className="hidden"
+        />
 
-              <button
-                type="button"
-                onClick={() => setShowLinkInput((prev) => !prev)}
-                className={`min-h-[42px] px-3 rounded-xl text-xs sm:text-sm font-medium transition-colors flex items-center gap-1.5 whitespace-nowrap ${
-                  showLinkInput
-                    ? 'bg-blue-600 text-white'
-                    : 'text-slate-700 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700'
-                }`}
-              >
-                <Link2 className="w-4 h-4" />
-                <span>{t('composeAddLink')}</span>
-              </button>
+        <button
+          type="button"
+          onClick={() => {
+            setComposerMode('post');
+            fileRef.current?.click();
+          }}
+          className="min-h-[34px] px-2.5 rounded-lg text-xs font-semibold text-emerald-600 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-500/10 transition-colors flex items-center gap-1.5 whitespace-nowrap"
+        >
+          <ImagePlus className="w-4 h-4 shrink-0" />
+          <span>{isBn ? 'ছবি' : 'Photo'}</span>
+        </button>
 
-              <button
-                type="button"
-                onClick={() => setIsBranded((prev) => !prev)}
-                className={`min-h-[42px] px-3 rounded-xl text-xs sm:text-sm font-medium transition-colors flex items-center gap-1.5 whitespace-nowrap ${
-                  isBranded
-                    ? 'bg-indigo-600 text-white'
-                    : 'text-slate-700 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700'
-                }`}
-              >
-                <Handshake className="w-4 h-4" />
-                <span>{t('brandedContentLabel')}</span>
-              </button>
-            </>
-          )}
-
-          {mentionCandidates.length > 0 && (
+        {onCreateShort && !community && (
+          <>
             <button
               type="button"
-              onClick={triggerMentionPrefix}
-              className="min-h-[42px] px-3 rounded-xl text-xs sm:text-sm font-medium text-slate-700 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors flex items-center gap-1 whitespace-nowrap"
+              onClick={() => {
+                setComposerMode('short');
+                setShortSourceMode('file');
+                setErrorMsg('');
+              }}
+              className={`min-h-[34px] px-2.5 rounded-lg text-xs font-semibold transition-colors flex items-center gap-1.5 whitespace-nowrap ${
+                composerMode === 'short' && shortSourceMode === 'file'
+                  ? 'bg-rose-50 dark:bg-rose-500/15 text-rose-600 dark:text-rose-400'
+                  : 'text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-500/10'
+              }`}
             >
-              <AtSign className="w-4 h-4 text-blue-600" />
-              <span>{t('composeTagFriend')}</span>
+              <Video className="w-4 h-4 shrink-0" />
+              <span>{isBn ? 'ভিডিও' : 'Video'}</span>
             </button>
-          )}
-        </div>
 
-        <div className="flex items-center gap-2 ml-auto">
-          {composerMode === 'post' && !community && (
             <button
               type="button"
-              disabled={submitting !== null || !hasPostContent}
-              onClick={() => submitPost('draft')}
-              className="min-h-[42px] px-3.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 text-xs sm:text-sm font-semibold hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors flex items-center gap-1.5 disabled:opacity-50 whitespace-nowrap"
+              onClick={() => {
+                setComposerMode('short');
+                setShortSourceMode('url');
+                setErrorMsg('');
+              }}
+              className={`min-h-[34px] px-2.5 rounded-lg text-xs font-semibold transition-colors flex items-center gap-1.5 whitespace-nowrap ${
+                composerMode === 'short' && shortSourceMode === 'url'
+                  ? 'bg-purple-50 dark:bg-purple-500/15 text-purple-600 dark:text-purple-400'
+                  : 'text-purple-600 dark:text-purple-400 hover:bg-purple-50 dark:hover:bg-purple-500/10'
+              }`}
             >
-              <Bookmark className="w-4 h-4" />
-              <span>{submitting === 'draft' ? t('loading') : t('composeSaveDraftBtn')}</span>
+              <Film className="w-4 h-4 shrink-0" />
+              <span>{isBn ? 'শর্টস' : 'Shorts'}</span>
             </button>
-          )}
-          <button
-            type="submit"
-            disabled={
-              submitting !== null ||
-              (composerMode === 'post' ? !hasPostContent : !hasShortContent)
-            }
-            className="min-h-[42px] px-4 sm:px-5 rounded-xl bg-blue-600 text-white text-xs sm:text-sm font-semibold hover:bg-blue-700 transition-colors flex items-center gap-1.5 disabled:opacity-50 whitespace-nowrap"
-          >
-            <Send className="w-4 h-4" />
-            <span>
-              {submitting === 'public' || submitting === 'short'
-                ? t('loading')
-                : composerMode === 'short'
-                  ? t('uploadShortBtn')
+          </>
+        )}
+
+        <button
+          type="button"
+          onClick={() => {
+            setComposerMode('post');
+            setShowLinkInput((prev) => !prev);
+          }}
+          className={`min-h-[34px] px-2.5 rounded-lg text-xs font-semibold transition-colors flex items-center gap-1.5 whitespace-nowrap ${
+            showLinkInput
+              ? 'bg-sky-50 dark:bg-sky-500/15 text-sky-600 dark:text-sky-400'
+              : 'text-sky-600 dark:text-sky-400 hover:bg-sky-50 dark:hover:bg-sky-500/10'
+          }`}
+        >
+          <Link2 className="w-4 h-4 shrink-0" />
+          <span>{isBn ? 'লিঙ্ক' : 'Link'}</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setComposerMode('post');
+            setIsBranded((prev) => !prev);
+          }}
+          className={`min-h-[34px] px-2.5 rounded-lg text-xs font-semibold transition-colors flex items-center gap-1.5 whitespace-nowrap ${
+            isBranded
+              ? 'bg-orange-50 dark:bg-orange-500/15 text-orange-600 dark:text-orange-400'
+              : 'text-orange-600 dark:text-orange-400 hover:bg-orange-50 dark:hover:bg-orange-500/10'
+          }`}
+        >
+          <Handshake className="w-4 h-4 shrink-0" />
+          <span>{isBn ? 'ব্র্যান্ড' : 'Brand'}</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={triggerMentionPrefix}
+          className="min-h-[34px] px-2.5 rounded-lg text-xs font-semibold text-blue-600 dark:text-[#3b82f6] hover:bg-blue-50 dark:hover:bg-blue-500/10 transition-colors flex items-center gap-1 whitespace-nowrap"
+        >
+          <AtSign className="w-4 h-4 shrink-0" />
+          <span>{isBn ? 'মেনশন' : 'Tag / Mention'}</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setComposerMode('post');
+            setShowLocation((prev) => !prev);
+          }}
+          className={`min-h-[34px] px-2.5 rounded-lg text-xs font-semibold transition-colors flex items-center gap-1 whitespace-nowrap ${
+            showLocation
+              ? 'bg-rose-50 dark:bg-rose-500/15 text-rose-600 dark:text-rose-400'
+              : 'text-rose-500 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-500/10'
+          }`}
+        >
+          <MapPin className="w-4 h-4 shrink-0" />
+          <span>{isBn ? 'চেক-ইন' : 'Check-in'}</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setComposerMode('post');
+            setShowPoll((prev) => !prev);
+          }}
+          className={`min-h-[34px] px-2.5 rounded-lg text-xs font-semibold transition-colors flex items-center gap-1 whitespace-nowrap ${
+            showPoll
+              ? 'bg-indigo-50 dark:bg-indigo-500/15 text-indigo-600 dark:text-indigo-400'
+              : 'text-indigo-500 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-500/10'
+          }`}
+        >
+          <BarChart2 className="w-4 h-4 shrink-0" />
+          <span>{isBn ? 'পোল' : 'Poll'}</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setComposerMode('post');
+            setShowLifeEvent((prev) => !prev);
+          }}
+          className={`min-h-[34px] px-2.5 rounded-lg text-xs font-semibold transition-colors flex items-center gap-1 whitespace-nowrap ${
+            showLifeEvent
+              ? 'bg-amber-50 dark:bg-amber-500/15 text-amber-600 dark:text-amber-400'
+              : 'text-amber-500 dark:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-500/10'
+          }`}
+        >
+          <Sparkles className="w-4 h-4 shrink-0" />
+          <span>{isBn ? 'লাইফ ইভেন্ট' : 'Life Event'}</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setComposerMode('post');
+            setShowJobPost((prev) => !prev);
+          }}
+          className={`min-h-[34px] px-2.5 rounded-lg text-xs font-semibold transition-colors flex items-center gap-1 whitespace-nowrap ${
+            showJobPost
+              ? 'bg-cyan-50 dark:bg-cyan-500/15 text-cyan-600 dark:text-cyan-400'
+              : 'text-cyan-600 dark:text-cyan-400 hover:bg-cyan-50 dark:hover:bg-cyan-500/10'
+          }`}
+        >
+          <Briefcase className="w-4 h-4 shrink-0" />
+          <span>{isBn ? 'চাকরি' : 'Job'}</span>
+        </button>
+      </div>
+
+      {/* Bottom Controls Row: Feeling, Color, Privacy + Submit Button (matching 11.png) */}
+      <div className="flex flex-wrap items-center justify-end gap-2 pt-0.5">
+        {composerMode === 'post' && (
+          <>
+            <select
+              value={feeling}
+              onChange={(e) => setFeeling(e.target.value)}
+              aria-label={isBn ? 'অনুভূতি' : 'Feeling'}
+              className="min-h-[34px] rounded-xl border border-slate-200 dark:border-[#243652] bg-slate-50 dark:bg-[#142338] px-2.5 text-xs font-medium text-slate-700 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+            >
+              {FEELING_OPTIONS.map((opt) => (
+                <option key={opt.id || 'none'} value={opt.id}>
+                  {opt.emoji ? `${opt.emoji} ` : ''}
+                  {isBn ? opt.labelBn : opt.labelEn}
+                </option>
+              ))}
+            </select>
+
+            <select
+              value={bgColor}
+              onChange={(e) => setBgColor(e.target.value)}
+              aria-label={isBn ? 'রং' : 'Background color'}
+              className="min-h-[34px] rounded-xl border border-slate-200 dark:border-[#243652] bg-slate-50 dark:bg-[#142338] px-2.5 text-xs font-medium text-slate-700 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+            >
+              {BG_COLOR_OPTIONS.map((opt) => (
+                <option key={opt.id} value={opt.id}>
+                  {isBn ? opt.labelBn : opt.labelEn}
+                </option>
+              ))}
+            </select>
+
+            {!community && (
+              <div className="relative flex items-center">
+                <Globe className="w-3.5 h-3.5 text-slate-400 pointer-events-none absolute left-2.5" />
+                <select
+                  value={privacy}
+                  onChange={(e) => setPrivacy(e.target.value as 'public' | 'draft')}
+                  aria-label={isBn ? 'প্রাইভেসি' : 'Privacy'}
+                  className="min-h-[34px] rounded-xl border border-slate-200 dark:border-[#243652] bg-slate-50 dark:bg-[#142338] pl-7 pr-2.5 text-xs font-medium text-slate-700 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+                >
+                  <option value="public">{isBn ? 'পাবলিক' : 'Public'}</option>
+                  <option value="draft">{isBn ? 'খসড়া' : 'Draft'}</option>
+                </select>
+              </div>
+            )}
+
+            {!community && hasPostContent && privacy === 'public' && (
+              <button
+                type="button"
+                disabled={submitting !== null}
+                onClick={() => submitPost('draft')}
+                title={t('composeSaveDraftBtn')}
+                className="min-h-[34px] px-2.5 rounded-xl border border-slate-200 dark:border-[#243652] bg-slate-50 dark:bg-[#142338] text-slate-600 dark:text-slate-300 text-xs font-medium hover:bg-slate-100 dark:hover:bg-[#1b2f4b] flex items-center gap-1"
+              >
+                <Bookmark className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">{t('composeSaveDraftBtn')}</span>
+              </button>
+            )}
+          </>
+        )}
+
+        <button
+          type="submit"
+          disabled={
+            submitting !== null ||
+            (composerMode === 'post' ? !hasPostContent : !hasShortContent)
+          }
+          className="min-h-[36px] px-5 rounded-xl bg-[#1877f2] hover:bg-[#166fe5] text-white text-xs sm:text-sm font-semibold transition-colors flex items-center gap-1.5 disabled:opacity-55 whitespace-nowrap shadow-xs"
+        >
+          {submitting !== null && <Send className="w-3.5 h-3.5 animate-pulse" />}
+          <span>
+            {submitting !== null
+              ? t('loading')
+              : composerMode === 'short'
+                ? t('uploadShortBtn')
+                : isBn
+                  ? 'পোস্ট করুন'
                   : t('composePublishBtn')}
-            </span>
-          </button>
-        </div>
+          </span>
+        </button>
       </div>
     </form>
   );

@@ -6,7 +6,7 @@ export function toBanglaDigits(value: number | string): string {
   return String(value).replace(/\d/g, (d) => BANGLA_DIGITS[Number(d)] ?? d);
 }
 
-export function formatRelativeTime(ms: number, lang: LanguageCode = 'bn'): string {
+export function formatRelativeTime(ms: number, lang: LanguageCode = 'en'): string {
   const diffSec = Math.max(0, Math.floor((Date.now() - ms) / 1000));
   if (lang === 'bn') {
     if (diffSec < 60) return 'এইমাত্র';
@@ -47,31 +47,31 @@ export const REACTION_CONFIG: Record<
   { label: string; emoji: string; textColor: string; bgTint: string }
 > = {
   like: {
-    label: 'লাইক',
+    label: 'Like',
     emoji: '👍',
     textColor: 'text-blue-600',
     bgTint: 'bg-blue-50',
   },
   love: {
-    label: 'লাভ',
+    label: 'Love',
     emoji: '❤️',
     textColor: 'text-rose-600',
     bgTint: 'bg-rose-50',
   },
   haha: {
-    label: 'হাহা',
+    label: 'Haha',
     emoji: '😂',
     textColor: 'text-amber-600',
     bgTint: 'bg-amber-50',
   },
   wow: {
-    label: 'ওয়াও',
+    label: 'Wow',
     emoji: '😮',
     textColor: 'text-indigo-600',
     bgTint: 'bg-indigo-50',
   },
   sad: {
-    label: 'স্যাড',
+    label: 'Sad',
     emoji: '😢',
     textColor: 'text-slate-600',
     bgTint: 'bg-slate-100',
@@ -98,13 +98,15 @@ export async function compressImageToDataUrl(
   file: File,
   maxWidth = 720,
   quality = 0.68,
+  lang: LanguageCode = 'en',
 ): Promise<string> {
+  const isBn = lang === 'bn';
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
-    reader.onerror = () => reject(new Error('ছবি পড়া যায়নি'));
+    reader.onerror = () => reject(new Error(isBn ? 'ছবি পড়া যায়নি' : 'Failed to read image file'));
     reader.onload = () => {
       const img = new Image();
-      img.onerror = () => reject(new Error('ছবি প্রসেস করা যায়নি'));
+      img.onerror = () => reject(new Error(isBn ? 'ছবি প্রসেস করা যায়নি' : 'Failed to process image'));
       img.onload = () => {
         const scale = Math.min(1, maxWidth / Math.max(img.width, 1));
         const width = Math.max(1, Math.round(img.width * scale));
@@ -114,7 +116,7 @@ export async function compressImageToDataUrl(
         canvas.height = height;
         const ctx = canvas.getContext('2d');
         if (!ctx) {
-          reject(new Error('ক্যানভাস প্রস্তুত নয়'));
+          reject(new Error(isBn ? 'ক্যানভাস প্রস্তুত নয়' : 'Image canvas is unavailable'));
           return;
         }
         ctx.drawImage(img, 0, 0, width, height);
@@ -123,7 +125,13 @@ export async function compressImageToDataUrl(
           output = canvas.toDataURL('image/jpeg', 0.45);
         }
         if (output.length > LIMITS.PHOTO_MAX) {
-          reject(new Error('ছবির আকার অনেক বড়, অনুগ্রহ করে ছোট ছবি নির্বাচন করুন'));
+          reject(
+            new Error(
+              isBn
+                ? 'ছবির আকার অনেক বড়, অনুগ্রহ করে ছোট ছবি নির্বাচন করুন'
+                : 'Image is too large. Please choose a smaller image.',
+            ),
+          );
           return;
         }
         resolve(output);
@@ -134,7 +142,7 @@ export async function compressImageToDataUrl(
   });
 }
 
-export function mapAuthError(code: string, lang: LanguageCode = 'bn'): string {
+export function mapAuthError(code: string, lang: LanguageCode = 'en'): string {
   if (lang !== 'bn') {
     switch (code) {
       case 'auth/missing-email':

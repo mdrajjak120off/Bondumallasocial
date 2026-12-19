@@ -34,7 +34,14 @@ import {
 } from '../types/social';
 import { compressImageToDataUrl, toSafeHttpUrl } from '../lib/bangla';
 import { useLanguage } from '../lib/i18n';
-import { CoverBanner, UserAvatar, VerifiedBadge } from './Avatar';
+import {
+  CoverBanner,
+  FollowButton,
+  formatPresenceText,
+  isUserActive,
+  UserAvatar,
+  UserBadges,
+} from './Avatar';
 import { PostCard } from './PostCard';
 import { FeedShortCard } from './ShortsView';
 
@@ -97,6 +104,9 @@ interface ProfileViewProps {
   hideReactionCounts?: boolean;
   sponsoredAd?: AdCampaign | null;
   onAdEvent?: (ad: AdCampaign, post: Post) => void;
+  isFollowing?: boolean;
+  followingIds?: Set<string>;
+  onToggleFollow?: (target: UserProfile) => Promise<void>;
 }
 
 export function ProfileView({
@@ -133,6 +143,9 @@ export function ProfileView({
   onOpenShortComments,
   onShareShort,
   onDeleteShort,
+  isFollowing = false,
+  followingIds,
+  onToggleFollow,
   onOpenShortsTab,
   onOpenCommunity,
   onOpenCreatorDashboard,
@@ -144,7 +157,7 @@ export function ProfileView({
   sponsoredAd = null,
   onAdEvent,
 }: ProfileViewProps) {
-  const { t, formatNumber } = useLanguage();
+  const { t, language, formatNumber, formatTime } = useLanguage();
   const isMe = profile.uid === currentUser.uid;
   const [editing, setEditing] = useState(false);
   const [activeTab, setActiveTab] = useState<'posts' | 'shorts'>('posts');
@@ -282,6 +295,12 @@ export function ProfileView({
               </div>
             ) : (
               <div className="flex flex-wrap items-center gap-2">
+                {onToggleFollow && (
+                  <FollowButton
+                    isFollowing={isFollowing}
+                    onToggle={() => onToggleFollow(profile)}
+                  />
+                )}
                 {!friendship && (
                   <button
                     type="button"
@@ -343,7 +362,7 @@ export function ProfileView({
               <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-slate-100">
                 {profile.displayName}
               </h1>
-              {profile.isVerified && <VerifiedBadge size="md" />}
+              <UserBadges user={profile} size="md" showLabels />
               {profile.isProfileLocked && (
                 <span className="inline-flex items-center gap-1 text-xs font-semibold text-blue-700 dark:text-blue-400">
                   <Lock className="w-3.5 h-3.5" />
@@ -353,6 +372,35 @@ export function ProfileView({
               {profile.isBlocked && (
                 <span className="text-xs font-semibold text-rose-600">{t('profileRestrictedLabel')}</span>
               )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3 text-xs font-semibold">
+              <span
+                className={`inline-flex items-center gap-1.5 ${
+                  isUserActive(profile)
+                    ? 'text-emerald-600 dark:text-emerald-400'
+                    : 'text-slate-500 dark:text-slate-400'
+                }`}
+              >
+                <span
+                  className={`w-2 h-2 rounded-full ${
+                    isUserActive(profile) ? 'bg-emerald-500' : 'bg-slate-400'
+                  }`}
+                />
+                <span>{formatPresenceText(profile, language, formatTime)}</span>
+              </span>
+              <span className="text-slate-700 dark:text-slate-200 tabular-nums">
+                {formatNumber(Number(profile.followersCount || 0))}{' '}
+                <span className="font-normal text-slate-500 dark:text-slate-400">
+                  {language === 'bn' ? 'ফলোয়ার' : 'followers'}
+                </span>
+              </span>
+              <span className="text-slate-700 dark:text-slate-200 tabular-nums">
+                {formatNumber(Number(profile.followingCount || 0))}{' '}
+                <span className="font-normal text-slate-500 dark:text-slate-400">
+                  {language === 'bn' ? 'ফলোয়িং' : 'following'}
+                </span>
+              </span>
             </div>
 
             {profile.bio && (
@@ -684,6 +732,8 @@ export function ProfileView({
                   onOpenLikesList={onOpenLikesList}
                   onViewPost={onViewPost}
                   onOpenCommunity={onOpenCommunity}
+                  isFollowingAuthor={Boolean(followingIds?.has(post.authorId))}
+                  onToggleFollow={onToggleFollow}
                   moderationRules={isMe ? moderationRules : undefined}
                   topFanIds={isMe ? topFanIds : undefined}
                   hideReactionCounts={hideReactionCounts}

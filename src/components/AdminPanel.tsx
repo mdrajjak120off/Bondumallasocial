@@ -5,23 +5,32 @@ import {
   BadgeCheck,
   Ban,
   Banknote,
+  BarChart3,
+  Calendar,
   Check,
   CheckCircle2,
   DollarSign,
+  Download,
+  ExternalLink,
   Eye,
   EyeOff,
   FileText,
+  Globe,
+  HardDrive,
   Headphones,
   Info,
   LayoutDashboard,
   Loader2,
   Megaphone,
+  MessageCircle,
+  Navigation,
   Pencil,
   Plus,
   Search,
   ShieldAlert,
   ShieldCheck,
   ShoppingBag,
+  Sliders,
   Sparkles,
   Tag,
   Trash2,
@@ -33,12 +42,15 @@ import {
 } from 'lucide-react';
 import {
   AdCampaign,
+  AdFundRequest,
   AdPackage,
+  AdminAuditLog,
   AdminRevenueEntry,
   Announcement,
   Community,
   CreatorSettings,
   DEFAULT_MONETIZATION_CONFIG,
+  FundraiserItem,
   LIMITS,
   MarketplaceItem,
   MonetizationApplication,
@@ -50,12 +62,19 @@ import {
   Post,
   ReportItem,
   ShortVideo,
+  SiteFeature,
+  SocialEvent,
   SupportTicket,
   UserProfile,
+  UserRole,
   VerificationIdentityType,
   VerificationRequest,
+  VerificationStatusType,
+  VerifiedBadgeType,
   WithdrawalRequest,
+  getBadgeTypeLabel,
 } from '../types/social';
+import { toSafeHttpUrl } from '../lib/bangla';
 import { useLanguage } from '../lib/i18n';
 import {
   CascadeDeleteOptions,
@@ -65,9 +84,39 @@ import {
   getCascadeCounts,
   scanUserCascadeData,
 } from '../lib/cascadeDelete';
-import { UserAvatar, VerifiedBadge } from './Avatar';
+import { formatPresenceText, isUserActive, UserAvatar, UserBadges, VerifiedBadge } from './Avatar';
 import { PAYMENT_METHOD_LABELS } from './AdsManagerView';
 import { createDefaultCreatorSettings } from './CreatorDashboardView';
+import { FeatureManagerTab } from './admin/FeatureManagerTab';
+import {
+  AnalyticsTab,
+  BroadcastBannerTab,
+  EventsFundraisersAdminTab,
+  LanguageManagerTab,
+  MenuNavBuilderTab,
+  MessengerControlsTab,
+  RolesPermissionsTab,
+  SecurityCenterTab,
+  SiteSettingsTab,
+  StorageMediaTab,
+} from './admin/AdminModulesTabs';
+
+export interface AdminUserEditPayload {
+  displayName: string;
+  bio: string;
+  city: string;
+  emailNote: string;
+  role: UserRole;
+  isVerified: boolean;
+  badgeType: VerifiedBadgeType;
+  verificationStatus: VerificationStatusType;
+  isModerator: boolean;
+  isPopular: boolean;
+  monetizationStatus: NonNullable<UserProfile['monetizationStatus']>;
+  adWalletDelta: number;
+  earningsDelta: number;
+  reason: string;
+}
 
 const IDENTITY_LABELS: Record<VerificationIdentityType, { bn: string; en: string }> = {
   nid: { bn: 'জাতীয় পরিচয়পত্র (NID)', en: 'National ID (NID)' },
@@ -169,19 +218,47 @@ interface AdminPanelProps {
       policyNote: string;
     },
   ) => Promise<void>;
+  adFundRequests?: AdFundRequest[];
+  auditLogs?: AdminAuditLog[];
+  onReviewAdFund?: (
+    req: AdFundRequest,
+    status: 'approved' | 'rejected',
+    adminNote: string,
+  ) => Promise<void>;
+  onEditUserAccount?: (user: UserProfile, payload: AdminUserEditPayload) => Promise<void>;
+  onOpenProfile?: (uid: string) => void;
+  events?: SocialEvent[];
+  fundraisers?: FundraiserItem[];
+  onDeleteEvent?: (ev: SocialEvent) => Promise<void>;
+  onDeleteFundraiser?: (item: FundraiserItem) => Promise<void>;
+  siteFeatures?: SiteFeature[];
+  featuresSeeded?: boolean;
 }
 
 type AdminTab =
   | 'overview'
+  | 'features'
+  | 'menu-builder'
+  | 'analytics'
   | 'monetization'
   | 'verification'
+  | 'ad-funds'
   | 'users'
   | 'content'
+  | 'events-aid'
+  | 'messenger'
   | 'marketplace'
   | 'ads'
   | 'ad-pricing'
   | 'payment-settings'
-  | 'support';
+  | 'broadcast'
+  | 'roles'
+  | 'site-settings'
+  | 'languages'
+  | 'storage'
+  | 'security'
+  | 'support'
+  | 'audit-log';
 
 export function AdminPanel({
   currentUser,
@@ -233,6 +310,17 @@ export function AdminPanel({
   creatorSettingsMap,
   onReplySupportTicket,
   onUpdateCreatorStatus,
+  adFundRequests = [],
+  auditLogs = [],
+  onReviewAdFund,
+  onEditUserAccount,
+  onOpenProfile,
+  events = [],
+  fundraisers = [],
+  onDeleteEvent,
+  onDeleteFundraiser,
+  siteFeatures = [],
+  featuresSeeded = false,
 }: AdminPanelProps) {
   const { language, t, formatNumber, formatTime } = useLanguage();
   const isBn = language === 'bn';
@@ -241,6 +329,12 @@ export function AdminPanel({
     'reports' | 'posts' | 'shorts' | 'pages' | 'groups'
   >('reports');
   const [adFilter, setAdFilter] = useState<'pending' | 'approved' | 'rejected' | 'all'>('pending');
+  const [verifBadgeFilter, setVerifBadgeFilter] = useState<
+    'all' | 'creator' | 'short_creator' | 'gaming' | 'blue'
+  >('all');
+  const [verifStatusFilter, setVerifStatusFilter] = useState<
+    'all' | 'pending' | 'approved' | 'rejected'
+  >('all');
   const [userSearch, setUserSearch] = useState('');
   const [adNotes, setAdNotes] = useState<Record<string, string>>({});
 
@@ -319,11 +413,99 @@ export function AdminPanel({
   const [adRevPerEvent, setAdRevPerEvent] = useState(
     String(monetizationConfig?.adRevenuePerEvent ?? DEFAULT_MONETIZATION_CONFIG.adRevenuePerEvent),
   );
+  const [ratePerViewPost, setRatePerViewPost] = useState(
+    String(monetizationConfig?.ratePerViewPost ?? DEFAULT_MONETIZATION_CONFIG.ratePerViewPost ?? 0.05),
+  );
+  const [ratePerViewVideo, setRatePerViewVideo] = useState(
+    String(monetizationConfig?.ratePerViewVideo ?? DEFAULT_MONETIZATION_CONFIG.ratePerViewVideo ?? 0.15),
+  );
+  const [ratePerViewShort, setRatePerViewShort] = useState(
+    String(monetizationConfig?.ratePerViewShort ?? DEFAULT_MONETIZATION_CONFIG.ratePerViewShort ?? 0.1),
+  );
   const [minWithdraw, setMinWithdraw] = useState(
     String(monetizationConfig?.minWithdrawalAmount ?? DEFAULT_MONETIZATION_CONFIG.minWithdrawalAmount),
   );
   const [reviewNotes, setReviewNotes] = useState<Record<string, string>>({});
   const [previewDocImage, setPreviewDocImage] = useState<string | null>(null);
+  const [previewDocFailed, setPreviewDocFailed] = useState(false);
+
+  // Inspect Applicant Modal state
+  const [inspectApp, setInspectApp] = useState<MonetizationApplication | null>(null);
+
+  // Edit User Account Modal state
+  const [editUserTarget, setEditUserTarget] = useState<UserProfile | null>(null);
+  const [editName, setEditName] = useState('');
+  const [editBio, setEditBio] = useState('');
+  const [editCity, setEditCity] = useState('');
+  const [editEmailNote, setEditEmailNote] = useState('');
+  const [editRole, setEditRole] = useState<UserRole>('user');
+  const [editBadgeType, setEditBadgeType] = useState<VerifiedBadgeType>('none');
+  const [editVerificationStatus, setEditVerificationStatus] =
+    useState<VerificationStatusType>('none');
+  const [editIsModerator, setEditIsModerator] = useState(false);
+  const [editIsPopular, setEditIsPopular] = useState(false);
+  const [editMonetizationStatus, setEditMonetizationStatus] =
+    useState<NonNullable<UserProfile['monetizationStatus']>>('none');
+  const [editAdWalletDelta, setEditAdWalletDelta] = useState('0');
+  const [editEarningsDelta, setEditEarningsDelta] = useState('0');
+  const [editReason, setEditReason] = useState('');
+  const [editSaving, setEditSaving] = useState(false);
+
+  const openEditUserModal = (u: UserProfile) => {
+    const resolvedBadge: VerifiedBadgeType = u.badgeType || (u.isVerified ? 'blue' : 'none');
+    const resolvedVerifStatus: VerificationStatusType =
+      u.verificationStatus || (u.isVerified ? 'approved' : 'none');
+    setEditUserTarget(u);
+    setEditName(u.displayName);
+    setEditBio(u.bio || '');
+    setEditCity(u.city || '');
+    setEditEmailNote(u.emailNote || '');
+    setEditRole((u.role || 'user') as UserRole);
+    setEditBadgeType(resolvedBadge);
+    setEditVerificationStatus(resolvedVerifStatus);
+    setEditIsModerator(Boolean(u.isModerator));
+    setEditIsPopular(Boolean(u.isPopular));
+    setEditMonetizationStatus((u.monetizationStatus || 'none') as NonNullable<UserProfile['monetizationStatus']>);
+    setEditAdWalletDelta('0');
+    setEditEarningsDelta('0');
+    setEditReason('');
+    setErrorMsg('');
+  };
+
+  const handleSaveEditUser = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editUserTarget || !onEditUserAccount) return;
+    setEditSaving(true);
+    setErrorMsg('');
+    try {
+      await onEditUserAccount(editUserTarget, {
+        displayName: editName.trim().slice(0, LIMITS.DISPLAY_NAME_MAX) || editUserTarget.displayName,
+        bio: editBio.trim().slice(0, LIMITS.BIO_MAX),
+        city: editCity.trim().slice(0, LIMITS.CITY_MAX),
+        emailNote: editEmailNote.trim().slice(0, 160),
+        role: editRole,
+        isVerified: editBadgeType !== 'none',
+        badgeType: editBadgeType,
+        verificationStatus: editVerificationStatus,
+        isModerator: editIsModerator,
+        isPopular: editIsPopular,
+        monetizationStatus: editMonetizationStatus,
+        adWalletDelta: Number(editAdWalletDelta) || 0,
+        earningsDelta: Number(editEarningsDelta) || 0,
+        reason: editReason.trim().slice(0, 300),
+      });
+      setEditUserTarget(null);
+      setStatusMsg(
+        isBn
+          ? `"${editName.trim()}" অ্যাকাউন্ট সফলভাবে আপডেট করা হয়েছে।`
+          : `Account "${editName.trim()}" updated successfully.`,
+      );
+    } catch (err: unknown) {
+      setErrorMsg(err instanceof Error ? err.message : t('errorGeneric'));
+    } finally {
+      setEditSaving(false);
+    }
+  };
 
   useEffect(() => {
     setBkashNumber(paymentConfig.bkashNumber);
@@ -344,6 +526,9 @@ export function AdminPanel({
     setReqViews(String(monetizationConfig.requiredViews));
     setReqPosts(String(monetizationConfig.requiredPosts));
     setAdRevPerEvent(String(monetizationConfig.adRevenuePerEvent));
+    setRatePerViewPost(String(monetizationConfig.ratePerViewPost ?? 0.05));
+    setRatePerViewVideo(String(monetizationConfig.ratePerViewVideo ?? 0.15));
+    setRatePerViewShort(String(monetizationConfig.ratePerViewShort ?? 0.1));
     setMinWithdraw(String(monetizationConfig.minWithdrawalAmount));
   }, [monetizationConfig]);
 
@@ -398,6 +583,7 @@ export function AdminPanel({
   const pendingMonetizationApps = monetizationApps.filter((a) => a.status === 'pending');
   const pendingWithdrawals = withdrawalRequests.filter((w) => w.status === 'pending');
   const pendingVerifications = verificationRequests.filter((v) => v.status === 'pending');
+  const pendingAdFunds = adFundRequests.filter((f) => f.status === 'pending');
   const totalAdminRevenue = adminRevenueEntries.reduce((s, r) => s + Number(r.adminShare || 0), 0);
   const totalCreatorRevenue = adminRevenueEntries.reduce(
     (s, r) => s + Number(r.creatorShare || 0),
@@ -441,6 +627,9 @@ export function AdminPanel({
     const requiredViews = Math.max(0, Math.round(Number(reqViews) || 0));
     const requiredPosts = Math.max(0, Math.round(Number(reqPosts) || 0));
     const adRevenuePerEvent = Math.min(20, Math.max(0.1, Number(adRevPerEvent) || 2));
+    const parsedPostRate = Math.min(50, Math.max(0, Number(ratePerViewPost) || 0));
+    const parsedVideoRate = Math.min(50, Math.max(0, Number(ratePerViewVideo) || 0));
+    const parsedShortRate = Math.min(50, Math.max(0, Number(ratePerViewShort) || 0));
     const minWithdrawalAmount = Math.max(50, Math.round(Number(minWithdraw) || 100));
 
     setBusy(true);
@@ -450,6 +639,9 @@ export function AdminPanel({
         requiredViews,
         requiredPosts,
         adRevenuePerEvent,
+        ratePerViewPost: parsedPostRate,
+        ratePerViewVideo: parsedVideoRate,
+        ratePerViewShort: parsedShortRate,
         creatorSharePercent: 50,
         minWithdrawalAmount,
       });
@@ -626,6 +818,22 @@ export function AdminPanel({
   }[] = [
     { id: 'overview', label: t('adminOverviewTab'), icon: LayoutDashboard },
     {
+      id: 'features',
+      label: isBn ? 'ফিচার ও অপশন ম্যানেজার' : 'Feature Manager',
+      icon: Sparkles,
+      badge: siteFeatures.length > 0 ? siteFeatures.length : undefined,
+    },
+    {
+      id: 'menu-builder',
+      label: isBn ? 'মেনু ও নেভিগেশন' : 'Menu Builder',
+      icon: Navigation,
+    },
+    {
+      id: 'analytics',
+      label: isBn ? 'অ্যানালিটিক্স' : 'Analytics',
+      icon: BarChart3,
+    },
+    {
       id: 'monetization',
       label: t('adminMonetizationTab'),
       icon: DollarSign,
@@ -637,6 +845,12 @@ export function AdminPanel({
       icon: BadgeCheck,
       badge: pendingVerifications.length,
     },
+    {
+      id: 'ad-funds',
+      label: isBn ? 'অ্যাড ফান্ড অনুরোধ' : 'Ad Funds Queue',
+      icon: Wallet,
+      badge: pendingAdFunds.length,
+    },
     { id: 'users', label: `${t('adminUsersTab')} (${formatNumber(users.length)})`, icon: Users },
     {
       id: 'content',
@@ -644,11 +858,57 @@ export function AdminPanel({
       icon: FileText,
       badge: openReports.length,
     },
+    {
+      id: 'events-aid',
+      label: isBn ? 'ইভেন্ট ও ফান্ডরেইজার' : 'Events & Aid',
+      icon: Calendar,
+      badge: events.length + fundraisers.length > 0 ? events.length + fundraisers.length : undefined,
+    },
+    {
+      id: 'messenger',
+      label: isBn ? 'মেসেঞ্জার কন্ট্রোল' : 'Messenger Controls',
+      icon: MessageCircle,
+    },
     { id: 'marketplace', label: t('marketplace'), icon: ShoppingBag },
     { id: 'ads', label: t('adminAdsReviewTab'), icon: Megaphone, badge: pendingAds.length },
     { id: 'ad-pricing', label: t('adminAdPricingTab'), icon: Tag },
     { id: 'payment-settings', label: t('adminPaymentGatewayTab'), icon: Wallet },
+    {
+      id: 'broadcast',
+      label: isBn ? 'ব্রডকাস্ট ও ব্যানার' : 'Broadcast & Banner',
+      icon: Megaphone,
+    },
+    {
+      id: 'roles',
+      label: isBn ? 'রোল ও পারমিশন' : 'Roles & Permissions',
+      icon: ShieldCheck,
+    },
+    {
+      id: 'site-settings',
+      label: isBn ? 'সাইট সেটিংস' : 'Site Settings',
+      icon: Sliders,
+    },
+    {
+      id: 'languages',
+      label: isBn ? 'ভাষা ম্যানেজার' : 'Language Manager',
+      icon: Globe,
+    },
+    {
+      id: 'storage',
+      label: isBn ? 'স্টোরেজ ও মিডিয়া' : 'Storage & Media',
+      icon: HardDrive,
+    },
+    {
+      id: 'security',
+      label: isBn ? 'সিকিউরিটি ও ব্যাকআপ' : 'Security & Backup',
+      icon: ShieldAlert,
+    },
     { id: 'support', label: t('adminSupportTab'), icon: Headphones, badge: openTickets.length },
+    {
+      id: 'audit-log',
+      label: isBn ? 'অডিট লগ' : 'Audit Log',
+      icon: ShieldAlert,
+    },
   ];
 
   return (
@@ -1045,6 +1305,59 @@ export function AdminPanel({
                   </div>
                 </div>
 
+                {/* Per-View Monetization Rates */}
+                <div className="pt-2 border-t border-slate-100 dark:border-slate-800 space-y-2">
+                  <p className="text-xs font-bold text-slate-800 dark:text-slate-200">
+                    {isBn
+                      ? 'প্রতি ভিউ আয়ের হার (Per-View Monetization Rates, ৳ BDT)'
+                      : 'Per-View Monetization Rates (৳ BDT per counted view)'}
+                  </p>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 tabular-nums">
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
+                        {isBn ? 'প্রতি পোস্ট ভিউ (৳)' : 'Per Post View (৳)'}
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        max={50}
+                        step="0.01"
+                        value={ratePerViewPost}
+                        onChange={(e) => setRatePerViewPost(e.target.value)}
+                        className="w-full min-h-[40px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-xs font-bold text-slate-900 dark:text-slate-100"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
+                        {isBn ? 'প্রতি ভিডিও ভিউ (৳)' : 'Per Video View (৳)'}
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        max={50}
+                        step="0.01"
+                        value={ratePerViewVideo}
+                        onChange={(e) => setRatePerViewVideo(e.target.value)}
+                        className="w-full min-h-[40px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-xs font-bold text-slate-900 dark:text-slate-100"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
+                        {isBn ? 'প্রতি শর্টস ভিউ (৳)' : 'Per Short View (৳)'}
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        max={50}
+                        step="0.01"
+                        value={ratePerViewShort}
+                        onChange={(e) => setRatePerViewShort(e.target.value)}
+                        className="w-full min-h-[40px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-xs font-bold text-slate-900 dark:text-slate-100"
+                      />
+                    </div>
+                  </div>
+                </div>
+
                 <div className="flex justify-end">
                   <button
                     type="submit"
@@ -1110,6 +1423,14 @@ export function AdminPanel({
                             placeholder={isBn ? 'অ্যাডমিন নোট (ঐচ্ছিক)...' : 'Admin note (optional)...'}
                             className="flex-1 min-w-[180px] min-h-[36px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-xs text-slate-900 dark:text-slate-100"
                           />
+                          <button
+                            type="button"
+                            onClick={() => setInspectApp(app)}
+                            className="min-h-[36px] px-3 rounded-xl bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 text-xs font-semibold hover:bg-blue-100 flex items-center gap-1"
+                          >
+                            <Eye className="w-3.5 h-3.5" />
+                            <span>{isBn ? 'অ্যাকাউন্ট দেখুন' : 'Inspect Account'}</span>
+                          </button>
                           {app.status !== 'approved' && (
                             <button
                               type="button"
@@ -1253,49 +1574,394 @@ export function AdminPanel({
             </div>
           )}
 
-          {/* TAB 1C: Blue Badge Verification Queue */}
-          {tab === 'verification' && (
+          {/* TAB 1C: Verified Badge Management Queue */}
+          {tab === 'verification' && (() => {
+            const getReqBadge = (req: VerificationRequest): Exclude<VerifiedBadgeType, 'none'> =>
+              req.badgeType || 'blue';
+            const filteredVerifications = verificationRequests.filter((req) => {
+              const badge = getReqBadge(req);
+              if (verifBadgeFilter !== 'all' && badge !== verifBadgeFilter) return false;
+              if (verifStatusFilter !== 'all' && req.status !== verifStatusFilter) return false;
+              return true;
+            });
+            const badgeFilterCounts = {
+              all: verificationRequests.length,
+              creator: verificationRequests.filter((r) => getReqBadge(r) === 'creator').length,
+              short_creator: verificationRequests.filter((r) => getReqBadge(r) === 'short_creator').length,
+              gaming: verificationRequests.filter((r) => getReqBadge(r) === 'gaming').length,
+              blue: verificationRequests.filter((r) => getReqBadge(r) === 'blue').length,
+            };
+            const statusFilterCounts = {
+              all: verificationRequests.length,
+              pending: verificationRequests.filter((r) => r.status === 'pending').length,
+              approved: verificationRequests.filter((r) => r.status === 'approved').length,
+              rejected: verificationRequests.filter((r) => r.status === 'rejected').length,
+            };
+            const badgePillStyles: Record<Exclude<VerifiedBadgeType, 'none'>, string> = {
+              creator:
+                'bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-900',
+              short_creator:
+                'bg-fuchsia-50 dark:bg-fuchsia-950/50 text-fuchsia-700 dark:text-fuchsia-300 border-fuchsia-200 dark:border-fuchsia-900',
+              gaming:
+                'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-900',
+              blue:
+                'bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 border-blue-200 dark:border-blue-900',
+            };
+
+            return (
+              <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-4 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <BadgeCheck className="w-4 h-4 text-blue-600" />
+                    <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                      {isBn
+                        ? `ভেরিফায়েড ব্যাজ আবেদন (${formatNumber(filteredVerifications.length)}/${formatNumber(verificationRequests.length)}টি)`
+                        : `Verified Badge Applications (${formatNumber(filteredVerifications.length)}/${formatNumber(verificationRequests.length)})`}
+                    </h3>
+                  </div>
+
+                  {/* Quick Legend */}
+                  <div className="flex flex-wrap items-center gap-2 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                    <span className="inline-flex items-center gap-1">
+                      <VerifiedBadge variant="creator" size="xs" />
+                      {isBn ? 'ক্রিয়েটর' : 'Creator'}
+                    </span>
+                    <span className="inline-flex items-center gap-1">
+                      <VerifiedBadge variant="short_creator" size="xs" />
+                      {isBn ? 'শর্ট ক্রিয়েটর' : 'Short Creator'}
+                    </span>
+                    <span className="inline-flex items-center gap-1">
+                      <VerifiedBadge variant="gaming" size="xs" />
+                      {isBn ? 'গেমিং' : 'Gaming'}
+                    </span>
+                    <span className="inline-flex items-center gap-1">
+                      <VerifiedBadge variant="blue" size="xs" />
+                      {isBn ? 'ব্লু' : 'Blue'}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Filters: Badge Type & Status */}
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3 p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/70 dark:border-slate-700/70">
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1.5">
+                      {isBn ? 'ব্যাজের ধরন অনুযায়ী ফিল্টার' : 'Filter by Badge Type'}
+                    </label>
+                    <select
+                      value={verifBadgeFilter}
+                      onChange={(e) =>
+                        setVerifBadgeFilter(
+                          e.target.value as 'all' | 'creator' | 'short_creator' | 'gaming' | 'blue',
+                        )
+                      }
+                      className="w-full min-h-[38px] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-xs font-medium text-slate-900 dark:text-slate-100"
+                    >
+                      <option value="all">
+                        {isBn ? `সব ব্যাজ (${formatNumber(badgeFilterCounts.all)})` : `All Badges (${formatNumber(badgeFilterCounts.all)})`}
+                      </option>
+                      <option value="creator">
+                        {isBn ? `ক্রিয়েটর ব্যাজ (${formatNumber(badgeFilterCounts.creator)})` : `Creator Badge (${formatNumber(badgeFilterCounts.creator)})`}
+                      </option>
+                      <option value="short_creator">
+                        {isBn ? `শর্ট ক্রিয়েটর ব্যাজ (${formatNumber(badgeFilterCounts.short_creator)})` : `Short Creator Badge (${formatNumber(badgeFilterCounts.short_creator)})`}
+                      </option>
+                      <option value="gaming">
+                        {isBn ? `গেমিং ব্যাজ (${formatNumber(badgeFilterCounts.gaming)})` : `Gaming Badge (${formatNumber(badgeFilterCounts.gaming)})`}
+                      </option>
+                      <option value="blue">
+                        {isBn ? `ব্লু ভেরিফায়েড (${formatNumber(badgeFilterCounts.blue)})` : `Blue Verified (${formatNumber(badgeFilterCounts.blue)})`}
+                      </option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1.5">
+                      {isBn ? 'স্ট্যাটাস অনুযায়ী ফিল্টার' : 'Filter by Status'}
+                    </label>
+                    <select
+                      value={verifStatusFilter}
+                      onChange={(e) =>
+                        setVerifStatusFilter(
+                          e.target.value as 'all' | 'pending' | 'approved' | 'rejected',
+                        )
+                      }
+                      className="w-full min-h-[38px] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-xs font-medium text-slate-900 dark:text-slate-100"
+                    >
+                      <option value="all">
+                        {isBn ? `সব স্ট্যাটাস (${formatNumber(statusFilterCounts.all)})` : `All Statuses (${formatNumber(statusFilterCounts.all)})`}
+                      </option>
+                      <option value="pending">
+                        {isBn ? `অপেক্ষমাণ (${formatNumber(statusFilterCounts.pending)})` : `Pending (${formatNumber(statusFilterCounts.pending)})`}
+                      </option>
+                      <option value="approved">
+                        {isBn ? `অনুমোদিত (${formatNumber(statusFilterCounts.approved)})` : `Approved (${formatNumber(statusFilterCounts.approved)})`}
+                      </option>
+                      <option value="rejected">
+                        {isBn ? `বাতিল (${formatNumber(statusFilterCounts.rejected)})` : `Rejected (${formatNumber(statusFilterCounts.rejected)})`}
+                      </option>
+                    </select>
+                  </div>
+                </div>
+
+                {filteredVerifications.length === 0 ? (
+                  <p className="text-xs text-slate-500 dark:text-slate-400 py-6 text-center">
+                    {verificationRequests.length === 0
+                      ? isBn
+                        ? 'কোনো ভেরিফিকেশন আবেদন এখনো জমা পড়েনি।'
+                        : 'No verification badge applications submitted yet.'
+                      : isBn
+                        ? 'নির্বাচিত ফিল্টারে কোনো আবেদন পাওয়া যায়নি।'
+                        : 'No applications match the selected filters.'}
+                  </p>
+                ) : (
+                  <div className="divide-y divide-slate-100 dark:divide-slate-800">
+                    {filteredVerifications.map((req) => {
+                      const reqBadge = getReqBadge(req);
+                      const safeLink = req.channelLink ? toSafeHttpUrl(req.channelLink) : '';
+                      const applicantUser = users.find((u) => u.uid === req.userId);
+                      return (
+                        <div key={req.id} className="py-4 space-y-3">
+                          <div className="flex flex-wrap items-start justify-between gap-3">
+                            <div className="flex items-start gap-2.5 min-w-0">
+                              <UserAvatar
+                                name={req.userName || applicantUser?.displayName || 'User'}
+                                photoUrl={req.userPhoto || applicantUser?.photoUrl}
+                                size="sm"
+                              />
+                              <div className="space-y-1 min-w-0">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <p className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                                    {req.targetName}
+                                  </p>
+                                  <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                                    ({req.targetType === 'page' ? t('pageLabel') : t('profile')})
+                                  </span>
+                                  <span
+                                    className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-bold ${badgePillStyles[reqBadge]}`}
+                                  >
+                                    <VerifiedBadge variant={reqBadge} size="xs" />
+                                    <span>{getBadgeTypeLabel(reqBadge, isBn)}</span>
+                                  </span>
+                                </div>
+                                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                                  <span>
+                                    {isBn ? 'আবেদনকারী:' : 'Applicant:'}{' '}
+                                    <strong className="text-slate-700 dark:text-slate-200">
+                                      {req.userName}
+                                    </strong>
+                                  </span>
+                                  <span>·</span>
+                                  <span>{formatTime(req.createdAtMs)}</span>
+                                  {onOpenProfile && (
+                                    <>
+                                      <span>·</span>
+                                      <button
+                                        type="button"
+                                        onClick={() => onOpenProfile(req.userId)}
+                                        className="font-semibold text-blue-600 dark:text-blue-400 hover:underline inline-flex items-center gap-0.5"
+                                      >
+                                        <Eye className="w-3 h-3" />
+                                        <span>{isBn ? 'প্রোফাইল দেখুন' : 'View Profile'}</span>
+                                      </button>
+                                    </>
+                                  )}
+                                </div>
+                              </div>
+                            </div>
+
+                            <span
+                              className={`text-[11px] font-bold px-2.5 py-0.5 rounded-lg shrink-0 ${
+                                req.status === 'approved'
+                                  ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
+                                  : req.status === 'rejected'
+                                    ? 'bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300'
+                                    : 'bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300'
+                              }`}
+                            >
+                              {req.status === 'approved'
+                                ? isBn
+                                  ? 'অনুমোদিত ✓'
+                                  : 'Approved ✓'
+                                : req.status === 'rejected'
+                                  ? t('statusRejected')
+                                  : t('statusPending')}
+                            </span>
+                          </div>
+
+                          {/* Submitted Proof Details */}
+                          <div className="rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/70 dark:border-slate-700/70 p-3 space-y-1.5 text-xs text-slate-700 dark:text-slate-300">
+                            <p>
+                              <span className="text-slate-500 dark:text-slate-400">
+                                {isBn ? 'আইনি নাম:' : 'Legal Name:'}
+                              </span>{' '}
+                              <strong>{req.fullName}</strong> ·{' '}
+                              <span className="text-slate-500 dark:text-slate-400">
+                                {isBn ? 'আইডি ধরন:' : 'ID Type:'}
+                              </span>{' '}
+                              {isBn ? IDENTITY_LABELS[req.identityType].bn : IDENTITY_LABELS[req.identityType].en} ·{' '}
+                              <span className="text-slate-500 dark:text-slate-400">
+                                {isBn ? 'নম্বর:' : 'ID #:'}
+                              </span>{' '}
+                              <strong className="font-mono">{req.documentNumber}</strong>
+                            </p>
+
+                            {safeLink && (
+                              <p className="flex flex-wrap items-center gap-1.5">
+                                <span className="text-slate-500 dark:text-slate-400">
+                                  {isBn ? 'চ্যানেল/পেজ লিংক:' : 'Channel / Page Link:'}
+                                </span>
+                                <a
+                                  href={safeLink}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex items-center gap-1 font-semibold text-blue-600 dark:text-blue-400 hover:underline break-all"
+                                >
+                                  <span>{safeLink}</span>
+                                  <ExternalLink className="w-3 h-3 shrink-0" />
+                                </a>
+                              </p>
+                            )}
+
+                            {req.followerProof && (
+                              <p>
+                                <span className="text-slate-500 dark:text-slate-400">
+                                  {isBn ? 'ফলোয়ার / প্রমাণ:' : 'Followers / Proof:'}
+                                </span>{' '}
+                                <span className="font-semibold text-slate-800 dark:text-slate-200">
+                                  {req.followerProof}
+                                </span>
+                              </p>
+                            )}
+
+                            {req.reason && (
+                              <p>
+                                <span className="text-slate-500 dark:text-slate-400">
+                                  {isBn ? 'সংক্ষিপ্ত বিবরণ / কারণ:' : 'Reason / Bio:'}
+                                </span>{' '}
+                                <span>{req.reason}</span>
+                              </p>
+                            )}
+                          </div>
+
+                          {req.documentImageUrl && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setPreviewDocFailed(false);
+                                setPreviewDocImage(req.documentImageUrl);
+                              }}
+                              className="inline-flex items-center gap-2 p-1.5 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800"
+                            >
+                              <img
+                                src={req.documentImageUrl}
+                                alt={isBn ? 'পরিচয়পত্র ডকুমেন্ট' : 'Identity document'}
+                                onError={(e) => {
+                                  (e.currentTarget as HTMLImageElement).style.display = 'none';
+                                }}
+                                className="h-16 w-24 object-cover rounded-lg"
+                              />
+                              <span className="text-xs font-semibold text-blue-600 dark:text-blue-400 pr-2">
+                                {isBn ? 'ডকুমেন্ট বড় করে দেখুন' : 'View Document Large'}
+                              </span>
+                            </button>
+                          )}
+
+                          <div className="flex flex-wrap items-center gap-2">
+                            <input
+                              type="text"
+                              value={reviewNotes[req.id] ?? req.adminNote ?? ''}
+                              onChange={(e) =>
+                                setReviewNotes((prev) => ({ ...prev, [req.id]: e.target.value }))
+                              }
+                              placeholder={
+                                isBn
+                                  ? 'অ্যাডমিন নোট বা বাতিলের কারণ (ঐচ্ছিক)...'
+                                  : 'Admin note or rejection reason (optional)...'
+                              }
+                              className="flex-1 min-w-[200px] min-h-[36px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-xs text-slate-900 dark:text-slate-100"
+                            />
+                            {req.status !== 'approved' && (
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() =>
+                                  onReviewVerification(
+                                    req,
+                                    'approved',
+                                    (reviewNotes[req.id] ?? '').trim(),
+                                  )
+                                }
+                                className="min-h-[36px] px-3.5 rounded-xl bg-blue-600 text-white text-xs font-semibold hover:bg-blue-700 flex items-center gap-1.5"
+                              >
+                                <CheckCircle2 className="w-3.5 h-3.5" />
+                                <span>
+                                  {isBn
+                                    ? `${getBadgeTypeLabel(reqBadge, true)} অনুমোদন`
+                                    : `Approve ${getBadgeTypeLabel(reqBadge, false)}`}
+                                </span>
+                              </button>
+                            )}
+                            {req.status !== 'rejected' && (
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() =>
+                                  onReviewVerification(
+                                    req,
+                                    'rejected',
+                                    (reviewNotes[req.id] ?? '').trim(),
+                                  )
+                                }
+                                className="min-h-[36px] px-3 rounded-xl bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 text-xs font-semibold hover:bg-rose-100 dark:hover:bg-rose-900/60"
+                              >
+                                {t('adminRejectBtn')}
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            );
+          })()}
+
+          {/* TAB: Ad Fund Top-Up Requests Queue */}
+          {tab === 'ad-funds' && (
             <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-4 space-y-3">
               <div className="flex items-center gap-2">
-                <BadgeCheck className="w-4 h-4 text-blue-600" />
+                <Wallet className="w-4 h-4 text-emerald-600" />
                 <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
                   {isBn
-                    ? `ব্লু ব্যাজ ভেরিফিকেশন আবেদন (${formatNumber(verificationRequests.length)}টি)`
-                    : `Blue Badge Verification Requests (${formatNumber(verificationRequests.length)})`}
+                    ? `অ্যাড ফান্ড টপ-আপ অনুরোধ (${formatNumber(adFundRequests.length)}টি)`
+                    : `Ad Fund Top-Up Requests (${formatNumber(adFundRequests.length)})`}
                 </h3>
               </div>
-
-              {verificationRequests.length === 0 ? (
-                <p className="text-xs text-slate-500 dark:text-slate-400 py-4 text-center">
+              {adFundRequests.length === 0 ? (
+                <p className="text-xs text-slate-500 dark:text-slate-400 py-6 text-center">
                   {isBn
-                    ? 'কোনো ব্লু ব্যাজ ভেরিফিকেশন আবেদন এখনো জমা পড়েনি।'
-                    : 'No Blue Badge verification requests yet.'}
+                    ? 'কোনো অ্যাড ফান্ড অনুরোধ এখনো জমা পড়েনি।'
+                    : 'No ad fund top-up requests yet.'}
                 </p>
               ) : (
                 <div className="divide-y divide-slate-100 dark:divide-slate-800">
-                  {verificationRequests.map((req) => (
+                  {adFundRequests.map((req) => (
                     <div key={req.id} className="py-3.5 space-y-2.5">
                       <div className="flex flex-wrap items-start justify-between gap-3">
-                        <div className="space-y-0.5">
-                          <p className="text-sm font-bold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
-                            <span>{req.targetName}</span>
-                            <span className="text-xs font-normal text-slate-500 dark:text-slate-400">
-                              ({req.targetType === 'page' ? t('pageLabel') : t('profile')})
-                            </span>
-                          </p>
-                          <p className="text-xs text-slate-600 dark:text-slate-300">
-                            {isBn ? 'আইনি নাম:' : 'Legal Name:'} <strong>{req.fullName}</strong> ·{' '}
-                            {isBn ? 'ধরন:' : 'Type:'}{' '}
-                            {isBn ? IDENTITY_LABELS[req.identityType].bn : IDENTITY_LABELS[req.identityType].en} ·{' '}
-                            {isBn ? 'নম্বর:' : 'ID #:'}{' '}
-                            <strong className="font-mono">{req.documentNumber}</strong>
-                          </p>
-                          <p className="text-[11px] text-slate-400">
-                            {isBn ? 'আবেদনকারী:' : 'Applicant:'} {req.userName} ·{' '}
-                            {formatTime(req.createdAtMs)}
-                          </p>
+                        <div className="flex items-center gap-3 min-w-0">
+                          <UserAvatar name={req.userName} photoUrl={req.userPhoto} size="sm" />
+                          <div className="min-w-0">
+                            <p className="text-sm font-bold text-slate-900 dark:text-slate-100 tabular-nums">
+                              {req.userName} · ৳{formatNumber(req.amount)}
+                            </p>
+                            <p className="text-xs text-slate-600 dark:text-slate-300 font-mono">
+                              {PAYMENT_METHOD_LABELS[req.paymentMethod] || req.paymentMethod} ·{' '}
+                              {req.senderNumber} · TrxID: {req.transactionId}
+                            </p>
+                            <p className="text-[11px] text-slate-400">{formatTime(req.createdAtMs)}</p>
+                          </div>
                         </div>
-
                         <span
                           className={`text-[11px] font-bold px-2.5 py-0.5 rounded-lg ${
                             req.status === 'approved'
@@ -1306,81 +1972,244 @@ export function AdminPanel({
                           }`}
                         >
                           {req.status === 'approved'
-                            ? isBn
-                              ? 'ভেরিফাইড ✓'
-                              : 'Verified ✓'
+                            ? t('statusApproved')
                             : req.status === 'rejected'
                               ? t('statusRejected')
                               : t('statusPending')}
                         </span>
                       </div>
 
-                      {req.documentImageUrl && (
-                        <button
-                          type="button"
-                          onClick={() => setPreviewDocImage(req.documentImageUrl)}
-                          className="inline-flex items-center gap-2 p-1.5 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800"
-                        >
-                          <img
-                            src={req.documentImageUrl}
-                            alt={isBn ? 'পরিচয়পত্র ডকুমেন্ট' : 'Identity document'}
-                            className="h-16 w-24 object-cover rounded-lg"
+                      {req.status === 'pending' && onReviewAdFund && (
+                        <div className="flex flex-wrap items-center gap-2">
+                          <input
+                            type="text"
+                            value={reviewNotes[req.id] ?? ''}
+                            onChange={(e) =>
+                              setReviewNotes((prev) => ({ ...prev, [req.id]: e.target.value }))
+                            }
+                            placeholder={isBn ? 'অ্যাডমিন নোট (ঐচ্ছিক)...' : 'Admin note (optional)...'}
+                            className="flex-1 min-w-[180px] min-h-[36px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-xs text-slate-900 dark:text-slate-100"
                           />
-                          <span className="text-xs font-semibold text-blue-600 dark:text-blue-400 pr-2">
-                            {isBn ? 'বড় করে দেখুন' : 'View Large'}
-                          </span>
-                        </button>
-                      )}
-
-                      <div className="flex flex-wrap items-center gap-2">
-                        <input
-                          type="text"
-                          value={reviewNotes[req.id] ?? req.adminNote ?? ''}
-                          onChange={(e) =>
-                            setReviewNotes((prev) => ({ ...prev, [req.id]: e.target.value }))
-                          }
-                          placeholder={isBn ? 'অ্যাডমিন মন্তব্য (ঐচ্ছিক)...' : 'Admin note (optional)...'}
-                          className="flex-1 min-w-[180px] min-h-[36px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-xs text-slate-900 dark:text-slate-100"
-                        />
-                        {req.status !== 'approved' && (
                           <button
                             type="button"
                             disabled={busy}
                             onClick={() =>
-                              onReviewVerification(
-                                req,
-                                'approved',
-                                (reviewNotes[req.id] ?? '').trim(),
-                              )
+                              onReviewAdFund(req, 'approved', (reviewNotes[req.id] ?? '').trim())
                             }
-                            className="min-h-[36px] px-3.5 rounded-xl bg-blue-600 text-white text-xs font-semibold hover:bg-blue-700 flex items-center gap-1"
+                            className="min-h-[36px] px-3.5 rounded-xl bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700"
                           >
-                            <BadgeCheck className="w-3.5 h-3.5" />
-                            <span>{t('adminVerifyBtn')}</span>
+                            {isBn ? 'অনুমোদন ও ব্যালেন্স যোগ' : 'Approve & Credit'}
                           </button>
-                        )}
-                        {req.status !== 'rejected' && (
                           <button
                             type="button"
                             disabled={busy}
                             onClick={() =>
-                              onReviewVerification(
-                                req,
-                                'rejected',
-                                (reviewNotes[req.id] ?? '').trim(),
-                              )
+                              onReviewAdFund(req, 'rejected', (reviewNotes[req.id] ?? '').trim())
                             }
-                            className="min-h-[36px] px-3 rounded-xl bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 text-xs font-semibold hover:bg-rose-100 dark:hover:bg-rose-900/60"
+                            className="min-h-[36px] px-3 rounded-xl bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 text-xs font-semibold hover:bg-rose-100"
                           >
                             {t('adminRejectBtn')}
                           </button>
-                        )}
-                      </div>
+                        </div>
+                      )}
                     </div>
                   ))}
                 </div>
               )}
             </div>
+          )}
+
+          {/* TAB: Immutable Admin Audit Log */}
+          {tab === 'audit-log' && (
+            <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-4 space-y-3">
+              <div className="flex items-center gap-2">
+                <ShieldAlert className="w-4 h-4 text-indigo-600" />
+                <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                  {isBn
+                    ? `অ্যাডমিন অডিট লগ (${formatNumber(auditLogs.length)}টি)`
+                    : `Admin Audit Log (${formatNumber(auditLogs.length)})`}
+                </h3>
+              </div>
+              {auditLogs.length === 0 ? (
+                <p className="text-xs text-slate-500 dark:text-slate-400 py-6 text-center">
+                  {isBn ? 'এখনো কোনো অডিট লগ এন্ট্রি নেই।' : 'No audit log entries recorded yet.'}
+                </p>
+              ) : (
+                <div className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {auditLogs.map((log) => (
+                    <div key={log.id} className="py-2.5 flex flex-wrap items-start justify-between gap-2 text-xs">
+                      <div className="space-y-0.5 min-w-0">
+                        <p className="font-bold text-slate-900 dark:text-slate-100">
+                          {log.action}{' '}
+                          <span className="font-normal text-slate-500 dark:text-slate-400">
+                            · {log.targetType}: {log.targetName || log.targetId}
+                          </span>
+                        </p>
+                        <p className="text-slate-600 dark:text-slate-300 break-words">{log.details}</p>
+                        <p className="text-[11px] text-slate-400">
+                          {isBn ? 'অ্যাডমিন:' : 'By:'} {log.adminName}
+                        </p>
+                      </div>
+                      <span className="text-[11px] text-slate-400 whitespace-nowrap">
+                        {formatTime(log.createdAtMs)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* NEW MODULAR ADMIN TABS */}
+          {tab === 'features' && (
+            <FeatureManagerTab
+              features={siteFeatures}
+              isSeeded={featuresSeeded}
+              onStatusMessage={(m) => {
+                setErrorMsg('');
+                setStatusMsg(m);
+              }}
+              onErrorMessage={(m) => {
+                setStatusMsg('');
+                setErrorMsg(m);
+              }}
+            />
+          )}
+
+          {tab === 'menu-builder' && (
+            <MenuNavBuilderTab
+              features={siteFeatures}
+              onStatusMessage={(m) => {
+                setErrorMsg('');
+                setStatusMsg(m);
+              }}
+              onErrorMessage={(m) => {
+                setStatusMsg('');
+                setErrorMsg(m);
+              }}
+            />
+          )}
+
+          {tab === 'analytics' && (
+            <AnalyticsTab
+              users={users}
+              posts={posts}
+              shorts={shorts}
+              pages={pages}
+              groups={groups}
+              marketplaceItems={marketplaceItems}
+              ads={ads}
+              events={events}
+              fundraisers={fundraisers}
+            />
+          )}
+
+          {tab === 'events-aid' && (
+            <EventsFundraisersAdminTab
+              events={events}
+              fundraisers={fundraisers}
+              onDeleteEvent={onDeleteEvent}
+              onDeleteFundraiser={onDeleteFundraiser}
+            />
+          )}
+
+          {tab === 'messenger' && (
+            <MessengerControlsTab
+              onStatusMessage={(m) => {
+                setErrorMsg('');
+                setStatusMsg(m);
+              }}
+              onErrorMessage={(m) => {
+                setStatusMsg('');
+                setErrorMsg(m);
+              }}
+            />
+          )}
+
+          {tab === 'broadcast' && (
+            <BroadcastBannerTab
+              currentUser={currentUser}
+              onStatusMessage={(m) => {
+                setErrorMsg('');
+                setStatusMsg(m);
+              }}
+              onErrorMessage={(m) => {
+                setStatusMsg('');
+                setErrorMsg(m);
+              }}
+            />
+          )}
+
+          {tab === 'roles' && (
+            <RolesPermissionsTab
+              onStatusMessage={(m) => {
+                setErrorMsg('');
+                setStatusMsg(m);
+              }}
+              onErrorMessage={(m) => {
+                setStatusMsg('');
+                setErrorMsg(m);
+              }}
+            />
+          )}
+
+          {tab === 'site-settings' && (
+            <SiteSettingsTab
+              onStatusMessage={(m) => {
+                setErrorMsg('');
+                setStatusMsg(m);
+              }}
+              onErrorMessage={(m) => {
+                setStatusMsg('');
+                setErrorMsg(m);
+              }}
+            />
+          )}
+
+          {tab === 'languages' && (
+            <LanguageManagerTab
+              onStatusMessage={(m) => {
+                setErrorMsg('');
+                setStatusMsg(m);
+              }}
+              onErrorMessage={(m) => {
+                setStatusMsg('');
+                setErrorMsg(m);
+              }}
+            />
+          )}
+
+          {tab === 'storage' && (
+            <StorageMediaTab
+              posts={posts}
+              shorts={shorts}
+              onStatusMessage={(m) => {
+                setErrorMsg('');
+                setStatusMsg(m);
+              }}
+              onErrorMessage={(m) => {
+                setStatusMsg('');
+                setErrorMsg(m);
+              }}
+            />
+          )}
+
+          {tab === 'security' && (
+            <SecurityCenterTab
+              features={siteFeatures}
+              users={users}
+              posts={posts}
+              pages={pages}
+              groups={groups}
+              onStatusMessage={(m) => {
+                setErrorMsg('');
+                setStatusMsg(m);
+              }}
+              onErrorMessage={(m) => {
+                setStatusMsg('');
+                setErrorMsg(m);
+              }}
+            />
           )}
 
       {/* TAB 2: Users Management */}
@@ -1390,15 +2219,49 @@ export function AdminPanel({
             <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
               {t('adminAllUsers')} ({formatNumber(filteredUsers.length)})
             </h3>
-            <div className="relative w-full sm:w-64">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-              <input
-                type="search"
-                value={userSearch}
-                onChange={(e) => setUserSearch(e.target.value)}
-                placeholder={t('adminSearchUserPlaceholder')}
-                className="w-full min-h-[38px] rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 pl-9 pr-3 text-xs text-slate-900 dark:text-slate-100"
-              />
+            <div className="flex items-center gap-2 w-full sm:w-auto">
+              <div className="relative flex-1 sm:w-64">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="search"
+                  value={userSearch}
+                  onChange={(e) => setUserSearch(e.target.value)}
+                  placeholder={t('adminSearchUserPlaceholder')}
+                  className="w-full min-h-[38px] rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 pl-9 pr-3 text-xs text-slate-900 dark:text-slate-100"
+                />
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  const rows = [
+                    ['UID', 'Name', 'Role', 'Verified', 'Badge', 'Followers', 'Blocked', 'Wallet', 'AdWallet'],
+                    ...filteredUsers.map((u) => [
+                      u.uid,
+                      `"${(u.displayName || '').replace(/"/g, '""')}"`,
+                      u.role || 'user',
+                      u.isVerified ? 'yes' : 'no',
+                      u.badgeType || 'none',
+                      String(u.followersCount || 0),
+                      u.isBlocked ? 'yes' : 'no',
+                      String(u.walletBalance || 0),
+                      String(u.adWalletBalance || 0),
+                    ]),
+                  ];
+                  const csv = rows.map((r) => r.join(',')).join('\n');
+                  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+                  const url = URL.createObjectURL(blob);
+                  const a = document.createElement('a');
+                  a.href = url;
+                  a.download = `bondhumela-users-${new Date().toISOString().slice(0, 10)}.csv`;
+                  a.click();
+                  URL.revokeObjectURL(url);
+                  setStatusMsg(isBn ? 'CSV ডাউনলোড হয়েছে।' : 'Users CSV exported.');
+                }}
+                className="min-h-[38px] px-3 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-xs font-semibold flex items-center gap-1.5 shrink-0"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>CSV</span>
+              </button>
             </div>
           </div>
 
@@ -1411,17 +2274,25 @@ export function AdminPanel({
                   className="py-3 first:pt-0 last:pb-0 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                 >
                   <div className="flex items-center gap-3 min-w-0">
-                    <UserAvatar name={u.displayName} photoUrl={u.photoUrl} size="sm" />
+                    <UserAvatar
+                      name={u.displayName}
+                      photoUrl={u.photoUrl}
+                      size="sm"
+                      online={isUserActive(u)}
+                    />
                     <div className="min-w-0">
                       <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate flex items-center gap-1">
                         <span className="truncate">
                           {u.displayName} {isSelf ? `(${t('youLabel')})` : ''}
                         </span>
-                        {u.isVerified && <VerifiedBadge size="xs" />}
+                        <UserBadges user={u} size="xs" />
                       </p>
-                      <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                      <p className="text-xs text-slate-500 dark:text-slate-400 truncate tabular-nums">
                         {u.city || (isBn ? 'বাংলাদেশ' : 'Bangladesh')} ·{' '}
-                        {u.isBlocked ? t('adminBlockedStatus') : t('adminActiveStatus')}
+                        {u.isBlocked ? t('adminBlockedStatus') : t('adminActiveStatus')} ·{' '}
+                        {isBn ? 'ফলোয়ার:' : 'Followers:'} {formatNumber(Number(u.followersCount || 0))} ·{' '}
+                        {isBn ? 'আয়:' : 'Earnings:'} ৳{formatNumber(Number((u.walletBalance || 0).toFixed(2)))} ·{' '}
+                        {isBn ? 'অ্যাড ফান্ড:' : 'Ad Wallet:'} ৳{formatNumber(Number((u.adWalletBalance || 0).toFixed(2)))}
                         {u.monetizationStatus === 'approved'
                           ? ` · ${isBn ? 'মনিটাইজড' : 'Monetized'}`
                           : ''}
@@ -1429,6 +2300,16 @@ export function AdminPanel({
                     </div>
                   </div>
                   <div className="flex flex-wrap items-center gap-1.5 sm:shrink-0">
+                    {onEditUserAccount && (
+                      <button
+                        type="button"
+                        onClick={() => openEditUserModal(u)}
+                        className="min-h-[38px] px-3 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 text-xs font-semibold flex items-center gap-1"
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                        <span>{isBn ? 'এডিট' : 'Edit'}</span>
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => onToggleVerifyUser(u)}
@@ -2846,6 +3727,10 @@ export function AdminPanel({
                             <img
                               src={ticket.screenshotUrl}
                               alt={isBn ? 'সাপোর্ট স্ক্রিনশট' : 'Support screenshot'}
+                              referrerPolicy="no-referrer"
+                              onError={(e) => {
+                                e.currentTarget.style.display = 'none';
+                              }}
                               className="h-14 w-20 object-cover rounded-lg"
                             />
                             <span className="text-xs font-semibold text-blue-600 dark:text-blue-400 pr-2">
@@ -3447,6 +4332,411 @@ export function AdminPanel({
         );
       })()}
 
+      {/* Inspect Monetization Applicant Account Modal */}
+      {inspectApp && (() => {
+        const applicant = users.find((u) => u.uid === inspectApp.applicantId);
+        const appPosts = posts.filter((p) =>
+          inspectApp.targetType === 'page'
+            ? p.communityId === inspectApp.targetId
+            : p.authorId === inspectApp.applicantId,
+        );
+        const appShorts = shorts.filter((s) => s.authorId === inspectApp.applicantId);
+        const calcTotalViews =
+          appPosts.reduce((s, p) => s + Number(p.viewCount || 0), 0) +
+          appShorts.reduce((s, sh) => s + Number(sh.viewCount || 0), 0);
+
+        return (
+          <div
+            className="fixed inset-0 z-50 bg-slate-900/75 flex items-center justify-center p-4"
+            role="dialog"
+            aria-modal="true"
+            onClick={() => setInspectApp(null)}
+          >
+            <div
+              className="w-full max-w-lg bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-700 p-5 space-y-4"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  <UserAvatar
+                    name={applicant?.displayName || inspectApp.applicantName}
+                    photoUrl={applicant?.photoUrl || inspectApp.applicantPhoto}
+                    size="md"
+                    online={isUserActive(applicant)}
+                  />
+                  <div className="min-w-0">
+                    <p className="text-base font-bold text-slate-900 dark:text-slate-100 flex items-center gap-1.5 flex-wrap">
+                      <span>{inspectApp.targetName}</span>
+                      <UserBadges user={applicant} size="xs" showLabels />
+                    </p>
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                      {applicant ? formatPresenceText(applicant, language, formatTime) : inspectApp.applicantName}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setInspectApp(null)}
+                  className="w-8 h-8 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-center tabular-nums">
+                <div className="rounded-xl bg-slate-50 dark:bg-slate-800 p-3">
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    {isBn ? 'ফলোয়ার' : 'Followers'}
+                  </p>
+                  <p className="text-lg font-bold text-slate-900 dark:text-slate-100">
+                    {formatNumber(applicant?.followersCount ?? inspectApp.followersCount)}
+                  </p>
+                </div>
+                <div className="rounded-xl bg-slate-50 dark:bg-slate-800 p-3">
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    {isBn ? 'পোস্ট' : 'Posts'}
+                  </p>
+                  <p className="text-lg font-bold text-slate-900 dark:text-slate-100">
+                    {formatNumber(appPosts.length)}
+                  </p>
+                </div>
+                <div className="rounded-xl bg-slate-50 dark:bg-slate-800 p-3">
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    {isBn ? 'শর্টস' : 'Shorts'}
+                  </p>
+                  <p className="text-lg font-bold text-slate-900 dark:text-slate-100">
+                    {formatNumber(appShorts.length)}
+                  </p>
+                </div>
+                <div className="rounded-xl bg-slate-50 dark:bg-slate-800 p-3">
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    {isBn ? 'মোট ভিউ' : 'Total Views'}
+                  </p>
+                  <p className="text-lg font-bold text-blue-600 dark:text-blue-400">
+                    {formatNumber(Math.max(calcTotalViews, inspectApp.viewsCount))}
+                  </p>
+                </div>
+              </div>
+
+              {applicant?.bio && (
+                <p className="text-xs text-slate-600 dark:text-slate-300 bg-slate-50 dark:bg-slate-800/70 rounded-xl p-3">
+                  {applicant.bio}
+                </p>
+              )}
+
+              <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setInspectApp(null)}
+                  className="min-h-[38px] px-4 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200"
+                >
+                  {t('close')}
+                </button>
+                {inspectApp.status !== 'rejected' && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={async () => {
+                      await onReviewMonetizationApp(
+                        inspectApp,
+                        'rejected',
+                        (reviewNotes[inspectApp.id] ?? '').trim(),
+                      );
+                      setInspectApp(null);
+                    }}
+                    className="min-h-[38px] px-4 rounded-xl bg-rose-600 text-white text-xs font-semibold hover:bg-rose-700"
+                  >
+                    {t('adminRejectBtn')}
+                  </button>
+                )}
+                {inspectApp.status !== 'approved' && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={async () => {
+                      await onReviewMonetizationApp(
+                        inspectApp,
+                        'approved',
+                        (reviewNotes[inspectApp.id] ?? '').trim(),
+                      );
+                      setInspectApp(null);
+                    }}
+                    className="min-h-[38px] px-4 rounded-xl bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700"
+                  >
+                    {t('adminApproveBtn')}
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Full Edit User Account Modal */}
+      {editUserTarget && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/75 flex items-center justify-center p-4 overflow-y-auto"
+          role="dialog"
+          aria-modal="true"
+          onClick={() => !editSaving && setEditUserTarget(null)}
+        >
+          <form
+            onSubmit={handleSaveEditUser}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-lg bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-700 p-5 space-y-4 my-auto"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5">
+                <UserAvatar name={editUserTarget.displayName} photoUrl={editUserTarget.photoUrl} size="sm" />
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                    {isBn ? 'ইউজার অ্যাকাউন্ট এডিট করুন' : 'Edit User Account'}
+                  </h3>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 font-mono">
+                    {editUserTarget.uid}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={editSaving}
+                onClick={() => setEditUserTarget(null)}
+                className="w-8 h-8 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
+                  {isBn ? 'নাম' : 'Display Name'}
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={editName}
+                  onChange={(e) => setEditName(e.target.value)}
+                  className="w-full min-h-[38px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-xs text-slate-900 dark:text-slate-100"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
+                  {isBn ? 'শহর' : 'City'}
+                </label>
+                <input
+                  type="text"
+                  value={editCity}
+                  onChange={(e) => setEditCity(e.target.value)}
+                  className="w-full min-h-[38px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-xs text-slate-900 dark:text-slate-100"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
+                  {isBn ? 'বায়ো' : 'Bio'}
+                </label>
+                <input
+                  type="text"
+                  value={editBio}
+                  onChange={(e) => setEditBio(e.target.value)}
+                  className="w-full min-h-[38px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-xs text-slate-900 dark:text-slate-100"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
+                  {isBn ? 'ইমেইল / অ্যাডমিন নোট' : 'Email / Account Note'}
+                </label>
+                <input
+                  type="text"
+                  value={editEmailNote}
+                  onChange={(e) => setEditEmailNote(e.target.value)}
+                  placeholder="user@example.com"
+                  className="w-full min-h-[38px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-xs text-slate-900 dark:text-slate-100"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
+                  {isBn ? 'রোল' : 'Role'}
+                </label>
+                <select
+                  value={editRole}
+                  onChange={(e) => setEditRole(e.target.value as UserRole)}
+                  className="w-full min-h-[38px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-xs text-slate-900 dark:text-slate-100"
+                >
+                  <option value="user">User</option>
+                  <option value="moderator">Moderator</option>
+                  <option value="admin">Admin</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
+                  {isBn ? 'মনিটাইজেশন স্ট্যাটাস' : 'Monetization Status'}
+                </label>
+                <select
+                  value={editMonetizationStatus}
+                  onChange={(e) =>
+                    setEditMonetizationStatus(
+                      e.target.value as NonNullable<UserProfile['monetizationStatus']>,
+                    )
+                  }
+                  className="w-full min-h-[38px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-xs text-slate-900 dark:text-slate-100"
+                >
+                  <option value="none">None</option>
+                  <option value="pending">Pending</option>
+                  <option value="approved">Approved (Granted)</option>
+                  <option value="rejected">Rejected / Revoked</option>
+                </select>
+              </div>
+            </div>
+
+            {/* Verified Badge Category & Account Badges */}
+            <div className="space-y-3 pt-2 border-t border-slate-100 dark:border-slate-800">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
+                    {isBn ? 'ভেরিফায়েড ব্যাজের ধরন' : 'Verified Badge Category'}
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <select
+                      value={editBadgeType}
+                      onChange={(e) => {
+                        const next = e.target.value as VerifiedBadgeType;
+                        setEditBadgeType(next);
+                        if (next === 'none' && editVerificationStatus === 'approved') {
+                          setEditVerificationStatus('none');
+                        } else if (next !== 'none') {
+                          setEditVerificationStatus('approved');
+                        }
+                      }}
+                      className="flex-1 min-h-[38px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-xs text-slate-900 dark:text-slate-100"
+                    >
+                      <option value="none">{isBn ? 'কোনো ব্যাজ নেই (Revoke)' : 'None (Revoke)'}</option>
+                      <option value="blue">{isBn ? 'ব্লু ভেরিফায়েড' : 'Blue Verified'}</option>
+                      <option value="creator">{isBn ? 'ক্রিয়েটর ব্যাজ' : 'Creator Badge'}</option>
+                      <option value="short_creator">{isBn ? 'শর্ট ক্রিয়েটর ব্যাজ' : 'Short Creator Badge'}</option>
+                      <option value="gaming">{isBn ? 'গেমিং ব্যাজ' : 'Gaming Badge'}</option>
+                    </select>
+                    {editBadgeType !== 'none' && (
+                      <div
+                        className="w-9 h-9 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 flex items-center justify-center shrink-0"
+                        title={getBadgeTypeLabel(editBadgeType, isBn)}
+                      >
+                        <VerifiedBadge size="md" variant={editBadgeType} />
+                      </div>
+                    )}
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
+                    {isBn ? 'ভেরিফিকেশন স্ট্যাটাস' : 'Verification Status'}
+                  </label>
+                  <select
+                    value={editVerificationStatus}
+                    onChange={(e) =>
+                      setEditVerificationStatus(e.target.value as VerificationStatusType)
+                    }
+                    className="w-full min-h-[38px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-xs text-slate-900 dark:text-slate-100"
+                  >
+                    <option value="none">None</option>
+                    <option value="pending">Pending</option>
+                    <option value="approved">Approved</option>
+                    <option value="rejected">Rejected</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <p className="text-[11px] font-bold text-slate-700 dark:text-slate-300">
+                  {isBn ? 'অতিরিক্ত ব্যাজসমূহ' : 'Additional Account Badges'}
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  <label className="inline-flex items-center gap-1.5 text-xs bg-indigo-50 dark:bg-indigo-950/40 px-3 py-1.5 rounded-xl cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={editIsModerator}
+                      onChange={(e) => setEditIsModerator(e.target.checked)}
+                    />
+                    <span>Moderator Badge</span>
+                  </label>
+                  <label className="inline-flex items-center gap-1.5 text-xs bg-amber-50 dark:bg-amber-950/40 px-3 py-1.5 rounded-xl cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={editIsPopular}
+                      onChange={(e) => setEditIsPopular(e.target.checked)}
+                    />
+                    <span>Popular Person Badge</span>
+                  </label>
+                </div>
+              </div>
+            </div>
+
+            {/* Balance Adjustments */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-slate-100 dark:border-slate-800">
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
+                  {isBn
+                    ? `অ্যাড ওয়ালেট (+/-) · বর্তমান ৳${formatNumber(Number((editUserTarget.adWalletBalance || 0).toFixed(2)))}`
+                    : `Ad Wallet (+/-) · Current ৳${formatNumber(Number((editUserTarget.adWalletBalance || 0).toFixed(2)))}`}
+                </label>
+                <input
+                  type="number"
+                  step="1"
+                  value={editAdWalletDelta}
+                  onChange={(e) => setEditAdWalletDelta(e.target.value)}
+                  placeholder="e.g. 500 or -100"
+                  className="w-full min-h-[38px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-xs font-bold text-slate-900 dark:text-slate-100"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
+                  {isBn
+                    ? `ক্রিয়েটর আয় (+/-) · বর্তমান ৳${formatNumber(Number((editUserTarget.walletBalance || 0).toFixed(2)))}`
+                    : `Earnings Balance (+/-) · Current ৳${formatNumber(Number((editUserTarget.walletBalance || 0).toFixed(2)))}`}
+                </label>
+                <input
+                  type="number"
+                  step="0.01"
+                  value={editEarningsDelta}
+                  onChange={(e) => setEditEarningsDelta(e.target.value)}
+                  placeholder="e.g. 100 or -50"
+                  className="w-full min-h-[38px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-xs font-bold text-slate-900 dark:text-slate-100"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
+                  {isBn ? 'পরিবর্তনের কারণ (অডিট লগে সংরক্ষিত হবে)' : 'Reason for changes (logged to Audit Log)'}
+                </label>
+                <input
+                  type="text"
+                  value={editReason}
+                  onChange={(e) => setEditReason(e.target.value)}
+                  placeholder={isBn ? 'যেমন: বোনাস ক্রেডিট / ম্যানুয়াল আপডেট' : 'e.g., Manual balance credit / account update'}
+                  className="w-full min-h-[38px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-xs text-slate-900 dark:text-slate-100"
+                />
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+              <button
+                type="button"
+                disabled={editSaving}
+                onClick={() => setEditUserTarget(null)}
+                className="min-h-[38px] px-4 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200"
+              >
+                {t('cancel')}
+              </button>
+              <button
+                type="submit"
+                disabled={editSaving}
+                className="min-h-[38px] px-5 rounded-xl bg-blue-600 text-white text-xs font-semibold hover:bg-blue-700 disabled:opacity-50"
+              >
+                {editSaving ? t('submittingLabel') : isBn ? 'পরিবর্তন সেভ করুন' : 'Save Changes'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
       {/* Document / Screenshot Lightbox Modal */}
       {previewDocImage && (
         <div
@@ -3467,11 +4757,18 @@ export function AdminPanel({
             >
               <X className="w-4 h-4" />
             </button>
-            <img
-              src={previewDocImage}
-              alt={isBn ? 'প্রিভিউ' : 'Preview'}
-              className="w-full max-h-[75vh] object-contain rounded-xl"
-            />
+            {previewDocFailed ? (
+              <div className="h-48 flex items-center justify-center text-xs text-slate-500">
+                {isBn ? 'ডকুমেন্ট ছবিটি লোড করা যায়নি।' : 'Could not load document image.'}
+              </div>
+            ) : (
+              <img
+                src={previewDocImage}
+                alt={isBn ? 'প্রিভিউ' : 'Preview'}
+                onError={() => setPreviewDocFailed(true)}
+                className="w-full max-h-[75vh] object-contain rounded-xl"
+              />
+            )}
           </div>
         </div>
       )}

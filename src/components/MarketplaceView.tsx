@@ -319,6 +319,9 @@ export function MarketplaceView({
                         src={safeImg}
                         alt={item.title}
                         referrerPolicy="no-referrer"
+                        onError={(e) => {
+                          e.currentTarget.style.display = 'none';
+                        }}
                         className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                       />
                     ) : (
@@ -404,6 +407,9 @@ export function MarketplaceView({
                       src={detailItem.images[activeImageIdx] || detailItem.images[0]}
                       alt={detailItem.title}
                       referrerPolicy="no-referrer"
+                      onError={(e) => {
+                        e.currentTarget.style.display = 'none';
+                      }}
                       className="w-full h-full object-cover"
                     />
                   </div>
@@ -422,6 +428,9 @@ export function MarketplaceView({
                             src={img}
                             alt={`#${idx + 1}`}
                             referrerPolicy="no-referrer"
+                            onError={(e) => {
+                              e.currentTarget.style.display = 'none';
+                            }}
                             className="w-full h-full object-cover"
                           />
                         </button>
@@ -734,7 +743,15 @@ export function MarketplaceView({
                         key={idx}
                         className="relative aspect-square rounded-xl overflow-hidden border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800"
                       >
-                        <img src={img} alt="" className="w-full h-full object-cover" />
+                        <img
+                          src={img}
+                          alt=""
+                          referrerPolicy="no-referrer"
+                          onError={(e) => {
+                            e.currentTarget.style.display = 'none';
+                          }}
+                          className="w-full h-full object-cover"
+                        />
                         <button
                           type="button"
                           onClick={() =>

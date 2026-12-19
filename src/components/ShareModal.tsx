@@ -145,6 +145,9 @@ export function ShareModal({
                 src={originalPhoto}
                 alt={t('sharedPostOriginal')}
                 referrerPolicy="no-referrer"
+                onError={(e) => {
+                  e.currentTarget.style.display = 'none';
+                }}
                 className="w-full max-h-40 object-cover rounded-lg"
               />
             )}

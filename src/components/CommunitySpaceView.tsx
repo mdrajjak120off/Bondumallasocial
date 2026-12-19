@@ -337,6 +337,9 @@ export function CommunitySpaceView({
             src={safeProfile}
             alt={item.name}
             referrerPolicy="no-referrer"
+            onError={(e) => {
+              e.currentTarget.style.display = 'none';
+            }}
             className="w-full h-full object-cover"
           />
         ) : (
@@ -450,6 +453,10 @@ export function CommunitySpaceView({
               <img
                 src={profileUrl}
                 alt={name}
+                referrerPolicy="no-referrer"
+                onError={(e) => {
+                  e.currentTarget.style.display = 'none';
+                }}
                 className="w-20 h-20 object-cover rounded-2xl border border-slate-200 dark:border-slate-700"
               />
             ) : (
@@ -501,6 +508,10 @@ export function CommunitySpaceView({
               <img
                 src={coverUrl}
                 alt={name}
+                referrerPolicy="no-referrer"
+                onError={(e) => {
+                  e.currentTarget.style.display = 'none';
+                }}
                 className="w-full h-28 object-cover rounded-xl border border-slate-200 dark:border-slate-700"
               />
             ) : (
@@ -583,6 +594,9 @@ export function CommunitySpaceView({
                 src={selectedItem.coverUrl}
                 alt={selectedItem.name}
                 referrerPolicy="no-referrer"
+                onError={(e) => {
+                  e.currentTarget.style.display = 'none';
+                }}
                 className="w-full h-full object-cover"
               />
             )}
@@ -1007,6 +1021,9 @@ export function CommunitySpaceView({
                         src={item.coverUrl}
                         alt={item.name}
                         referrerPolicy="no-referrer"
+                        onError={(e) => {
+                          e.currentTarget.style.display = 'none';
+                        }}
                         className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                       />
                     )}

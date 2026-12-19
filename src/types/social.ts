@@ -137,7 +137,7 @@ export const DEFAULT_USER_SETTINGS: Required<UserSettings> = {
     supervisionDailyLimitMins: 120,
   },
   preferences: {
-    language: 'bn',
+    language: 'en',
     darkMode: 'light',
     hideReactionCounts: false,
     pushNotifications: true,
@@ -187,8 +187,18 @@ export interface UserProfile {
   role?: UserRole;
   isSample: boolean;
   isVerified?: boolean;
+  badgeType?: VerifiedBadgeType;
+  verificationStatus?: VerificationStatusType;
+  isModerator?: boolean;
+  isPopular?: boolean;
+  isOnline?: boolean;
+  lastSeenMs?: number;
+  followersCount?: number;
+  followingCount?: number;
   monetizationStatus?: 'none' | 'pending' | 'approved' | 'rejected';
   walletBalance?: number;
+  adWalletBalance?: number;
+  emailNote?: string;
   isProfileLocked?: boolean;
   work?: string;
   education?: string;
@@ -196,6 +206,50 @@ export interface UserProfile {
   settings?: UserSettings;
   createdAtMs: number;
   updatedAtMs: number;
+}
+
+export interface FollowRelation {
+  id: string;
+  followerId: string;
+  followingId: string;
+  createdAtMs: number;
+}
+
+export interface AdFundRequest {
+  id: string;
+  userId: string;
+  userName: string;
+  userPhoto: string;
+  amount: number;
+  paymentMethod: PaymentMethod;
+  senderNumber: string;
+  transactionId: string;
+  status: 'pending' | 'approved' | 'rejected';
+  adminNote: string;
+  createdAtMs: number;
+  updatedAtMs: number;
+}
+
+export type AuditTargetType =
+  | 'user'
+  | 'monetization'
+  | 'verification'
+  | 'ad_fund'
+  | 'wallet'
+  | 'earnings'
+  | 'config'
+  | 'ad';
+
+export interface AdminAuditLog {
+  id: string;
+  adminId: string;
+  adminName: string;
+  action: string;
+  targetType: AuditTargetType;
+  targetId: string;
+  targetName: string;
+  details: string;
+  createdAtMs: number;
 }
 
 export interface WalletAdjustment {
@@ -367,7 +421,15 @@ export interface MarketplaceItem {
   updatedAtMs: number;
 }
 
-export type PaymentMethod = 'bkash' | 'nagad' | 'rocket' | 'upay' | 'card_bank';
+export type PaymentMethod =
+  | 'bkash'
+  | 'nagad'
+  | 'rocket'
+  | 'upay'
+  | 'card'
+  | 'bank'
+  | 'sslcommerz'
+  | 'card_bank';
 
 export interface PaymentConfig {
   bkashNumber: string;
@@ -401,35 +463,35 @@ export interface AdPackage {
 export const STARTER_AD_PACKAGES: Omit<AdPackage, 'createdAtMs' | 'updatedAtMs'>[] = [
   {
     id: 'starter_boost',
-    name: 'স্টার্টার বুস্ট',
+    name: 'Starter Boost',
     price: 100,
     durationDays: 1,
-    estimatedReach: '২,০০০+ রিচ',
-    features: ['মেইন ফিডে স্পন্সরড কার্ড', 'স্ট্যান্ডার্ড ডিসপ্লে'],
+    estimatedReach: '2,000+ Reach',
+    features: ['Sponsored card in main feed', 'Standard display'],
     isActive: true,
     sortOrder: 1,
   },
   {
     id: 'popular_promotion',
-    name: 'পপুলার প্রোমোশন',
+    name: 'Popular Promotion',
     price: 250,
     durationDays: 3,
-    estimatedReach: '৫,০০০+ রিচ',
-    features: ['মেইন ফিডে স্পন্সরড কার্ড', 'হাইলাইটেড ব্যাজ', 'প্রায়োরিটি ডিসপ্লে'],
+    estimatedReach: '5,000+ Reach',
+    features: ['Sponsored card in main feed', 'Highlighted badge', 'Priority placement'],
     isActive: true,
     sortOrder: 2,
   },
   {
     id: 'mega_campaign',
-    name: 'মেগা ক্যাম্পেইন',
+    name: 'Mega Campaign',
     price: 500,
     durationDays: 7,
-    estimatedReach: '১৫,০০০+ রিচ',
+    estimatedReach: '15,000+ Reach',
     features: [
-      'মেইন ফিডে স্পন্সরড কার্ড',
-      'হাইলাইটেড ব্যাজ',
-      'প্রায়োরিটি ডিসপ্লে',
-      'সর্বোচ্চ রিচ বুস্ট',
+      'Sponsored card in main feed',
+      'Highlighted badge',
+      'Priority placement',
+      'Maximum reach boost',
     ],
     isActive: true,
     sortOrder: 3,
@@ -532,7 +594,9 @@ export interface NotificationItem {
     | 'monetization'
     | 'withdrawal'
     | 'wallet_adjustment'
-    | 'account_status';
+    | 'account_status'
+    | 'follow'
+    | 'ad_fund';
   title: string;
   postId: string;
   read: boolean;
@@ -635,6 +699,9 @@ export interface MonetizationConfig {
   requiredViews: number;
   requiredPosts: number;
   adRevenuePerEvent: number;
+  ratePerViewPost?: number;
+  ratePerViewVideo?: number;
+  ratePerViewShort?: number;
   creatorSharePercent: number;
   minWithdrawalAmount: number;
   updatedAtMs: number;
@@ -645,6 +712,9 @@ export const DEFAULT_MONETIZATION_CONFIG: Omit<MonetizationConfig, 'updatedAtMs'
   requiredViews: 100,
   requiredPosts: 3,
   adRevenuePerEvent: 2,
+  ratePerViewPost: 0.05,
+  ratePerViewVideo: 0.15,
+  ratePerViewShort: 0.1,
   creatorSharePercent: 50,
   minWithdrawalAmount: 100,
 };
@@ -685,6 +755,85 @@ export interface WithdrawalRequest {
   updatedAtMs: number;
 }
 
+export type VerifiedBadgeType = 'none' | 'blue' | 'creator' | 'short_creator' | 'gaming';
+export type ApplyableBadgeType = 'creator' | 'short_creator' | 'gaming';
+export type VerificationStatusType = 'none' | 'pending' | 'approved' | 'rejected';
+
+export interface VerifiedBadgeCategoryMeta {
+  id: ApplyableBadgeType;
+  label: string;
+  labelBn: string;
+  shortLabel: string;
+  description: string;
+  descriptionBn: string;
+  eligibilityHint: string;
+  eligibilityHintBn: string;
+  accentBorder: string;
+  accentBg: string;
+  accentText: string;
+  pillClass: string;
+}
+
+export const VERIFIED_BADGE_CATEGORIES: VerifiedBadgeCategoryMeta[] = [
+  {
+    id: 'creator',
+    label: 'Creator Badge',
+    labelBn: 'ক্রিয়েটর ব্যাজ',
+    shortLabel: 'Creator',
+    description: 'For long-form video creators, vloggers, educators, and filmmakers.',
+    descriptionBn: 'দীর্ঘ ভিডিও নির্মাতা, ভ্লগার, শিক্ষামূলক কনটেন্ট ও ফিল্মমেকারদের জন্য।',
+    eligibilityHint: 'Original long-form videos, active channel/page, and authentic audience.',
+    eligibilityHintBn: 'মৌলিক দীর্ঘ ভিডিও, সক্রিয় চ্যানেল/পেজ এবং প্রকৃত দর্শকসংখ্যা।',
+    accentBorder: 'border-rose-500 ring-2 ring-rose-500/20',
+    accentBg: 'bg-rose-50 dark:bg-rose-950/35',
+    accentText: 'text-rose-700 dark:text-rose-300',
+    pillClass: 'bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800/70',
+  },
+  {
+    id: 'short_creator',
+    label: 'Short Creator Badge',
+    labelBn: 'শর্ট ক্রিয়েটর ব্যাজ',
+    shortLabel: 'Short Creator',
+    description: 'For short-form video, reel, and fast-paced clip creators.',
+    descriptionBn: 'শর্ট ভিডিও, রিলস এবং দ্রুতগতির ক্লিপ নির্মাতাদের জন্য।',
+    eligibilityHint: 'Consistent vertical Shorts/Reels uploads with real views and engagement.',
+    eligibilityHintBn: 'নিয়মিত শর্টস/রিলস আপলোড, প্রকৃত ভিউ এবং এনগেজমেন্ট।',
+    accentBorder: 'border-violet-500 ring-2 ring-violet-500/20',
+    accentBg: 'bg-violet-50 dark:bg-violet-950/35',
+    accentText: 'text-violet-700 dark:text-violet-300',
+    pillClass: 'bg-violet-50 dark:bg-violet-950/50 text-violet-700 dark:text-violet-300 border border-violet-200 dark:border-violet-800/70',
+  },
+  {
+    id: 'gaming',
+    label: 'Gaming Badge',
+    labelBn: 'গেমিং ব্যাজ',
+    shortLabel: 'Gaming',
+    description: 'For gamers, live streamers, esports players, and gaming commentators.',
+    descriptionBn: 'গেমার, লাইভ স্ট্রিমার, ইস্পোর্টস প্লেয়ার এবং গেমিং কনটেন্ট নির্মাতাদের জন্য।',
+    eligibilityHint: 'Active gameplay clips, streams, or tournaments linked to your channel.',
+    eligibilityHintBn: 'সক্রিয় গেমপ্লে ক্লিপ, লাইভ স্ট্রিম বা টুর্নামেন্ট চ্যানেলের প্রমাণ।',
+    accentBorder: 'border-emerald-500 ring-2 ring-emerald-500/20',
+    accentBg: 'bg-emerald-50 dark:bg-emerald-950/35',
+    accentText: 'text-emerald-700 dark:text-emerald-300',
+    pillClass: 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/70',
+  },
+];
+
+export function getBadgeTypeLabel(badgeType?: VerifiedBadgeType | null, isBn = false): string {
+  switch (badgeType) {
+    case 'creator':
+      return isBn ? 'ক্রিয়েটর ব্যাজ' : 'Creator Badge';
+    case 'short_creator':
+      return isBn ? 'শর্ট ক্রিয়েটর ব্যাজ' : 'Short Creator Badge';
+    case 'gaming':
+      return isBn ? 'গেমিং ব্যাজ' : 'Gaming Badge';
+    case 'blue':
+      return isBn ? 'ব্লু ভেরিফাইড' : 'Blue Verified';
+    default:
+      return isBn ? 'কোনো ব্যাজ নেই' : 'None';
+  }
+}
+
 export type VerificationIdentityType = 'nid' | 'passport' | 'driving_license' | 'identity_card';
 
 export interface VerificationRequest {
@@ -695,6 +844,10 @@ export interface VerificationRequest {
   targetType: 'profile' | 'page';
   targetId: string;
   targetName: string;
+  badgeType?: Exclude<VerifiedBadgeType, 'none'>;
+  channelLink?: string;
+  followerProof?: string;
+  reason?: string;
   identityType: VerificationIdentityType;
   fullName: string;
   documentNumber: string;
@@ -745,3 +898,182 @@ export interface Announcement {
   createdAtMs: number;
   updatedAtMs: number;
 }
+
+export type EventVisibility = 'public' | 'private' | 'online';
+export type EventCategory = 'community' | 'gaming' | 'music' | 'business' | 'education' | 'sports' | 'other';
+
+export interface SocialEvent {
+  id: string;
+  creatorId: string;
+  creatorName: string;
+  creatorPhoto: string;
+  title: string;
+  description: string;
+  location: string;
+  meetingLink: string;
+  startDateIso: string;
+  visibility: EventVisibility;
+  category: EventCategory;
+  goingIds: string[];
+  interestedIds: string[];
+  createdAtMs: number;
+  updatedAtMs: number;
+}
+
+export type FundraiserCategory =
+  | 'crisis_response'
+  | 'blood_donation'
+  | 'community_help'
+  | 'education'
+  | 'medical'
+  | 'climate';
+
+export interface FundraiserItem {
+  id: string;
+  creatorId: string;
+  creatorName: string;
+  creatorPhoto: string;
+  title: string;
+  description: string;
+  category: FundraiserCategory;
+  location: string;
+  contactInfo: string;
+  bloodGroup: string;
+  targetAmount: number;
+  raisedAmount: number;
+  supportersCount: number;
+  status: 'active' | 'closed';
+  createdAtMs: number;
+  updatedAtMs: number;
+}
+
+export type FeatureStatus = 'enabled' | 'disabled' | 'hidden' | 'coming_soon';
+
+export type FeatureVisibility = 'all' | 'verified_only' | 'admin_only' | 'specific_country';
+
+export type FeatureCategoryId =
+  | 'main_navigation'
+  | 'post_create'
+  | 'stories'
+  | 'reels'
+  | 'messenger'
+  | 'profile'
+  | 'friends_follow'
+  | 'groups'
+  | 'pages'
+  | 'marketplace'
+  | 'events'
+  | 'video_live'
+  | 'fundraisers'
+  | 'gaming'
+  | 'saved_others'
+  | 'settings_privacy'
+  | 'security_safety'
+  | 'monetization'
+  | 'language_region';
+
+export interface SiteFeature {
+  id: string;
+  name: string;
+  nameBn?: string;
+  description: string;
+  icon: string;
+  category: FeatureCategoryId;
+  status: FeatureStatus;
+  visibility: FeatureVisibility;
+  countryCode?: string;
+  order: number;
+  parentId?: string;
+  routePath?: string;
+  updatedAtMs: number;
+}
+
+export interface SiteGeneralConfig {
+  siteName: string;
+  tagline: string;
+  logoUrl: string;
+  defaultLanguage: 'en' | 'bn';
+  maintenanceMode: boolean;
+  maintenanceMessage: string;
+  registrationEnabled: boolean;
+  minAgeLimit: number;
+  seoTitle: string;
+  seoDescription: string;
+  updatedAtMs: number;
+}
+
+export interface SiteBannerConfig {
+  enabled: boolean;
+  title: string;
+  message: string;
+  type: 'info' | 'warning' | 'success' | 'urgent';
+  ctaLabel?: string;
+  ctaUrl?: string;
+  dismissible: boolean;
+  updatedAtMs: number;
+}
+
+export interface MessengerControlsConfig {
+  voiceCallsEnabled: boolean;
+  videoCallsEnabled: boolean;
+  groupChatsEnabled: boolean;
+  voiceMessagesEnabled: boolean;
+  fileAttachmentsEnabled: boolean;
+  disappearingMessagesEnabled: boolean;
+  vanishModeEnabled: boolean;
+  e2eEncryptionLabel: boolean;
+  messageRequestsEnabled: boolean;
+  pollsEnabled: boolean;
+  locationSharingEnabled: boolean;
+  maxAttachmentMb: number;
+  updatedAtMs: number;
+}
+
+export interface SecurityCenterConfig {
+  blockedIps: string[];
+  bannedWords: string[];
+  maxPostsPerHour: number;
+  maxMessagesPerMinute: number;
+  maxReportsBeforeAutoFlag: number;
+  requireEmailVerification: boolean;
+  autoBlockSuspiciousLinks: boolean;
+  updatedAtMs: number;
+}
+
+export interface StorageMediaConfig {
+  maxImageSizeMb: number;
+  maxVideoSizeMb: number;
+  maxShortDurationSec: number;
+  allowedImageTypes: string[];
+  allowedVideoTypes: string[];
+  compressionEnabled: boolean;
+  updatedAtMs: number;
+}
+
+export interface RolePermissionItem {
+  role: 'admin' | 'moderator' | 'creator' | 'user';
+  canManageFeatures: boolean;
+  canModerateContent: boolean;
+  canManageUsers: boolean;
+  canApproveMonetization: boolean;
+  canSendBroadcasts: boolean;
+  canManageAds: boolean;
+  canViewAnalytics: boolean;
+}
+
+export interface RolePermissionsConfig {
+  roles: RolePermissionItem[];
+  updatedAtMs: number;
+}
+
+export interface BroadcastItem {
+  id: string;
+  title: string;
+  message: string;
+  audience: 'all' | 'verified' | 'creators' | 'admins';
+  channel: 'notification' | 'banner' | 'both';
+  authorId: string;
+  authorName: string;
+  createdAtMs: number;
+}
+

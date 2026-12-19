@@ -64,8 +64,8 @@ const FAQ_ITEMS_BN = [
   {
     id: 'faq-monetization',
     category: 'মনিটাইজেশন',
-    q: '৫০/৫০ রেভিনিউ শেয়ার ও টাকা উত্তোলনের নিয়ম কী?',
-    a: 'অ্যাডমিন নির্ধারিত ফলোয়ার, ভিউ ও পোস্টের লক্ষ্যমাত্রা পূরণ হলে আবেদন করুন। অনুমোদনের পর আপনার কনটেন্টের প্রতিটি বিজ্ঞাপন আয়ের ৫০% সরাসরি ওয়ালেটে যুক্ত হবে এবং বিকাশ, নগদ, রকেট, উপায় বা ব্যাংকে উত্তোলন করতে পারবেন।',
+    q: 'মনিটাইজেশন ও টাকা উত্তোলনের নিয়ম কী?',
+    a: 'অ্যাডমিন নির্ধারিত ফলোয়ার, ভিউ ও পোস্টের লক্ষ্যমাত্রা পূরণ হলে আবেদন করুন। অনুমোদনের পর আপনার কনটেন্টের যোগ্য বিজ্ঞাপন আয় সরাসরি ওয়ালেটে যুক্ত হবে এবং বিকাশ, নগদ, রকেট, উপায় বা ব্যাংকে উত্তোলন করতে পারবেন।',
   },
   {
     id: 'faq-roles',
@@ -97,8 +97,8 @@ const FAQ_ITEMS_EN = [
   {
     id: 'faq-monetization',
     category: 'Monetization',
-    q: 'How do 50/50 revenue sharing and withdrawals work?',
-    a: 'Once you meet the Admin-configured targets for followers, views, and posts, apply from the Creator Dashboard. After approval, 50% of ad revenue is credited to your wallet and can be withdrawn via bKash, Nagad, Rocket, Upay, or Bank.',
+    q: 'How do creator monetization and withdrawals work?',
+    a: 'Once you meet the Admin-configured targets for followers, views, and posts, apply from the Creator Dashboard. After approval, eligible ad earnings are credited to your wallet and can be withdrawn via bKash, Nagad, Rocket, Upay, or Bank.',
   },
   {
     id: 'faq-roles',
@@ -334,6 +334,10 @@ export function HelpSupportView({
                       <img
                         src={ticket.screenshotUrl}
                         alt={t('addScreenshotOptional')}
+                        referrerPolicy="no-referrer"
+                        onError={(e) => {
+                          e.currentTarget.style.display = 'none';
+                        }}
                         className="h-24 rounded-xl border border-slate-200 dark:border-slate-700 object-cover mt-1"
                       />
                     )}
@@ -486,6 +490,10 @@ export function HelpSupportView({
                 <img
                   src={screenshotUrl}
                   alt={t('addScreenshotOptional')}
+                  referrerPolicy="no-referrer"
+                  onError={(e) => {
+                    e.currentTarget.style.display = 'none';
+                  }}
                   className="h-20 rounded-xl border border-slate-200 dark:border-slate-700 object-cover"
                 />
                 <button
@@ -559,7 +567,7 @@ export function HelpSupportView({
             </div>
             <div className="rounded-xl border border-slate-200 dark:border-slate-700 p-4 space-y-1.5">
               <p className="font-bold text-slate-900 dark:text-slate-100">
-                {language === 'bn' ? 'মনিটাইজেশন ও ৫০/৫০ রেভিনিউ নীতি' : 'Monetization & 50/50 Revenue Policy'}
+                {language === 'bn' ? 'মনিটাইজেশন ও রেভিনিউ নীতি' : 'Monetization & Revenue Policy'}
               </p>
               <p className="text-slate-600 dark:text-slate-300">
                 {language === 'bn'

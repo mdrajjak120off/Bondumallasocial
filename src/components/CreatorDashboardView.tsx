@@ -11,6 +11,7 @@ import {
   Compass,
   DollarSign,
   Edit3,
+  ExternalLink,
   Eye,
   FileText,
   Film,
@@ -48,11 +49,13 @@ import {
   AdCampaign,
   AdPackage,
   AdminRevenueEntry,
+  ApplyableBadgeType,
   Community,
   CreatorSettings,
   DEFAULT_MONETIZATION_CONFIG,
   FanEngagementTools,
   Friendship,
+  getBadgeTypeLabel,
   LIMITS,
   LinkedAccounts,
   ModerationRuleSettings,
@@ -67,12 +70,14 @@ import {
   SupportTicket,
   SupportTicketCategory,
   UserProfile,
+  VERIFIED_BADGE_CATEGORIES,
   VerificationIdentityType,
   VerificationRequest,
+  VerifiedBadgeType,
   WithdrawalMethod,
   WithdrawalRequest,
 } from '../types/social';
-import { compressImageToDataUrl } from '../lib/bangla';
+import { compressImageToDataUrl, toSafeHttpUrl } from '../lib/bangla';
 import { useLanguage } from '../lib/i18n';
 import { UserAvatar, VerifiedBadge } from './Avatar';
 
@@ -167,6 +172,10 @@ interface CreatorDashboardViewProps {
     targetType: 'profile' | 'page';
     targetId: string;
     targetName: string;
+    badgeType: ApplyableBadgeType;
+    channelLink: string;
+    followerProof: string;
+    reason: string;
     identityType: VerificationIdentityType;
     fullName: string;
     documentNumber: string;
@@ -212,7 +221,7 @@ export function createDefaultCreatorSettings(
     fanTools: {
       topFanBadgeEnabled: true,
       topFanIds: [],
-      welcomeMessage: 'আমাদের সাথে যুক্ত থাকার জন্য ও কন্টেন্টে সমর্থন দেওয়ার জন্য আন্তরিক ধন্যবাদ!',
+      welcomeMessage: 'Thank you for connecting with us and supporting our content!',
     },
     policyStatus: 'clean',
     policyNote: '',
@@ -225,35 +234,35 @@ const MONETIZATION_STATUS_LABELS: Record<
   MonetizationProgramStatus,
   { label: string; badge: string }
 > = {
-  in_progress: { label: 'অগ্রগতি চলমান', badge: 'bg-slate-100 text-slate-700' },
-  eligible: { label: 'আবেদনযোগ্য', badge: 'bg-emerald-50 text-emerald-700 border border-emerald-200' },
-  pending_review: { label: 'পর্যালোচনাধীন', badge: 'bg-amber-50 text-amber-700 border border-amber-200' },
-  enabled: { label: 'চালু আছে', badge: 'bg-blue-50 text-blue-700 border border-blue-200' },
+  in_progress: { label: 'In Progress', badge: 'bg-slate-100 text-slate-700' },
+  eligible: { label: 'Eligible', badge: 'bg-emerald-50 text-emerald-700 border border-emerald-200' },
+  pending_review: { label: 'Under Review', badge: 'bg-amber-50 text-amber-700 border border-amber-200' },
+  enabled: { label: 'Enabled', badge: 'bg-blue-50 text-blue-700 border border-blue-200' },
 };
 
 const TICKET_CATEGORY_LABELS: Record<SupportTicketCategory, string> = {
-  monetization: 'মনিটাইজেশন সমস্যা',
-  account: 'অ্যাকাউন্ট ও নিরাপত্তা',
-  page: 'পেজ ও অ্যাক্সেস রোল',
-  ads: 'অ্যাডস ও পেমেন্ট',
-  policy: 'রেকমেন্ডেশন ও নীতিমালা',
-  technical: 'টেকনিক্যাল সমস্যা',
-  other: 'অন্যান্য',
+  monetization: 'Monetization Issue',
+  account: 'Account & Security',
+  page: 'Page & Access Roles',
+  ads: 'Ads & Payments',
+  policy: 'Recommendations & Policy',
+  technical: 'Technical Issue',
+  other: 'Other',
 };
 
 const WITHDRAWAL_METHOD_LABELS: Record<WithdrawalMethod, string> = {
-  bkash: 'বিকাশ (bKash)',
-  nagad: 'নগদ (Nagad)',
-  rocket: 'রকেট (Rocket)',
-  upay: 'উপায় (Upay)',
-  bank: 'ব্যাংক অ্যাকাউন্ট',
+  bkash: 'bKash',
+  nagad: 'Nagad',
+  rocket: 'Rocket',
+  upay: 'Upay',
+  bank: 'Bank Account',
 };
 
 const IDENTITY_TYPE_LABELS: Record<VerificationIdentityType, string> = {
-  nid: 'জাতীয় পরিচয়পত্র (NID)',
-  passport: 'পাসপোর্ট (Passport)',
-  driving_license: 'ড্রাইভিং লাইসেন্স',
-  identity_card: 'অফিশিয়াল আইডি কার্ড',
+  nid: 'National ID (NID)',
+  passport: 'Passport',
+  driving_license: 'Driving License',
+  identity_card: 'Official ID Card',
 };
 
 export function CreatorDashboardView({
@@ -314,6 +323,10 @@ export function CreatorDashboardView({
 
   const [verifyTargetType, setVerifyTargetType] = useState<'profile' | 'page'>('profile');
   const [verifyPageId, setVerifyPageId] = useState<string>('');
+  const [verifyBadgeType, setVerifyBadgeType] = useState<ApplyableBadgeType>('creator');
+  const [verifyChannelLink, setVerifyChannelLink] = useState('');
+  const [verifyFollowerProof, setVerifyFollowerProof] = useState('');
+  const [verifyReason, setVerifyReason] = useState('');
   const [verifyIdentityType, setVerifyIdentityType] = useState<VerificationIdentityType>('nid');
   const [verifyFullName, setVerifyFullName] = useState(currentUser.displayName);
   const [verifyDocNumber, setVerifyDocNumber] = useState('');
@@ -845,7 +858,7 @@ export function CreatorDashboardView({
     {
       id: 'monetization',
       title: isBn ? 'মনিটাইজেশন ও আয় (Monetization)' : 'Monetization & Earnings',
-      subtitle: isBn ? '৫০/৫০ রেভিনিউ শেয়ার ও টাকা উত্তোলন' : '50/50 revenue share & payouts',
+      subtitle: isBn ? 'ক্রিয়েটর আয় ও টাকা উত্তোলন' : 'Creator earnings & payouts',
       icon: DollarSign,
       accent: 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-400',
     },
@@ -1718,47 +1731,75 @@ export function CreatorDashboardView({
                 verifyTargetType === 'page' && targetPage
                   ? targetPage.name
                   : currentUser.displayName;
+              const currentBadgeType: VerifiedBadgeType =
+                verifyTargetType === 'page' && targetPage
+                  ? targetPage.isVerified
+                    ? 'blue'
+                    : 'none'
+                  : currentUser.badgeType && currentUser.badgeType !== 'none'
+                    ? currentUser.badgeType
+                    : currentUser.isVerified
+                      ? 'blue'
+                      : 'none';
               const isAlreadyVerified =
                 verifyTargetType === 'page' && targetPage
                   ? Boolean(targetPage.isVerified)
-                  : Boolean(currentUser.isVerified);
+                  : Boolean(currentUser.isVerified || currentBadgeType !== 'none');
               const existingPending = verificationRequests.some(
                 (r) => r.targetId === targetId && r.status === 'pending',
               );
+              const selectedBadgeMeta =
+                VERIFIED_BADGE_CATEGORIES.find((c) => c.id === verifyBadgeType) ||
+                VERIFIED_BADGE_CATEGORIES[0];
 
               return (
                 <div className="space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
-                      <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
-                        <span>{t('verificationHeading')}</span>
-                        <VerifiedBadge size="sm" />
+                      <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+                        <span>{isBn ? 'ভেরিফাইড ব্যাজের জন্য আবেদন' : 'Apply for Verified Badge'}</span>
+                        <span className="inline-flex items-center gap-1">
+                          <VerifiedBadge size="sm" variant="creator" />
+                          <VerifiedBadge size="sm" variant="short_creator" />
+                          <VerifiedBadge size="sm" variant="gaming" />
+                        </span>
                       </h3>
                       <p className="text-xs text-slate-500 dark:text-slate-400">
-                        {t('verificationDesc')}
+                        {isBn
+                          ? 'আপনার কনটেন্ট ক্যাটাগরি অনুযায়ী Creator, Short Creator অথবা Gaming ব্যাজের জন্য আবেদন করুন।'
+                          : 'Choose a category-specific badge (Creator, Short Creator, or Gaming) and submit proof of authenticity.'}
                       </p>
                     </div>
                     {isAlreadyVerified && (
-                      <span className="inline-flex items-center gap-1 text-xs font-bold text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-950/60 px-3 py-1 rounded-xl border border-blue-200 dark:border-blue-800">
-                        <VerifiedBadge size="xs" />
-                        <span>{t('verifiedAccount')}</span>
+                      <span className="inline-flex items-center gap-1.5 text-xs font-bold text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-950/60 px-3 py-1 rounded-xl border border-blue-200 dark:border-blue-800">
+                        <VerifiedBadge size="xs" variant={currentBadgeType} />
+                        <span>{getBadgeTypeLabel(currentBadgeType, isBn)}</span>
                       </span>
                     )}
                   </div>
 
-                  {isAlreadyVerified ? (
-                    <div className="bg-white dark:bg-slate-900 rounded-2xl border border-emerald-200 dark:border-emerald-800 p-5 flex items-center gap-3">
-                      <VerifiedBadge size="md" />
-                      <div>
-                        <p className="text-sm font-bold text-slate-900 dark:text-slate-100">
-                          {t('alreadyVerifiedMsg', { name: targetName })}
-                        </p>
-                        <p className="text-xs text-slate-500 dark:text-slate-400">
-                          {t('alreadyVerifiedSub')}
-                        </p>
+                  {isAlreadyVerified && (
+                    <div className="bg-white dark:bg-slate-900 rounded-2xl border border-emerald-200 dark:border-emerald-800 p-4 flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex items-center gap-3">
+                        <VerifiedBadge size="lg" variant={currentBadgeType} />
+                        <div>
+                          <p className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                            {isBn
+                              ? `${targetName} — ${getBadgeTypeLabel(currentBadgeType, true)} সক্রিয়!`
+                              : `${targetName} — ${getBadgeTypeLabel(currentBadgeType, false)} Active!`}
+                          </p>
+                          <p className="text-xs text-slate-500 dark:text-slate-400">
+                            {t('alreadyVerifiedSub')}
+                          </p>
+                        </div>
                       </div>
+                      <span className="text-[11px] font-bold px-2.5 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300">
+                        {t('approved')} ✓
+                      </span>
                     </div>
-                  ) : (
+                  )}
+
+                  {!isAlreadyVerified && (
                     <form
                       onSubmit={async (e) => {
                         e.preventDefault();
@@ -1768,6 +1809,30 @@ export function CreatorDashboardView({
                             isBn
                               ? 'ভেরিফাই করার জন্য আগে একটি পেজ তৈরি করুন।'
                               : 'Please create a Page first to request Page verification.',
+                          );
+                          return;
+                        }
+                        if (verifyChannelLink.trim() && !toSafeHttpUrl(verifyChannelLink.trim())) {
+                          setVerifyError(
+                            isBn
+                              ? 'একটি সঠিক https:// চ্যানেল বা পেজ লিঙ্ক দিন।'
+                              : 'Enter a valid http(s):// channel or page URL.',
+                          );
+                          return;
+                        }
+                        if (verifyFollowerProof.trim().length < 3) {
+                          setVerifyError(
+                            isBn
+                              ? 'ফলোয়ার সংখ্যা বা সত্যতার প্রমাণ লিখুন।'
+                              : 'Please provide your follower count or proof of authenticity.',
+                          );
+                          return;
+                        }
+                        if (verifyReason.trim().length < 10) {
+                          setVerifyError(
+                            isBn
+                              ? 'আবেদনের সংক্ষিপ্ত কারণ / বায়ো লিখুন (কমপক্ষে ১০ অক্ষর)।'
+                              : 'Write a brief reason/bio for applying (at least 10 characters).',
                           );
                           return;
                         }
@@ -1796,14 +1861,21 @@ export function CreatorDashboardView({
                         setBusyAction(true);
                         try {
                           await onSubmitVerification({
-                            targetType: targetPage ? 'page' : 'profile',
+                            targetType: verifyTargetType === 'page' && targetPage ? 'page' : 'profile',
                             targetId,
                             targetName,
+                            badgeType: verifyBadgeType,
+                            channelLink: verifyChannelLink.trim().slice(0, 600),
+                            followerProof: verifyFollowerProof.trim().slice(0, 400),
+                            reason: verifyReason.trim().slice(0, 600),
                             identityType: verifyIdentityType,
                             fullName: verifyFullName.trim().slice(0, 100),
                             documentNumber: verifyDocNumber.trim().slice(0, 80),
                             documentImageUrl: verifyImageUrl.trim().slice(0, 220000),
                           });
+                          setVerifyChannelLink('');
+                          setVerifyFollowerProof('');
+                          setVerifyReason('');
                           setVerifyDocNumber('');
                           setVerifyImageUrl('');
                         } catch (err) {
@@ -1814,9 +1886,64 @@ export function CreatorDashboardView({
                           setBusyAction(false);
                         }
                       }}
-                      className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-700 p-4 space-y-3"
+                      className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-700 p-4 sm:p-5 space-y-4"
                     >
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      {/* Step 1: Badge Category Radio Cards */}
+                      <div className="space-y-2">
+                        <label className="block text-xs font-bold text-slate-800 dark:text-slate-200">
+                          {isBn ? '১. ব্যাজ ক্যাটাগরি নির্বাচন করুন *' : '1. Select Verified Badge Category *'}
+                        </label>
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                          {VERIFIED_BADGE_CATEGORIES.map((cat) => {
+                            const selected = verifyBadgeType === cat.id;
+                            return (
+                              <button
+                                key={cat.id}
+                                type="button"
+                                onClick={() => setVerifyBadgeType(cat.id)}
+                                role="radio"
+                                aria-checked={selected}
+                                className={`text-left rounded-2xl border p-3.5 transition-all flex flex-col gap-2 ${
+                                  selected
+                                    ? `${cat.accentBorder} ${cat.accentBg}`
+                                    : 'border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/50 hover:border-slate-300 dark:hover:border-slate-600'
+                                }`}
+                              >
+                                <div className="flex items-center justify-between gap-2">
+                                  <VerifiedBadge size="lg" variant={cat.id} />
+                                  <span
+                                    className={`w-4 h-4 rounded-full border-2 flex items-center justify-center shrink-0 ${
+                                      selected
+                                        ? 'border-current bg-current ' + cat.accentText
+                                        : 'border-slate-300 dark:border-slate-600'
+                                    }`}
+                                  >
+                                    {selected && <span className="w-1.5 h-1.5 rounded-full bg-white" />}
+                                  </span>
+                                </div>
+                                <div>
+                                  <p className="text-xs font-bold text-slate-900 dark:text-slate-100">
+                                    {isBn ? cat.labelBn : cat.label}
+                                  </p>
+                                  <p className="text-[11px] text-slate-600 dark:text-slate-400 leading-snug mt-0.5">
+                                    {isBn ? cat.descriptionBn : cat.description}
+                                  </p>
+                                </div>
+                              </button>
+                            );
+                          })}
+                        </div>
+                        <div className={`rounded-xl px-3 py-2 text-[11px] font-medium flex items-start gap-2 ${selectedBadgeMeta.pillClass}`}>
+                          <VerifiedBadge size="xs" variant={selectedBadgeMeta.id} className="mt-0.5" />
+                          <span>
+                            <strong>{isBn ? 'যোগ্যতার নির্দেশিকা:' : 'Eligibility hint:'}</strong>{' '}
+                            {isBn ? selectedBadgeMeta.eligibilityHintBn : selectedBadgeMeta.eligibilityHint}
+                          </span>
+                        </div>
+                      </div>
+
+                      {/* Step 2: Target, Channel Link, Follower Proof & Bio */}
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1 border-t border-slate-100 dark:border-slate-800">
                         <div>
                           <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
                             {isBn ? 'ভেরিফিকেশন মাধ্যম' : 'Verification Target'}
@@ -1856,6 +1983,65 @@ export function CreatorDashboardView({
                           </div>
                         )}
 
+                        <div className={verifyTargetType === 'page' && myPages.length > 0 ? 'sm:col-span-2' : ''}>
+                          <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                            {isBn ? 'চ্যানেল / পেজ লিঙ্ক' : 'Channel / Page Link'}
+                          </label>
+                          <input
+                            type="url"
+                            value={verifyChannelLink}
+                            onChange={(e) => setVerifyChannelLink(e.target.value)}
+                            maxLength={600}
+                            placeholder="https://youtube.com/@yourchannel or https://twitch.tv/..."
+                            className="w-full min-h-[40px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-xs text-slate-900 dark:text-slate-100"
+                          />
+                        </div>
+
+                        <div className="sm:col-span-2">
+                          <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                            {isBn ? 'ফলোয়ার সংখ্যা / সত্যতার প্রমাণ *' : 'Follower Count / Proof of Authenticity *'}
+                          </label>
+                          <input
+                            type="text"
+                            value={verifyFollowerProof}
+                            onChange={(e) => setVerifyFollowerProof(e.target.value)}
+                            maxLength={400}
+                            placeholder={
+                              isBn
+                                ? 'যেমন: ইউটিউবে ১৫,০০০ সাবস্ক্রাইবার, সাপ্তাহিক দীর্ঘ ভিডিও আপলোড'
+                                : 'e.g. 15K followers on YouTube, weekly streams, official press mention'
+                            }
+                            className="w-full min-h-[40px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-xs text-slate-900 dark:text-slate-100"
+                          />
+                        </div>
+
+                        <div className="sm:col-span-2">
+                          <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                            {isBn ? 'আবেদনের কারণ / সংক্ষিপ্ত বায়ো *' : 'Reason / Brief Bio for Applying *'}
+                          </label>
+                          <textarea
+                            rows={2}
+                            value={verifyReason}
+                            onChange={(e) => setVerifyReason(e.target.value)}
+                            maxLength={600}
+                            placeholder={
+                              isBn
+                                ? 'আপনি কী ধরনের কনটেন্ট তৈরি করেন এবং কেন এই ব্যাজটির জন্য যোগ্য তা লিখুন...'
+                                : 'Briefly describe your content, niche, and why you qualify for this badge...'
+                            }
+                            className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs text-slate-900 dark:text-slate-100"
+                          />
+                        </div>
+                      </div>
+
+                      {/* Step 3: Identity Proof */}
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-slate-100 dark:border-slate-800">
+                        <div className="sm:col-span-2">
+                          <p className="text-xs font-bold text-slate-800 dark:text-slate-200">
+                            {isBn ? '৩. পরিচয়পত্র যাচাইকরণ' : '3. Identity Verification Document'}
+                          </p>
+                        </div>
+
                         <div>
                           <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
                             {isBn ? 'পরিচয়পত্রের ধরন' : 'ID Document Type'}
@@ -1871,15 +2057,7 @@ export function CreatorDashboardView({
                               Object.keys(IDENTITY_TYPE_LABELS) as VerificationIdentityType[]
                             ).map((idType) => (
                               <option key={idType} value={idType}>
-                                {isBn
-                                  ? IDENTITY_TYPE_LABELS[idType]
-                                  : idType === 'nid'
-                                    ? 'National ID (NID)'
-                                    : idType === 'passport'
-                                      ? 'Passport'
-                                      : idType === 'driving_license'
-                                        ? 'Driving License'
-                                        : 'Official ID Card'}
+                                {IDENTITY_TYPE_LABELS[idType]}
                               </option>
                             ))}
                           </select>
@@ -1963,6 +2141,10 @@ export function CreatorDashboardView({
                             <img
                               src={verifyImageUrl}
                               alt={isBn ? 'ডকুমেন্ট প্রিভিউ' : 'Document preview'}
+                              referrerPolicy="no-referrer"
+                              onError={(e) => {
+                                e.currentTarget.style.display = 'none';
+                              }}
                               className="h-24 rounded-xl border border-slate-200 dark:border-slate-700 object-cover"
                             />
                             <button
@@ -1981,13 +2163,13 @@ export function CreatorDashboardView({
                         <p className="text-xs font-medium text-rose-600 dark:text-rose-400">{verifyError}</p>
                       )}
 
-                      <div className="flex items-center justify-between gap-2 pt-1">
-                        <span className="text-[11px] text-slate-500 dark:text-slate-400 flex items-center gap-1">
-                          <Clock className="w-3.5 h-3.5" />
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                        <span className="text-[11px] text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
+                          <VerifiedBadge size="xs" variant={verifyBadgeType} />
                           <span>
                             {isBn
-                              ? 'অ্যাডমিন রিভিউয়ের পর ব্লু ব্যাজ যুক্ত হবে।'
-                              : 'Blue badge will be added after admin review.'}
+                              ? `অ্যাডমিন রিভিউয়ের পর ${getBadgeTypeLabel(verifyBadgeType, true)} যুক্ত হবে।`
+                              : `${getBadgeTypeLabel(verifyBadgeType, false)} will be awarded after admin approval.`}
                           </span>
                         </span>
                         <button
@@ -1999,7 +2181,9 @@ export function CreatorDashboardView({
                             ? t('statusInReview')
                             : busyAction
                               ? t('submittingLabel')
-                              : t('submitVerificationBtn')}
+                              : isBn
+                                ? `${getBadgeTypeLabel(verifyBadgeType, true)}-এর আবেদন করুন`
+                                : `Apply for ${getBadgeTypeLabel(verifyBadgeType, false)}`}
                         </button>
                       </div>
                     </form>
@@ -2011,37 +2195,67 @@ export function CreatorDashboardView({
                         {t('yourVerificationsCount', { count: formatNumber(verificationRequests.length) })}
                       </h4>
                       <div className="divide-y divide-slate-100 dark:divide-slate-800">
-                        {verificationRequests.map((req) => (
-                          <div
-                            key={req.id}
-                            className="py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs"
-                          >
-                            <div>
-                              <p className="font-bold text-slate-900 dark:text-slate-100">
-                                {req.targetName} · {isBn ? IDENTITY_TYPE_LABELS[req.identityType] : req.identityType.toUpperCase()}
-                              </p>
-                              <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                                {t('submittedPrefix')} {formatTime(req.createdAtMs)}
-                                {req.adminNote ? ` · ${t('adminNoteLabel')} ${req.adminNote}` : ''}
-                              </p>
-                            </div>
-                            <span
-                              className={`text-[11px] font-bold px-2.5 py-0.5 rounded-lg ${
-                                req.status === 'approved'
-                                  ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
-                                  : req.status === 'rejected'
-                                    ? 'bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300'
-                                    : 'bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300'
-                              }`}
+                        {verificationRequests.map((req) => {
+                          const reqBadge = req.badgeType || 'blue';
+                          const safeLink = req.channelLink ? toSafeHttpUrl(req.channelLink) : '';
+                          return (
+                            <div
+                              key={req.id}
+                              className="py-3 flex flex-wrap items-start justify-between gap-2 text-xs"
                             >
-                              {req.status === 'approved'
-                                ? `${t('approved')} ✓`
-                                : req.status === 'rejected'
-                                  ? t('rejected')
-                                  : t('pending')}
-                            </span>
-                          </div>
-                        ))}
+                              <div className="space-y-1 min-w-0 flex-1">
+                                <p className="font-bold text-slate-900 dark:text-slate-100 flex items-center gap-1.5 flex-wrap">
+                                  <VerifiedBadge size="sm" variant={reqBadge} />
+                                  <span>{getBadgeTypeLabel(reqBadge, isBn)}</span>
+                                  <span className="text-slate-400">·</span>
+                                  <span className="font-semibold text-slate-700 dark:text-slate-300">
+                                    {req.targetName}
+                                  </span>
+                                </p>
+                                {safeLink && (
+                                  <a
+                                    href={safeLink}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="text-[11px] text-blue-600 dark:text-blue-400 hover:underline break-all inline-flex items-center gap-1"
+                                  >
+                                    <ExternalLink className="w-3 h-3 shrink-0" />
+                                    <span>{req.channelLink}</span>
+                                  </a>
+                                )}
+                                {req.followerProof && (
+                                  <p className="text-[11px] text-slate-600 dark:text-slate-300">
+                                    <strong>{isBn ? 'প্রমাণ:' : 'Proof:'}</strong> {req.followerProof}
+                                  </p>
+                                )}
+                                {req.reason && (
+                                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                                    {req.reason}
+                                  </p>
+                                )}
+                                <p className="text-[11px] text-slate-400">
+                                  {t('submittedPrefix')} {formatTime(req.createdAtMs)}
+                                  {req.adminNote ? ` · ${t('adminNoteLabel')} ${req.adminNote}` : ''}
+                                </p>
+                              </div>
+                              <span
+                                className={`text-[11px] font-bold px-2.5 py-0.5 rounded-lg shrink-0 ${
+                                  req.status === 'approved'
+                                    ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
+                                    : req.status === 'rejected'
+                                      ? 'bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300'
+                                      : 'bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300'
+                                }`}
+                              >
+                                {req.status === 'approved'
+                                  ? `${t('approved')} ✓`
+                                  : req.status === 'rejected'
+                                    ? t('rejected')
+                                    : t('pending')}
+                              </span>
+                            </div>
+                          );
+                        })}
                       </div>
                     </div>
                   )}

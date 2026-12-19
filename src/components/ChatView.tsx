@@ -18,7 +18,7 @@ import { db, tsToMs } from '../lib/firebase';
 import { getPairId } from '../lib/bangla';
 import { useLanguage } from '../lib/i18n';
 import { ChatMessage, ChatThread, LIMITS, UserProfile } from '../types/social';
-import { UserAvatar, VerifiedBadge } from './Avatar';
+import { formatPresenceText, isUserActive, UserAvatar, UserBadges } from './Avatar';
 
 interface ChatViewProps {
   currentUser: UserProfile;
@@ -37,7 +37,7 @@ export function ChatView({
   onSelectThread,
   onBack,
 }: ChatViewProps) {
-  const { t, formatTime } = useLanguage();
+  const { t, formatTime, language } = useLanguage();
   const [threads, setThreads] = useState<ChatThread[]>([]);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [fetchedOtherUser, setFetchedOtherUser] = useState<UserProfile | null>(null);
@@ -116,6 +116,11 @@ export function ChatView({
           isBlocked: Boolean(data.isBlocked),
           isSample: Boolean(data.isSample),
           isVerified: Boolean(data.isVerified),
+          isModerator: Boolean(data.isModerator),
+          isPopular: Boolean(data.isPopular),
+          role: (data.role || 'user') as UserProfile['role'],
+          isOnline: Boolean(data.isOnline),
+          lastSeenMs: tsToMs(data.lastSeen),
           settings: (data.settings || undefined) as UserProfile['settings'],
           createdAtMs: tsToMs(data.createdAt),
           updatedAtMs: tsToMs(data.updatedAt),
@@ -305,18 +310,28 @@ export function ChatView({
             >
               <ArrowLeft className="w-5 h-5" />
             </button>
-            <div className="relative">
-              <UserAvatar name={displayName} photoUrl={displayPhoto} size="sm" />
-              {otherUser?.settings?.audience?.showActiveStatus !== false && (
-                <span className="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full bg-emerald-500 ring-2 ring-white dark:ring-slate-900" />
-              )}
-            </div>
+            <UserAvatar
+              name={displayName}
+              photoUrl={displayPhoto}
+              size="sm"
+              online={isUserActive(otherUser)}
+            />
             <div className="min-w-0">
               <p className="text-sm font-bold text-slate-900 dark:text-slate-100 truncate flex items-center gap-1">
                 <span className="truncate">{displayName}</span>
-                {otherUser?.isVerified && <VerifiedBadge size="xs" />}
+                <UserBadges user={otherUser} size="xs" />
               </p>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 flex items-center gap-1">
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
+                <span
+                  className={
+                    isUserActive(otherUser)
+                      ? 'text-emerald-600 dark:text-emerald-400 font-semibold'
+                      : ''
+                  }
+                >
+                  {formatPresenceText(otherUser, language, formatTime)}
+                </span>
+                <span aria-hidden="true">·</span>
                 <Lock className="w-3 h-3 text-blue-600" />
                 <span>{t('chatPrivateSubtitle')}</span>
               </p>
@@ -454,11 +469,16 @@ export function ChatView({
                   className="w-full py-3 first:pt-1 last:pb-1 flex items-center justify-between gap-3 text-left hover:bg-slate-50 dark:hover:bg-slate-800/70 rounded-xl px-2 transition-colors"
                 >
                   <div className="flex items-center gap-3 min-w-0">
-                    <UserAvatar name={name} photoUrl={photo} size="md" />
+                    <UserAvatar
+                      name={name}
+                      photoUrl={photo}
+                      size="md"
+                      online={isUserActive(u)}
+                    />
                     <div className="min-w-0">
                       <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate flex items-center gap-1">
                         <span className="truncate">{name}</span>
-                        {u?.isVerified && <VerifiedBadge size="xs" />}
+                        <UserBadges user={u} size="xs" />
                       </p>
                       <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
                         {lastPrefix}
@@ -487,13 +507,24 @@ export function ChatView({
               className="w-full py-2.5 flex items-center justify-between gap-3 text-left hover:bg-slate-50 dark:hover:bg-slate-800/70 rounded-xl px-2 transition-colors"
             >
               <div className="flex items-center gap-3 min-w-0">
-                <UserAvatar name={person.displayName} photoUrl={person.photoUrl} size="sm" />
+                <UserAvatar
+                  name={person.displayName}
+                  photoUrl={person.photoUrl}
+                  size="sm"
+                  online={isUserActive(person)}
+                />
                 <div className="min-w-0">
                   <p className="text-sm font-semibold text-slate-800 dark:text-slate-100 truncate flex items-center gap-1">
                     <span className="truncate">{person.displayName}</span>
-                    {person.isVerified && <VerifiedBadge size="xs" />}
+                    <UserBadges user={person} size="xs" />
                   </p>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 truncate">{person.city || t('memberLabel')}</p>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                    {isUserActive(person)
+                      ? language === 'bn'
+                        ? 'এখন সক্রিয়'
+                        : 'Active now'
+                      : formatPresenceText(person, language, formatTime)}
+                  </p>
                 </div>
               </div>
               <span className="text-xs font-semibold text-blue-600 dark:text-blue-400 shrink-0">{t('chatNowBtn')}</span>

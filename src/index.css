@@ -12,7 +12,7 @@
   }
 
   body {
-    @apply bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100 transition-colors duration-200;
+    @apply bg-[#f0f2f5] text-slate-900 dark:bg-[#07111f] dark:text-slate-100 transition-colors duration-200;
   }
 
   h1, h2, h3, .font-display {
@@ -26,4 +26,35 @@
 
 .pb-safe {
   padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+/* Subtle custom scrollbars for dark-navy sidebars and horizontal rails */
+.bm-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.bm-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.bm-scroll::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.35);
+  border-radius: 9999px;
+}
+
+.dark .bm-scroll::-webkit-scrollbar-thumb {
+  background: rgba(71, 85, 105, 0.55);
+}
+
+.bm-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(100, 116, 139, 0.65);
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
 }

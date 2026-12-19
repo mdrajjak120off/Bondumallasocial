@@ -3,7 +3,7 @@ import { Check, MessageCircle, UserCheck, UserMinus, UserPlus, X } from 'lucide-
 import { Friendship, UserProfile } from '../types/social';
 import { getPairId } from '../lib/bangla';
 import { useLanguage } from '../lib/i18n';
-import { UserAvatar } from './Avatar';
+import { FollowButton, isUserActive, UserAvatar, UserBadges } from './Avatar';
 
 interface FriendsViewProps {
   currentUser: UserProfile;
@@ -15,6 +15,8 @@ interface FriendsViewProps {
   onSendRequest: (targetUser: UserProfile) => Promise<void>;
   onAcceptRequest: (friendship: Friendship) => Promise<void>;
   onRemoveFriendship: (friendship: Friendship) => Promise<void>;
+  followingIds?: Set<string>;
+  onToggleFollow?: (targetUser: UserProfile) => Promise<void>;
 }
 
 export function FriendsView({
@@ -27,6 +29,8 @@ export function FriendsView({
   onSendRequest,
   onAcceptRequest,
   onRemoveFriendship,
+  followingIds,
+  onToggleFollow,
 }: FriendsViewProps) {
   const { t, formatNumber } = useLanguage();
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -63,6 +67,7 @@ export function FriendsView({
         displayName: name,
         photoUrl: photo,
         city: userObj?.city || '',
+        userObj,
       };
     })
     .filter((item) => item.uid && !blockedIds.has(item.uid));
@@ -227,10 +232,16 @@ export function FriendsView({
                     onClick={() => onOpenProfile(friend.uid)}
                     className="flex items-center gap-3 min-w-0 text-left"
                   >
-                    <UserAvatar name={friend.displayName} photoUrl={friend.photoUrl} size="md" />
+                    <UserAvatar
+                      name={friend.displayName}
+                      photoUrl={friend.photoUrl}
+                      size="md"
+                      online={isUserActive(friend.userObj)}
+                    />
                     <div className="min-w-0">
-                      <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
-                        {friend.displayName}
+                      <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate flex items-center gap-1">
+                        <span className="truncate">{friend.displayName}</span>
+                        <UserBadges user={friend.userObj} size="xs" />
                       </p>
                       {friend.city && (
                         <p className="text-xs text-slate-500 dark:text-slate-400 truncate">{friend.city}</p>
@@ -286,10 +297,16 @@ export function FriendsView({
                       onClick={() => onOpenProfile(person.uid)}
                       className="flex items-center gap-3 min-w-0 text-left"
                     >
-                      <UserAvatar name={person.displayName} photoUrl={person.photoUrl} size="md" />
+                      <UserAvatar
+                        name={person.displayName}
+                        photoUrl={person.photoUrl}
+                        size="md"
+                        online={isUserActive(person)}
+                      />
                       <div className="min-w-0">
-                        <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
-                          {person.displayName}
+                        <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate flex items-center gap-1">
+                          <span className="truncate">{person.displayName}</span>
+                          <UserBadges user={person} size="xs" />
                         </p>
                         <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
                           {person.city ? `${person.city} · ` : ''}
@@ -298,12 +315,19 @@ export function FriendsView({
                       </div>
                     </button>
 
-                    <div className="flex items-center gap-2 shrink-0">
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {onToggleFollow && (
+                        <FollowButton
+                          isFollowing={Boolean(followingIds?.has(person.uid))}
+                          compact
+                          onToggle={() => onToggleFollow(person)}
+                        />
+                      )}
                       <button
                         type="button"
                         disabled={busyId === pairId || currentUser.isBlocked}
                         onClick={() => wrapAction(pairId, () => onSendRequest(person))}
-                        className="min-h-[40px] px-3.5 rounded-xl bg-blue-600 text-white text-xs font-semibold hover:bg-blue-700 flex items-center gap-1.5 disabled:opacity-50 whitespace-nowrap"
+                        className="min-h-[34px] px-3 rounded-xl bg-blue-600 text-white text-xs font-semibold hover:bg-blue-700 flex items-center gap-1.5 disabled:opacity-50 whitespace-nowrap"
                       >
                         <UserPlus className="w-3.5 h-3.5" />
                         <span>{t('addFriendShort')}</span>

@@ -4,7 +4,7 @@ import { ArrowLeft, MessageCircle, Search, X } from 'lucide-react';
 import { db, tsToMs } from '../lib/firebase';
 import { useLanguage } from '../lib/i18n';
 import { CommentItem, Post, ReactionType, UserProfile } from '../types/social';
-import { UserAvatar, VerifiedBadge } from './Avatar';
+import { FollowButton, isUserActive, UserAvatar, UserBadges } from './Avatar';
 import { PostCard } from './PostCard';
 
 interface SearchViewProps {
@@ -40,6 +40,8 @@ interface SearchViewProps {
   onOpenLikesList?: (post: Post) => void;
   onViewPost?: (post: Post) => void;
   onOpenCommunity?: (communityId: string, communityType?: 'page' | 'group') => void;
+  followingIds?: Set<string>;
+  onToggleFollow?: (targetUser: UserProfile) => Promise<void>;
 }
 
 function normalizeText(value: string): string {
@@ -73,6 +75,8 @@ export function SearchView({
   onOpenLikesList,
   onViewPost,
   onOpenCommunity,
+  followingIds,
+  onToggleFollow,
 }: SearchViewProps) {
   const { t, formatNumber } = useLanguage();
   const [queryText, setQueryText] = useState(initialQuery);
@@ -121,8 +125,16 @@ export function SearchView({
               isBlocked: Boolean(data.isBlocked),
               isSample: Boolean(data.isSample),
               isVerified: Boolean(data.isVerified),
+              isModerator: Boolean(data.isModerator),
+              isPopular: Boolean(data.isPopular),
+              role: (data.role || 'user') as UserProfile['role'],
+              isOnline: Boolean(data.isOnline),
+              lastSeenMs: tsToMs(data.lastSeen),
+              followersCount: Number(data.followersCount || 0),
+              followingCount: Number(data.followingCount || 0),
               monetizationStatus: (data.monetizationStatus || 'none') as UserProfile['monetizationStatus'],
               isProfileLocked: Boolean(data.isProfileLocked),
+              settings: (data.settings || undefined) as UserProfile['settings'],
               createdAtMs: tsToMs(data.createdAt),
               updatedAtMs: tsToMs(data.updatedAt),
             };
@@ -305,11 +317,16 @@ export function SearchView({
                   onClick={() => onOpenProfile(u.uid)}
                   className="flex items-center gap-3 min-w-0 flex-1 text-left hover:bg-slate-50 dark:hover:bg-slate-800/70 rounded-xl p-1.5 transition-colors"
                 >
-                  <UserAvatar name={u.displayName} photoUrl={u.photoUrl} size="md" />
+                  <UserAvatar
+                    name={u.displayName}
+                    photoUrl={u.photoUrl}
+                    size="md"
+                    online={isUserActive(u)}
+                  />
                   <div className="min-w-0 flex-1">
                     <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate flex items-center gap-1">
                       <span className="truncate">{u.displayName}</span>
-                      {u.isVerified && <VerifiedBadge size="xs" />}
+                      <UserBadges user={u} size="xs" />
                     </p>
                     <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
                       {u.city ? `${u.city} · ` : ''}
@@ -319,14 +336,23 @@ export function SearchView({
                 </button>
 
                 {u.uid !== currentUser.uid && (
-                  <button
-                    type="button"
-                    onClick={() => onOpenChat(u.uid)}
-                    className="min-h-[38px] px-3 rounded-xl bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 text-xs font-semibold hover:bg-blue-100 flex items-center gap-1.5 shrink-0"
-                  >
-                    <MessageCircle className="w-3.5 h-3.5" />
-                    <span>{t('messageBtn')}</span>
-                  </button>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {onToggleFollow && (
+                      <FollowButton
+                        isFollowing={Boolean(followingIds?.has(u.uid))}
+                        compact
+                        onToggle={() => onToggleFollow(u)}
+                      />
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => onOpenChat(u.uid)}
+                      className="min-h-[34px] px-3 rounded-xl bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 text-xs font-semibold hover:bg-blue-100 flex items-center gap-1.5 shrink-0"
+                    >
+                      <MessageCircle className="w-3.5 h-3.5" />
+                      <span>{t('messageBtn')}</span>
+                    </button>
+                  </div>
                 )}
               </div>
             ))}
@@ -372,6 +398,8 @@ export function SearchView({
               onOpenLikesList={onOpenLikesList}
               onViewPost={onViewPost}
               onOpenCommunity={onOpenCommunity}
+              isFollowingAuthor={Boolean(followingIds?.has(post.authorId))}
+              onToggleFollow={onToggleFollow}
             />
           ))
         )}
