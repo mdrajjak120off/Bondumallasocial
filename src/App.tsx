@@ -79,7 +79,7 @@ import {
   makeSafeId,
   resolveProfileByParam,
 } from './lib/bangla';
-import { LanguageProvider, useLanguage } from './lib/i18n';
+import { hasExplicitLanguageChoice, LanguageProvider, useLanguage } from './lib/i18n';
 import { useFeatureFlags } from './hooks/useFeatureFlags';
 import {
   CascadeDeleteOptions,
@@ -97,6 +97,7 @@ import {
   AuditTargetType,
   CommentItem,
   Community,
+  CopyrightStrike,
   CreatorSettings,
   DEFAULT_MONETIZATION_CONFIG,
   DEFAULT_USER_SETTINGS,
@@ -117,6 +118,7 @@ import {
   PaymentMethod,
   PolicyStatus,
   Post,
+  PrivacyGlobalDefaults,
   ReactionType,
   ReportItem,
   ShortComment,
@@ -170,6 +172,7 @@ import { MenuView } from './components/MenuView';
 import { SettingsPrivacyView } from './components/SettingsPrivacyView';
 import { HelpSupportView } from './components/HelpSupportView';
 import { ReportModal } from './components/ReportModal';
+import { CopyrightModal, CopyrightTarget } from './components/CopyrightModal';
 import { ShareModal } from './components/ShareModal';
 import { StoriesStrip } from './components/StoriesStrip';
 import { SavedPostsView } from './components/SavedPostsView';
@@ -240,6 +243,7 @@ function mapUserDoc(uid: string, data: Record<string, unknown>): UserProfile {
     lastSeenMs: tsToMs(data.lastSeen),
     followersCount: Number(data.followersCount || 0),
     followingCount: Number(data.followingCount || 0),
+    copyrightStrikesCount: Number(data.copyrightStrikesCount || 0),
     monetizationStatus: (data.monetizationStatus === 'pending' ||
     data.monetizationStatus === 'approved' ||
     data.monetizationStatus === 'rejected'
@@ -286,6 +290,10 @@ function mapPostDoc(id: string, data: Record<string, unknown>): Post {
     linkType: (data.linkType || '') as Post['linkType'],
     isBranded: Boolean(data.isBranded),
     brandPartnerName: String(data.brandPartnerName || ''),
+    commentAudience:
+      data.commentAudience === 'friends' || data.commentAudience === 'mentioned'
+        ? data.commentAudience
+        : 'public',
     isSample: Boolean(data.isSample),
     createdAtMs: tsToMs(data.createdAt),
     updatedAtMs: tsToMs(data.updatedAt),
@@ -352,6 +360,11 @@ interface ProfileRouteProps {
   onOpenSettings: () => void;
   followingIds?: Set<string>;
   onToggleFollow?: (target: UserProfile) => Promise<void>;
+  onReportCopyright?: (payload: CopyrightTarget) => void;
+  onUpdateCommentAudience?: (
+    post: Post,
+    audience: 'public' | 'friends' | 'mentioned',
+  ) => Promise<void>;
 }
 
 function ProfileRoute({
@@ -399,6 +412,8 @@ function ProfileRoute({
   onOpenCommunity,
   onOpenCreatorDashboard,
   onOpenSettings,
+  onReportCopyright,
+  onUpdateCommentAudience,
 }: ProfileRouteProps) {
   const { language } = useLanguage();
   const isBn = language === 'bn';
@@ -486,6 +501,17 @@ function ProfileRoute({
 
   const pairId = getPairId(currentUser.uid, targetProfile.uid);
   const rel = friendships.find((f) => f.id === pairId);
+  const profileFriends = friendships
+    .filter(
+      (f) =>
+        f.status === 'accepted' &&
+        (f.requesterId === targetProfile.uid || f.recipientId === targetProfile.uid),
+    )
+    .map((f) => {
+      const otherId = f.requesterId === targetProfile.uid ? f.recipientId : f.requesterId;
+      return usersMap[otherId];
+    })
+    .filter((u): u is UserProfile => Boolean(u));
 
   return (
     <ProfileView
@@ -539,6 +565,15 @@ function ProfileRoute({
       isFollowing={Boolean(followingIds?.has(targetProfile.uid))}
       followingIds={followingIds}
       onToggleFollow={onToggleFollow}
+      profileFriends={profileFriends}
+      profileFollowers={users.filter((u) => u.uid !== targetProfile.uid).slice(0, Number(targetProfile.followersCount || 0))}
+      profileFollowing={
+        targetProfile.uid === currentUser.uid && followingIds
+          ? users.filter((u) => followingIds.has(u.uid))
+          : users.filter((u) => u.uid !== targetProfile.uid).slice(0, Number(targetProfile.followingCount || 0))
+      }
+      onReportCopyright={onReportCopyright}
+      onUpdateCommentAudience={onUpdateCommentAudience}
     />
   );
 }
@@ -957,6 +992,18 @@ function BondhumelaApp() {
   const [blockedUsers, setBlockedUsers] = useState<UserBlock[]>([]);
   const [reports, setReports] = useState<ReportItem[]>([]);
   const [myReports, setMyReports] = useState<ReportItem[]>([]);
+  const [copyrightTarget, setCopyrightTarget] = useState<CopyrightTarget | null>(null);
+  const [copyrightStrikes, setCopyrightStrikes] = useState<CopyrightStrike[]>([]);
+  const [privacyDefaults, setPrivacyDefaults] = useState<PrivacyGlobalDefaults>({
+    followersVisibility: 'public',
+    followingVisibility: 'public',
+    friendsVisibility: 'public',
+    whoCanFollow: 'public',
+    publicPostComments: 'public',
+    publicPostNotifications: 'public',
+    publicProfileInfo: 'public',
+    updatedAtMs: 0,
+  });
 
   const [pages, setPages] = useState<Community[]>([]);
   const [pagesLoading, setPagesLoading] = useState(true);
@@ -2460,6 +2507,109 @@ function BondhumelaApp() {
     return unsub;
   }, [verifiedUid, isAdmin]);
 
+  // Copyright Strikes & Privacy Defaults listeners (strictly bounded)
+  useEffect(() => {
+    if (!verifiedUid) {
+      setCopyrightStrikes([]);
+      return;
+    }
+    const mapStrike = (id: string, d: Record<string, unknown>): CopyrightStrike => ({
+      id,
+      reporterId: String(d.reporterId || ''),
+      reporterName: String(d.reporterName || ''),
+      reporterEmail: String(d.reporterEmail || ''),
+      accusedUserId: String(d.accusedUserId || ''),
+      accusedUserName: String(d.accusedUserName || ''),
+      targetType: (d.targetType === 'short' || d.targetType === 'image'
+        ? d.targetType
+        : 'post') as CopyrightStrike['targetType'],
+      targetId: String(d.targetId || ''),
+      targetPreview: String(d.targetPreview || ''),
+      targetMediaUrl: String(d.targetMediaUrl || ''),
+      originalProofUrl: String(d.originalProofUrl || ''),
+      reason: String(d.reason || ''),
+      ownershipDeclaration: Boolean(d.ownershipDeclaration),
+      status: (d.status || 'pending') as CopyrightStrike['status'],
+      appealMessage: String(d.appealMessage || ''),
+      adminNote: String(d.adminNote || ''),
+      createdAtMs: tsToMs(d.createdAt),
+      updatedAtMs: tsToMs(d.updatedAt),
+    });
+
+    if (isAdmin) {
+      const q = query(collection(db, 'copyrightStrikes'), limit(100));
+      return onSnapshot(
+        q,
+        (snap) => {
+          const list = snap.docs
+            .map((docSnap) => mapStrike(docSnap.id, docSnap.data()))
+            .sort((a, b) => b.createdAtMs - a.createdAtMs);
+          setCopyrightStrikes(list);
+        },
+        () => {
+          // non-blocking copyright listener
+        },
+      );
+    }
+
+    const repMap = new Map<string, CopyrightStrike>();
+    const accMap = new Map<string, CopyrightStrike>();
+    const publish = () => {
+      const merged = new Map<string, CopyrightStrike>([...repMap, ...accMap]);
+      setCopyrightStrikes(
+        Array.from(merged.values()).sort((a, b) => b.createdAtMs - a.createdAtMs),
+      );
+    };
+    const u1 = onSnapshot(
+      query(collection(db, 'copyrightStrikes'), where('reporterId', '==', verifiedUid), limit(50)),
+      (snap) => {
+        repMap.clear();
+        snap.docs.forEach((docSnap) => repMap.set(docSnap.id, mapStrike(docSnap.id, docSnap.data())));
+        publish();
+      },
+      () => {},
+    );
+    const u2 = onSnapshot(
+      query(
+        collection(db, 'copyrightStrikes'),
+        where('accusedUserId', '==', verifiedUid),
+        limit(50),
+      ),
+      (snap) => {
+        accMap.clear();
+        snap.docs.forEach((docSnap) => accMap.set(docSnap.id, mapStrike(docSnap.id, docSnap.data())));
+        publish();
+      },
+      () => {},
+    );
+    return () => {
+      u1();
+      u2();
+    };
+  }, [verifiedUid, isAdmin]);
+
+  useEffect(() => {
+    if (!verifiedUid) return;
+    return onSnapshot(
+      doc(db, 'siteConfig', 'privacyDefaults'),
+      (snap) => {
+        if (!snap.exists()) return;
+        const d = snap.data();
+        setPrivacyDefaults({
+          followersVisibility: (d.followersVisibility || 'public') as PrivacyGlobalDefaults['followersVisibility'],
+          followingVisibility: (d.followingVisibility || 'public') as PrivacyGlobalDefaults['followingVisibility'],
+          friendsVisibility: (d.friendsVisibility || 'public') as PrivacyGlobalDefaults['friendsVisibility'],
+          whoCanFollow: (d.whoCanFollow === 'friends' ? 'friends' : 'public'),
+          publicPostComments: (d.publicPostComments || 'public') as PrivacyGlobalDefaults['publicPostComments'],
+          publicPostNotifications: (d.publicPostNotifications === 'friends' ? 'friends' : 'public'),
+          publicProfileInfo: (d.publicProfileInfo || 'public') as PrivacyGlobalDefaults['publicProfileInfo'],
+          updatedAtMs: tsToMs(d.updatedAt),
+        });
+      },
+      () => {},
+    );
+  }, [verifiedUid]);
+
   // Sync Dark Mode with user preference & OS media query
   const effectiveDarkPref = currentUser?.settings?.preferences?.darkMode || localDarkPref;
   const [systemPrefersDark, setSystemPrefersDark] = useState<boolean>(() =>
@@ -2480,12 +2630,12 @@ function BondhumelaApp() {
     document.documentElement.classList.toggle('dark', isDarkActive);
   }, [isDarkActive]);
 
-  // Sync user saved language preference once loaded
+  // Sync user saved language preference once loaded (never force stale 'bn' over default English unless chosen explicitly)
   const savedLang = currentUser?.settings?.preferences?.language;
   useEffect(() => {
-    if (savedLang) {
-      setLanguage(savedLang);
-    }
+    if (!savedLang) return;
+    if (savedLang === 'bn' && !hasExplicitLanguageChoice()) return;
+    setLanguage(savedLang, { explicit: false });
   }, [savedLang]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Track daily active session minutes for Your Time on Bondhumela
@@ -4291,17 +4441,174 @@ function BondhumelaApp() {
     page: Community,
     admins: string[],
     editors: string[],
+    moderators?: string[],
   ) => {
-    if (!currentUser || page.creatorId !== currentUser.uid) return;
+    if (!currentUser || (page.creatorId !== currentUser.uid && !isAdmin)) return;
     try {
       await updateDoc(doc(db, 'pages', page.id), {
         admins: Array.from(new Set(admins)).slice(0, 20),
         editors: Array.from(new Set(editors)).slice(0, 30),
+        moderators: Array.from(new Set(moderators ?? (page.moderators || []))).slice(0, 30),
         updatedAt: serverTimestamp(),
       });
       showToast(isBn ? 'পেজের অ্যাক্সেস ও রোল আপডেট করা হয়েছে।' : 'Page access & roles updated.');
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, `pages/${page.id}`);
+    }
+  };
+
+  const handleTransferPageOwnership = async (page: Community, newOwner: UserProfile) => {
+    if (!currentUser || (page.creatorId !== currentUser.uid && !isAdmin)) return;
+    try {
+      await updateDoc(doc(db, 'pages', page.id), {
+        creatorId: newOwner.uid,
+        creatorName: newOwner.displayName.slice(0, LIMITS.DISPLAY_NAME_MAX),
+        updatedAt: serverTimestamp(),
+      });
+      showToast(
+        isBn
+          ? `পেজের মালিকানা ${newOwner.displayName}-কে স্থানান্তর করা হয়েছে।`
+          : `Page ownership transferred to ${newOwner.displayName}.`,
+      );
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `pages/${page.id}`);
+    }
+  };
+
+  const handleUpdatePostCommentAudience = async (
+    post: Post,
+    audience: 'public' | 'friends' | 'mentioned',
+  ) => {
+    if (!currentUser || (post.authorId !== currentUser.uid && !isAdmin)) return;
+    try {
+      await updateDoc(doc(db, 'posts', post.id), {
+        commentAudience: audience,
+        updatedAt: serverTimestamp(),
+      });
+      showToast(isBn ? 'কমেন্ট প্রাইভেসি আপডেট হয়েছে।' : 'Post comment audience updated.');
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `posts/${post.id}`);
+    }
+  };
+
+  const handleSubmitCopyrightClaim = async (payload: {
+    target: CopyrightTarget;
+    originalProofUrl: string;
+    reason: string;
+    ownershipDeclaration: boolean;
+  }) => {
+    if (!currentUser || currentUser.isBlocked) return;
+    const strikeId = makeSafeId('cpr');
+    await setDoc(doc(db, 'copyrightStrikes', strikeId), {
+      reporterId: currentUser.uid,
+      reporterName: currentUser.displayName.slice(0, LIMITS.DISPLAY_NAME_MAX),
+      reporterEmail: (userPrivateInfo?.email || firebaseUser?.email || '').slice(0, 120),
+      accusedUserId: payload.target.accusedUserId,
+      accusedUserName: payload.target.accusedUserName.slice(0, LIMITS.DISPLAY_NAME_MAX),
+      targetType: payload.target.targetType,
+      targetId: payload.target.targetId,
+      targetPreview: (payload.target.targetPreview || '').slice(0, 240),
+      targetMediaUrl: (payload.target.targetMediaUrl || '').slice(0, 500),
+      originalProofUrl: payload.originalProofUrl.slice(0, 500),
+      reason: payload.reason.slice(0, 600),
+      ownershipDeclaration: true,
+      status: 'pending',
+      appealMessage: '',
+      adminNote: '',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    showToast(
+      isBn
+        ? 'কপিরাইট অভিযোগ সফলভাবে জমা হয়েছে।'
+        : 'Copyright infringement claim submitted for review.',
+    );
+  };
+
+  const handleAppealCopyrightStrike = async (
+    strike: CopyrightStrike,
+    appealMessage: string,
+  ) => {
+    if (!currentUser || strike.accusedUserId !== currentUser.uid) return;
+    try {
+      await updateDoc(doc(db, 'copyrightStrikes', strike.id), {
+        status: 'appealed',
+        appealMessage: appealMessage.slice(0, 600),
+        updatedAt: serverTimestamp(),
+      });
+      showToast(isBn ? 'আপনার আপিল জমা হয়েছে।' : 'Your copyright appeal has been submitted.');
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `copyrightStrikes/${strike.id}`);
+    }
+  };
+
+  const handleAdminCopyrightAction = async (
+    strike: CopyrightStrike,
+    action: 'issue_strike' | 'remove_content' | 'dismiss' | 'resolve_appeal' | 'suspend_user',
+    adminNote: string,
+  ) => {
+    if (!isAdmin) return;
+    try {
+      if (action === 'issue_strike') {
+        await updateDoc(doc(db, 'copyrightStrikes', strike.id), {
+          status: 'strike_issued',
+          adminNote: adminNote.slice(0, 500),
+          updatedAt: serverTimestamp(),
+        });
+        await updateDoc(doc(db, 'users', strike.accusedUserId), {
+          copyrightStrikesCount: increment(1),
+          updatedAt: serverTimestamp(),
+        });
+      } else if (action === 'remove_content') {
+        const colName = strike.targetType === 'short' ? 'shorts' : 'posts';
+        await deleteDoc(doc(db, colName, strike.targetId)).catch(() => {});
+        await updateDoc(doc(db, 'copyrightStrikes', strike.id), {
+          status: 'content_removed',
+          adminNote: adminNote.slice(0, 500),
+          updatedAt: serverTimestamp(),
+        });
+      } else if (action === 'dismiss') {
+        await updateDoc(doc(db, 'copyrightStrikes', strike.id), {
+          status: 'dismissed',
+          adminNote: adminNote.slice(0, 500),
+          updatedAt: serverTimestamp(),
+        });
+      } else if (action === 'resolve_appeal') {
+        await updateDoc(doc(db, 'copyrightStrikes', strike.id), {
+          status: 'appeal_resolved',
+          adminNote: adminNote.slice(0, 500),
+          updatedAt: serverTimestamp(),
+        });
+      } else if (action === 'suspend_user') {
+        await updateDoc(doc(db, 'users', strike.accusedUserId), {
+          isBlocked: true,
+          status: 'suspended',
+          suspendReason: adminNote.slice(0, 200) || 'Repeated copyright infringement',
+          updatedAt: serverTimestamp(),
+        });
+      }
+      showToast(isBn ? 'কপিরাইট অ্যাকশন সম্পন্ন হয়েছে।' : 'Copyright action completed.');
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `copyrightStrikes/${strike.id}`);
+    }
+  };
+
+  const handleSavePrivacyDefaults = async (next: PrivacyGlobalDefaults) => {
+    if (!isAdmin) return;
+    try {
+      await setDoc(doc(db, 'siteConfig', 'privacyDefaults'), {
+        followersVisibility: next.followersVisibility,
+        followingVisibility: next.followingVisibility,
+        friendsVisibility: next.friendsVisibility,
+        whoCanFollow: next.whoCanFollow,
+        publicPostComments: next.publicPostComments,
+        publicPostNotifications: next.publicPostNotifications,
+        publicProfileInfo: next.publicProfileInfo,
+        updatedAt: serverTimestamp(),
+      });
+      showToast(isBn ? 'গ্লোবাল প্রাইভেসি ডিফল্ট সেভ হয়েছে।' : 'Global privacy defaults saved.');
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, 'siteConfig/privacyDefaults');
     }
   };
 
@@ -5588,6 +5895,14 @@ function BondhumelaApp() {
           onToggleSave={handleToggleSavePost}
           isFollowingAuthor={followingIds.has(post.authorId)}
           onToggleFollow={handleToggleFollow}
+          isFriendWithAuthor={friendships.some(
+            (f) =>
+              f.status === 'accepted' &&
+              ((f.requesterId === currentUser.uid && f.recipientId === post.authorId) ||
+                (f.recipientId === currentUser.uid && f.requesterId === post.authorId)),
+          )}
+          onUpdateCommentAudience={handleUpdatePostCommentAudience}
+          onReportCopyright={setCopyrightTarget}
         />,
       );
 
@@ -6331,6 +6646,8 @@ function BondhumelaApp() {
                   onOpenSettings={() => navigate('/settings')}
                   followingIds={followingIds}
                   onToggleFollow={handleToggleFollow}
+                  onReportCopyright={setCopyrightTarget}
+                  onUpdateCommentAudience={handleUpdatePostCommentAudience}
                 />
               }
             />
@@ -6410,6 +6727,7 @@ function BondhumelaApp() {
                   onOpenProfile={openProfile}
                   sponsoredAd={approvedAds[0] || null}
                   onAdEvent={handleShortAdEvent}
+                  onReportCopyright={setCopyrightTarget}
                 />
               }
             />
@@ -6617,6 +6935,9 @@ function BondhumelaApp() {
                   )}
                   onSaveCreatorSettings={handleSaveCreatorSettings}
                   onUpdatePageRoles={handleUpdatePageRoles}
+                  onTransferPageOwnership={handleTransferPageOwnership}
+                  copyrightStrikes={copyrightStrikes}
+                  onAppealCopyrightStrike={handleAppealCopyrightStrike}
                   onSendInvite={handleSendInvite}
                   onRespondInvite={handleRespondInvite}
                   onUpdatePostMeta={handleUpdatePostMeta}
@@ -6660,6 +6981,8 @@ function BondhumelaApp() {
                   onNavigateVerification={() => navigate('/creator-dashboard')}
                   onNavigateHelp={() => navigate('/help')}
                   onBack={handleBackNavigation}
+                  myPages={pages.filter((p) => p.creatorId === currentUser.uid)}
+                  onOpenProfile={openProfile}
                 />
               }
             />
@@ -6897,6 +7220,13 @@ function BondhumelaApp() {
                     onDeleteFundraiser={handleDeleteFundraiser}
                     siteFeatures={featureFlags.features}
                     featuresSeeded={featureFlags.isSeeded}
+                    friendships={friendships}
+                    copyrightStrikes={copyrightStrikes}
+                    privacyDefaults={privacyDefaults}
+                    onUpdatePageRoles={handleUpdatePageRoles}
+                    onTransferPageOwnership={handleTransferPageOwnership}
+                    onSavePrivacyDefaults={handleSavePrivacyDefaults}
+                    onCopyrightAction={handleAdminCopyrightAction}
                   />
                 ) : (
                   renderHomeFeed()
@@ -7144,6 +7474,13 @@ function BondhumelaApp() {
         target={reportTarget}
         onClose={() => setReportTarget(null)}
         onSubmit={handleSubmitReport}
+      />
+
+      {/* Copyright Infringement Modal */}
+      <CopyrightModal
+        target={copyrightTarget}
+        onClose={() => setCopyrightTarget(null)}
+        onSubmit={handleSubmitCopyrightClaim}
       />
 
       {/* Toast Feedback */}

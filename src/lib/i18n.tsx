@@ -13,7 +13,8 @@ import {
 export { LANGUAGE_OPTIONS };
 export type { LanguageOption, TranslationKey };
 
-const STORAGE_KEY = 'bondhumela_lang';
+export const LANG_STORAGE_KEY = 'bondhumela_lang';
+export const LANG_EXPLICIT_KEY = 'bondhumela_lang_explicit';
 const warnedMissingKeys = new Set<string>();
 
 export type TranslateFn = (
@@ -24,11 +25,39 @@ export type TranslateFn = (
 
 interface LanguageContextValue {
   language: LanguageCode;
-  setLanguage: (lang: LanguageCode) => void;
+  setLanguage: (lang: LanguageCode, options?: { explicit?: boolean }) => void;
   t: TranslateFn;
   formatNumber: (value: number) => string;
   formatTime: (ms: number) => string;
   dir: 'ltr' | 'rtl';
+}
+
+export function hasExplicitLanguageChoice(): boolean {
+  try {
+    return localStorage.getItem(LANG_EXPLICIT_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function getInitialLanguage(fallback?: LanguageCode): LanguageCode {
+  try {
+    const saved = localStorage.getItem(LANG_STORAGE_KEY) as LanguageCode | null;
+    const isExplicit = localStorage.getItem(LANG_EXPLICIT_KEY) === '1';
+    if (saved && TRANSLATIONS[saved]) {
+      // Ignore stale 'bn' default from earlier versions unless the user explicitly picked it
+      if (saved === 'bn' && !isExplicit) {
+        return 'en';
+      }
+      return saved;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  if (fallback && TRANSLATIONS[fallback] && fallback !== 'bn') {
+    return fallback;
+  }
+  return 'en';
 }
 
 function interpolate(text: string, vars?: Record<string, string | number>): string {
@@ -38,6 +67,24 @@ function interpolate(text: string, vars?: Record<string, string | number>): stri
     result = result.split(`{${k}}`).join(String(v));
   }
   return result;
+}
+
+/**
+ * Converts a raw camelCase or snake_case translation key into a clean, readable
+ * English fallback so raw keys like `adminMonetizationTab` never leak into UI.
+ */
+function humanizeTranslationKey(rawKey: string): string {
+  const cleaned = rawKey
+    .replace(/^admin([A-Z])/, '$1')
+    .replace(/(Tab|Btn|Label|Title|Badge)$/, '')
+    .replace(/[_.-]+/g, ' ')
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .trim();
+  if (!cleaned) return 'Item';
+  return cleaned
+    .split(/\s+/)
+    .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
+    .join(' ');
 }
 
 function createTranslator(language: LanguageCode): TranslateFn {
@@ -51,7 +98,7 @@ function createTranslator(language: LanguageCode): TranslateFn {
       activeDict[typedKey] ??
       (language === 'bn' ? BN_TRANSLATIONS[typedKey] : EN_TRANSLATIONS[typedKey]) ??
       EN_TRANSLATIONS[typedKey] ??
-      BN_TRANSLATIONS[typedKey];
+      (language === 'bn' ? BN_TRANSLATIONS[typedKey] : undefined);
 
     if (translated) {
       return interpolate(translated, vars);
@@ -62,7 +109,7 @@ function createTranslator(language: LanguageCode): TranslateFn {
       console.warn(`[i18n] Missing translation key "${key}" for language "${language}"`);
     }
 
-    return interpolate(explicitFallback ?? key, vars);
+    return interpolate(explicitFallback ?? humanizeTranslationKey(key), vars);
   };
 }
 
@@ -84,43 +131,38 @@ export function LanguageProvider({
   initialLanguage?: LanguageCode;
   children: React.ReactNode;
 }) {
-  const [language, setLanguageState] = useState<LanguageCode>(() => {
-    try {
-      const saved = localStorage.getItem(STORAGE_KEY) as LanguageCode | null;
-      if (saved && TRANSLATIONS[saved]) return saved;
-    } catch {
-      // ignore storage errors
-    }
-    return initialLanguage && TRANSLATIONS[initialLanguage] ? initialLanguage : 'en';
-  });
+  const [language, setLanguageState] = useState<LanguageCode>(() =>
+    getInitialLanguage(initialLanguage),
+  );
 
   useEffect(() => {
     if (!initialLanguage || !TRANSLATIONS[initialLanguage]) return;
-    try {
-      const saved = localStorage.getItem(STORAGE_KEY) as LanguageCode | null;
-      if (saved && TRANSLATIONS[saved]) {
-        return;
-      }
-    } catch {
-      // ignore
-    }
+    if (hasExplicitLanguageChoice()) return;
+    if (initialLanguage === 'bn') return;
     setLanguageState(initialLanguage);
     try {
-      localStorage.setItem(STORAGE_KEY, initialLanguage);
+      localStorage.setItem(LANG_STORAGE_KEY, initialLanguage);
     } catch {
       // ignore
     }
   }, [initialLanguage]);
 
-  const setLanguage = useCallback((lang: LanguageCode) => {
-    if (!TRANSLATIONS[lang]) return;
-    setLanguageState(lang);
-    try {
-      localStorage.setItem(STORAGE_KEY, lang);
-    } catch {
-      // ignore
-    }
-  }, []);
+  const setLanguage = useCallback(
+    (lang: LanguageCode, options?: { explicit?: boolean }) => {
+      if (!TRANSLATIONS[lang]) return;
+      const markExplicit = options?.explicit !== false;
+      setLanguageState(lang);
+      try {
+        localStorage.setItem(LANG_STORAGE_KEY, lang);
+        if (markExplicit) {
+          localStorage.setItem(LANG_EXPLICIT_KEY, '1');
+        }
+      } catch {
+        // ignore
+      }
+    },
+    [],
+  );
 
   const opt = LANGUAGE_OPTIONS.find((o) => o.code === language);
   const dir = opt?.dir || 'ltr';

@@ -11,6 +11,7 @@ import {
   Play,
   Plus,
   Share2,
+  ShieldAlert,
   Trash2,
   Upload,
   Volume2,
@@ -54,6 +55,14 @@ interface ShortsViewProps {
   onOpenProfile: (uid: string) => void;
   sponsoredAd?: AdCampaign | null;
   onAdEvent?: (ad: AdCampaign, short: ShortVideo) => void;
+  onReportCopyright?: (payload: {
+    targetType: 'post' | 'short' | 'image';
+    targetId: string;
+    accusedUserId: string;
+    accusedUserName: string;
+    targetPreview: string;
+    targetMediaUrl?: string;
+  }) => void;
 }
 
 function ShortPlayerCard({
@@ -69,6 +78,8 @@ function ShortPlayerCard({
   onOpenProfile,
   sponsoredAd = null,
   onAdEvent,
+  onReportCopyright,
+  isOwner = false,
 }: {
   short: ShortVideo;
   authorProfile?: UserProfile;
@@ -82,6 +93,8 @@ function ShortPlayerCard({
   onOpenProfile: (uid: string) => void;
   sponsoredAd?: AdCampaign | null;
   onAdEvent?: (ad: AdCampaign, short: ShortVideo) => void;
+  onReportCopyright?: ShortsViewProps['onReportCopyright'];
+  isOwner?: boolean;
 }) {
   const { t, formatNumber, formatTime, language } = useLanguage();
   const isBn = language === 'bn';
@@ -296,6 +309,27 @@ function ShortPlayerCard({
             {formatNumber(short.shareCount)}
           </span>
         </button>
+
+        {!isOwner && onReportCopyright && (
+          <button
+            type="button"
+            onClick={() =>
+              onReportCopyright({
+                targetType: 'short',
+                targetId: short.id,
+                accusedUserId: short.authorId,
+                accusedUserName: authorProfile?.displayName || short.authorName,
+                targetPreview: short.title || 'Short video',
+                targetMediaUrl: short.videoUrl,
+              })
+            }
+            aria-label={t('reportCopyrightBtn')}
+            title={t('reportCopyrightBtn')}
+            className="w-11 h-11 rounded-full bg-black/50 hover:bg-rose-600 text-white backdrop-blur-xs flex items-center justify-center transition-colors"
+          >
+            <ShieldAlert className="w-4 h-4" />
+          </button>
+        )}
 
         {canDelete && (
           <button
@@ -696,6 +730,7 @@ export function ShortsView({
   onOpenProfile,
   sponsoredAd = null,
   onAdEvent,
+  onReportCopyright,
 }: ShortsViewProps) {
   const { t, formatNumber, language } = useLanguage();
   const isBn = language === 'bn';
@@ -909,6 +944,8 @@ export function ShortsView({
               onOpenProfile={onOpenProfile}
               sponsoredAd={sponsoredAd}
               onAdEvent={onAdEvent}
+              isOwner={short.authorId === currentUser.uid}
+              onReportCopyright={onReportCopyright}
             />
           ))}
         </div>

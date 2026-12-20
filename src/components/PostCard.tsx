@@ -80,6 +80,19 @@ interface PostCardProps {
   onToggleSave?: (postId: string) => void;
   isFollowingAuthor?: boolean;
   onToggleFollow?: (targetUser: UserProfile) => Promise<void>;
+  isFriendWithAuthor?: boolean;
+  onUpdateCommentAudience?: (
+    post: Post,
+    audience: 'public' | 'friends' | 'mentioned',
+  ) => Promise<void>;
+  onReportCopyright?: (payload: {
+    targetType: 'post' | 'short' | 'image';
+    targetId: string;
+    accusedUserId: string;
+    accusedUserName: string;
+    targetPreview: string;
+    targetMediaUrl?: string;
+  }) => void;
 }
 
 export function PostCard({
@@ -115,6 +128,9 @@ export function PostCard({
   onToggleSave,
   isFollowingAuthor = false,
   onToggleFollow,
+  isFriendWithAuthor = false,
+  onUpdateCommentAudience,
+  onReportCopyright,
 }: PostCardProps) {
   const { t, formatNumber, formatTime, language } = useLanguage();
   const isBn = language === 'bn';
@@ -436,6 +452,36 @@ export function PostCard({
                   <span>{t('deletePostBtn')}</span>
                 </button>
               )}
+              {isOwner && onUpdateCommentAudience && (
+                <div className="px-3.5 py-2 border-t border-slate-100 dark:border-slate-800 space-y-1">
+                  <p className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                    {t('whoCanCommentPostMenu')}
+                  </p>
+                  <div className="flex gap-1">
+                    {(['public', 'friends', 'mentioned'] as const).map((aud) => (
+                      <button
+                        key={aud}
+                        type="button"
+                        onClick={() => {
+                          onUpdateCommentAudience(post, aud);
+                          setMenuOpen(false);
+                        }}
+                        className={`flex-1 py-1 rounded-lg text-[10px] font-semibold border transition-colors ${
+                          (post.commentAudience || 'public') === aud
+                            ? 'bg-blue-600 border-blue-600 text-white'
+                            : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
+                        }`}
+                      >
+                        {aud === 'public'
+                          ? t('audiencePublic')
+                          : aud === 'friends'
+                            ? t('audienceFriends')
+                            : t('audienceMentionedShort')}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
               {!isOwner && (
                 <>
                   <button
@@ -455,6 +501,26 @@ export function PostCard({
                     <Flag className="w-4 h-4 text-amber-600" />
                     <span>{t('reportPostBtn')}</span>
                   </button>
+                  {onReportCopyright && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        onReportCopyright({
+                          targetType: post.photoUrl ? 'image' : 'post',
+                          targetId: post.id,
+                          accusedUserId: post.authorId,
+                          accusedUserName: authorName,
+                          targetPreview: post.text.slice(0, 140) || 'Image post',
+                          targetMediaUrl: post.photoUrl || undefined,
+                        });
+                      }}
+                      className="w-full px-3.5 py-2.5 text-left text-sm text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/30 flex items-center gap-2.5"
+                    >
+                      <ShieldAlert className="w-4 h-4" />
+                      <span>{t('reportCopyrightBtn')}</span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => {
@@ -1017,44 +1083,67 @@ export function PostCard({
             </div>
           )}
 
-          {!currentUser.isBlocked && (
-            <form onSubmit={handleSubmitComment} className="space-y-2 pt-1">
-              {replyTo && (
-                <div className="flex items-center justify-between text-xs text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-950/40 px-3 py-1.5 rounded-lg">
-                  <span>{replyTo.authorName}</span>
-                  <button
-                    type="button"
-                    onClick={() => setReplyTo(null)}
-                    className="text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200"
-                  >
-                    {t('cancel')}
-                  </button>
-                </div>
-              )}
-              <div className="flex items-center gap-2">
-                <UserAvatar
-                  name={currentUser.displayName}
-                  photoUrl={currentUser.photoUrl}
-                  size="xs"
-                />
-                <input
-                  type="text"
-                  value={commentText}
-                  onChange={(e) => setCommentText(e.target.value)}
-                  maxLength={LIMITS.COMMENT_TEXT_MAX}
-                  placeholder={replyTo ? t('replyPlaceholder') : t('writeCommentPlaceholder')}
-                  className="flex-1 min-h-[42px] rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 px-3.5 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/30"
-                />
-                <button
-                  type="submit"
-                  disabled={busy || !commentText.trim()}
-                  className="min-h-[42px] px-4 rounded-xl bg-blue-600 text-white text-xs font-semibold hover:bg-blue-700 disabled:opacity-50 whitespace-nowrap"
-                >
-                  {t('sendBtn')}
-                </button>
-              </div>
-            </form>
-          )}
+          {!currentUser.isBlocked &&
+            (() => {
+              const effAud =
+                post.commentAudience ||
+                authorProfile?.settings?.publicContent?.publicPostComments ||
+                'public';
+              const isMentioned = Boolean(post.mentions?.includes(currentUser.uid));
+              const canComment =
+                isOwner ||
+                isAdmin ||
+                effAud === 'public' ||
+                (effAud === 'friends' && isFriendWithAuthor) ||
+                (effAud === 'mentioned' && isMentioned);
+              if (!canComment) {
+                return (
+                  <p className="text-xs text-slate-500 dark:text-slate-400 bg-slate-50 dark:bg-slate-800/70 rounded-xl px-3 py-2 text-center">
+                    {effAud === 'friends'
+                      ? t('commentsFriendsOnlyNotice')
+                      : t('commentsMentionedOnlyNotice')}
+                  </p>
+                );
+              }
+              return (
+                <form onSubmit={handleSubmitComment} className="space-y-2 pt-1">
+                  {replyTo && (
+                    <div className="flex items-center justify-between text-xs text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-950/40 px-3 py-1.5 rounded-lg">
+                      <span>{replyTo.authorName}</span>
+                      <button
+                        type="button"
+                        onClick={() => setReplyTo(null)}
+                        className="text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200"
+                      >
+                        {t('cancel')}
+                      </button>
+                    </div>
+                  )}
+                  <div className="flex items-center gap-2">
+                    <UserAvatar
+                      name={currentUser.displayName}
+                      photoUrl={currentUser.photoUrl}
+                      size="xs"
+                    />
+                    <input
+                      type="text"
+                      value={commentText}
+                      onChange={(e) => setCommentText(e.target.value)}
+                      maxLength={LIMITS.COMMENT_TEXT_MAX}
+                      placeholder={replyTo ? t('replyPlaceholder') : t('writeCommentPlaceholder')}
+                      className="flex-1 min-h-[42px] rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 px-3.5 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+                    />
+                    <button
+                      type="submit"
+                      disabled={busy || !commentText.trim()}
+                      className="min-h-[42px] px-4 rounded-xl bg-blue-600 text-white text-xs font-semibold hover:bg-blue-700 disabled:opacity-50 whitespace-nowrap"
+                    >
+                      {t('sendBtn')}
+                    </button>
+                  </div>
+                </form>
+              );
+            })()}
         </div>
       )}
     </article>

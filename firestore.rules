@@ -95,7 +95,7 @@ service cloud.firestore {
           'uid', 'displayName', 'nameLower', 'bio', 'city', 'photoUrl', 'coverUrl',
           'isBlocked', 'isBanned', 'status', 'suspendReason', 'role',
           'isSample', 'isVerified', 'badgeType', 'verificationStatus', 'isModerator', 'isPopular',
-          'isOnline', 'lastSeen', 'followersCount', 'followingCount',
+          'isOnline', 'lastSeen', 'followersCount', 'followingCount', 'copyrightStrikesCount',
           'monetizationStatus', 'walletBalance', 'adWalletBalance', 'emailNote',
           'isProfileLocked', 'work', 'education', 'relationshipStatus', 'settings',
           'createdAt', 'updatedAt'
@@ -122,6 +122,7 @@ service cloud.firestore {
         && (!('lastSeen' in data) || data.lastSeen is timestamp)
         && (!('followersCount' in data) || (data.followersCount is int && data.followersCount >= 0 && data.followersCount <= 100000000))
         && (!('followingCount' in data) || (data.followingCount is int && data.followingCount >= 0 && data.followingCount <= 100000000))
+        && (!('copyrightStrikesCount' in data) || (data.copyrightStrikesCount is int && data.copyrightStrikesCount >= 0 && data.copyrightStrikesCount <= 1000))
         && (!('monetizationStatus' in data) || data.monetizationStatus in ['none', 'pending', 'approved', 'rejected'])
         && (!('walletBalance' in data) || (data.walletBalance is number && data.walletBalance >= 0 && data.walletBalance <= 100000000))
         && (!('adWalletBalance' in data) || (data.adWalletBalance is number && data.adWalletBalance >= 0 && data.adWalletBalance <= 100000000))
@@ -188,7 +189,7 @@ service cloud.firestore {
           'authorId', 'authorName', 'authorPhoto', 'text', 'photoUrl', 'visibility',
           'likeCount', 'loveCount', 'hahaCount', 'wowCount', 'sadCount', 'commentCount',
           'shareCount', 'sharedPost', 'communityId', 'communityName', 'communityType', 'linkUrl', 'linkType',
-          'isBranded', 'brandPartnerName', 'viewCount', 'mentions',
+          'isBranded', 'brandPartnerName', 'commentAudience', 'viewCount', 'mentions',
           'isSample', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.authorId)
@@ -207,6 +208,7 @@ service cloud.firestore {
         && (!('linkType' in data) || data.linkType in ['', 'youtube', 'video', 'web'])
         && (!('isBranded' in data) || data.isBranded is bool)
         && (!('brandPartnerName' in data) || (data.brandPartnerName is string && data.brandPartnerName.size() <= 80))
+        && (!('commentAudience' in data) || data.commentAudience in ['public', 'friends', 'mentioned'])
         && (
           data.text.size() >= 1 ||
           data.photoUrl.size() >= 1 ||
@@ -981,6 +983,31 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidCopyrightStrike(data) {
+      return data.keys().hasAll([
+          'reporterId', 'reporterName', 'accusedUserId', 'accusedUserName',
+          'targetType', 'targetId', 'originalProofUrl', 'reason',
+          'ownershipDeclaration', 'status', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.reporterId)
+        && data.reporterName is string && data.reporterName.size() >= 1 && data.reporterName.size() <= 80
+        && (!('reporterEmail' in data) || (data.reporterEmail is string && data.reporterEmail.size() <= 160))
+        && isValidId(data.accusedUserId)
+        && data.accusedUserName is string && data.accusedUserName.size() >= 1 && data.accusedUserName.size() <= 80
+        && data.targetType in ['post', 'short', 'image']
+        && isValidId(data.targetId)
+        && (!('targetPreview' in data) || (data.targetPreview is string && data.targetPreview.size() <= 400))
+        && (!('targetMediaUrl' in data) || (data.targetMediaUrl is string && data.targetMediaUrl.size() <= 220000))
+        && data.originalProofUrl is string && data.originalProofUrl.size() >= 1 && data.originalProofUrl.size() <= 600
+        && data.reason is string && data.reason.size() >= 1 && data.reason.size() <= 1000
+        && data.ownershipDeclaration is bool
+        && data.status in ['pending', 'strike_issued', 'content_removed', 'dismissed', 'appealed', 'appeal_resolved']
+        && (!('appealMessage' in data) || (data.appealMessage is string && data.appealMessage.size() <= 800))
+        && (!('adminNote' in data) || (data.adminNote is string && data.adminNote.size() <= 400))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // -------------------------------------------------------------------------
     // Collection Rules
     // -------------------------------------------------------------------------
@@ -1021,6 +1048,7 @@ service cloud.firestore {
           (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
             'isBlocked', 'isBanned', 'status', 'suspendReason', 'role',
             'isVerified', 'badgeType', 'verificationStatus', 'isModerator', 'isPopular',
+            'copyrightStrikesCount',
             'monetizationStatus', 'walletBalance', 'adWalletBalance', 'emailNote',
             'displayName', 'nameLower', 'bio', 'city', 'photoUrl', 'coverUrl', 'updatedAt'
           ])
@@ -1033,6 +1061,7 @@ service cloud.firestore {
             && (!('verificationStatus' in incoming()) || incoming().verificationStatus in ['none', 'pending', 'approved', 'rejected'])
             && (!('isModerator' in incoming()) || incoming().isModerator is bool)
             && (!('isPopular' in incoming()) || incoming().isPopular is bool)
+            && (!('copyrightStrikesCount' in incoming()) || (incoming().copyrightStrikesCount is int && incoming().copyrightStrikesCount >= 0 && incoming().copyrightStrikesCount <= 1000))
             && (!('monetizationStatus' in incoming()) || incoming().monetizationStatus in ['none', 'pending', 'approved', 'rejected'])
             && (!('walletBalance' in incoming()) || (incoming().walletBalance is number && incoming().walletBalance >= 0 && incoming().walletBalance <= 100000000))
             && (!('adWalletBalance' in incoming()) || (incoming().adWalletBalance is number && incoming().adWalletBalance >= 0 && incoming().adWalletBalance <= 100000000))
@@ -1174,7 +1203,7 @@ service cloud.firestore {
         && (
           (existing().authorId == request.auth.uid && isCallerNotBlocked()
             && incoming().diff(existing()).affectedKeys().hasOnly([
-              'text', 'photoUrl', 'visibility', 'isBranded', 'brandPartnerName', 'mentions', 'updatedAt'
+              'text', 'photoUrl', 'visibility', 'isBranded', 'brandPartnerName', 'commentAudience', 'mentions', 'updatedAt'
             ])) ||
           (isCallerNotBlocked()
             && incoming().diff(existing()).affectedKeys().hasOnly([
@@ -1470,14 +1499,18 @@ service cloud.firestore {
       allow update: if isSignedIn() && isValidId(pageId)
         && isCallerNotBlocked()
         && isValidCommunity(incoming())
-        && (incoming().creatorId == existing().creatorId || isAdmin())
+        && (incoming().creatorId == existing().creatorId || existing().creatorId == request.auth.uid || isAdmin())
         && incoming().type == existing().type
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
           (existing().creatorId == request.auth.uid
             && incoming().diff(existing()).affectedKeys().hasOnly([
-              'name', 'category', 'description', 'coverUrl', 'profileUrl', 'admins', 'editors', 'moderators', 'updatedAt'
+              'name', 'category', 'description', 'coverUrl', 'profileUrl', 'admins', 'editors', 'moderators', 'creatorId', 'creatorName', 'updatedAt'
+            ])) ||
+          (isAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'category', 'description', 'coverUrl', 'profileUrl', 'admins', 'editors', 'moderators', 'creatorId', 'creatorName', 'updatedAt'
             ])) ||
           ('admins' in existing() && request.auth.uid in existing().admins
             && incoming().diff(existing()).affectedKeys().hasOnly([
@@ -2109,7 +2142,7 @@ service cloud.firestore {
     // 29. Global Site Configuration (General, Banner, Messenger, Security, Storage, Roles, Translations)
     match /siteConfig/{configId} {
       allow get: if isSignedIn() && isValidId(configId) && (
-        configId in ['general', 'banner', 'messenger', 'storage', 'translations'] || isAdmin()
+        configId in ['general', 'banner', 'messenger', 'storage', 'translations', 'privacyDefaults'] || isAdmin()
       );
       allow list: if isAdmin();
       allow create, update: if isAdmin() && isValidId(configId);
@@ -2125,6 +2158,43 @@ service cloud.firestore {
         && incoming().createdAt == request.time;
       allow update: if isAdmin() && isValidId(broadcastId);
       allow delete: if isAdmin() && isValidId(broadcastId);
+    }
+
+    // 31. Copyright Strikes & Infringement Claims
+    match /copyrightStrikes/{strikeId} {
+      allow get: if isSignedIn() && isValidId(strikeId) && (
+        resource == null ||
+        resource.data.reporterId == request.auth.uid ||
+        resource.data.accusedUserId == request.auth.uid ||
+        isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        resource.data.reporterId == request.auth.uid ||
+        resource.data.accusedUserId == request.auth.uid ||
+        isAdmin()
+      );
+      allow create: if isSignedIn() && isValidId(strikeId)
+        && isCallerNotBlocked()
+        && isValidCopyrightStrike(incoming())
+        && incoming().reporterId == request.auth.uid
+        && incoming().ownershipDeclaration == true
+        && incoming().status == 'pending'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn() && isValidId(strikeId)
+        && isValidCopyrightStrike(incoming())
+        && incoming().reporterId == existing().reporterId
+        && incoming().accusedUserId == existing().accusedUserId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminNote', 'updatedAt'])) ||
+          (existing().accusedUserId == request.auth.uid
+            && existing().status in ['strike_issued', 'content_removed']
+            && incoming().status == 'appealed'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'appealMessage', 'updatedAt']))
+        );
+      allow delete: if isAdmin() && isValidId(strikeId);
     }
   }
 }

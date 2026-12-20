@@ -44,6 +44,7 @@ import {
 } from './Avatar';
 import { PostCard } from './PostCard';
 import { FeedShortCard } from './ShortsView';
+import { ConnectionListKind, ConnectionListModal } from './ConnectionListModal';
 
 interface ProfileViewProps {
   profile: UserProfile;
@@ -107,6 +108,21 @@ interface ProfileViewProps {
   isFollowing?: boolean;
   followingIds?: Set<string>;
   onToggleFollow?: (target: UserProfile) => Promise<void>;
+  profileFriends?: UserProfile[];
+  profileFollowers?: UserProfile[];
+  profileFollowing?: UserProfile[];
+  onReportCopyright?: (payload: {
+    targetType: 'post' | 'short' | 'image';
+    targetId: string;
+    accusedUserId: string;
+    accusedUserName: string;
+    targetPreview: string;
+    targetMediaUrl?: string;
+  }) => void;
+  onUpdateCommentAudience?: (
+    post: Post,
+    audience: 'public' | 'friends' | 'mentioned',
+  ) => Promise<void>;
 }
 
 export function ProfileView({
@@ -156,9 +172,16 @@ export function ProfileView({
   hideReactionCounts = false,
   sponsoredAd = null,
   onAdEvent,
+  profileFriends = [],
+  profileFollowers = [],
+  profileFollowing = [],
+  onReportCopyright,
+  onUpdateCommentAudience,
 }: ProfileViewProps) {
   const { t, language, formatNumber, formatTime } = useLanguage();
   const isMe = profile.uid === currentUser.uid;
+  const isFriend = friendship?.status === 'accepted';
+  const [connModalKind, setConnModalKind] = useState<ConnectionListKind | null>(null);
   const [editing, setEditing] = useState(false);
   const [activeTab, setActiveTab] = useState<'posts' | 'shorts'>('posts');
   const [displayName, setDisplayName] = useState(profile.displayName);
@@ -238,7 +261,6 @@ export function ProfileView({
 
   const userPosts = posts.filter((p) => p.authorId === profile.uid);
   const userShorts = shorts.filter((s) => s.authorId === profile.uid);
-  const isFriend = friendship?.status === 'accepted';
   const isLockedFromViewer = Boolean(profile.isProfileLocked) && !isMe && !isFriend && !isAdmin;
 
   return (
@@ -389,25 +411,50 @@ export function ProfileView({
                 />
                 <span>{formatPresenceText(profile, language, formatTime)}</span>
               </span>
-              <span className="text-slate-700 dark:text-slate-200 tabular-nums">
-                {formatNumber(Number(profile.followersCount || 0))}{' '}
+              {(isMe || isFriend || profile.settings?.publicContent?.whoCanFollow !== 'friends') && (
+                <button
+                  type="button"
+                  onClick={() => setConnModalKind('followers')}
+                  className="text-slate-700 dark:text-slate-200 tabular-nums hover:text-blue-600 dark:hover:text-blue-400 hover:underline transition-colors"
+                >
+                  {formatNumber(Math.max(Number(profile.followersCount || 0), profileFollowers.length))}{' '}
+                  <span className="font-normal text-slate-500 dark:text-slate-400">
+                    {t('followersLabel')}
+                  </span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setConnModalKind('following')}
+                className="text-slate-700 dark:text-slate-200 tabular-nums hover:text-blue-600 dark:hover:text-blue-400 hover:underline transition-colors"
+              >
+                {formatNumber(Math.max(Number(profile.followingCount || 0), profileFollowing.length))}{' '}
                 <span className="font-normal text-slate-500 dark:text-slate-400">
-                  {language === 'bn' ? 'ফলোয়ার' : 'followers'}
+                  {t('followingLabel')}
                 </span>
-              </span>
-              <span className="text-slate-700 dark:text-slate-200 tabular-nums">
-                {formatNumber(Number(profile.followingCount || 0))}{' '}
+              </button>
+              <button
+                type="button"
+                onClick={() => setConnModalKind('friends')}
+                className="text-slate-700 dark:text-slate-200 tabular-nums hover:text-blue-600 dark:hover:text-blue-400 hover:underline transition-colors"
+              >
+                {formatNumber(profileFriends.length)}{' '}
                 <span className="font-normal text-slate-500 dark:text-slate-400">
-                  {language === 'bn' ? 'ফলোয়িং' : 'following'}
+                  {t('friendsLabel')}
                 </span>
-              </span>
+              </button>
             </div>
 
-            {profile.bio && (
-              <p className="text-sm text-slate-700 dark:text-slate-300 leading-relaxed">
-                {profile.bio}
-              </p>
-            )}
+            {profile.bio &&
+              (isMe ||
+                isAdmin ||
+                profile.settings?.publicContent?.publicProfileInfo === undefined ||
+                profile.settings?.publicContent?.publicProfileInfo === 'public' ||
+                (profile.settings?.publicContent?.publicProfileInfo === 'friends' && isFriend)) && (
+                <p className="text-sm text-slate-700 dark:text-slate-300 leading-relaxed">
+                  {profile.bio}
+                </p>
+              )}
 
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-slate-500 dark:text-slate-400 pt-1 tabular-nums">
               {profile.city && (
@@ -734,6 +781,9 @@ export function ProfileView({
                   onOpenCommunity={onOpenCommunity}
                   isFollowingAuthor={Boolean(followingIds?.has(post.authorId))}
                   onToggleFollow={onToggleFollow}
+                  isFriendWithAuthor={isFriend}
+                  onUpdateCommentAudience={onUpdateCommentAudience}
+                  onReportCopyright={onReportCopyright}
                   moderationRules={isMe ? moderationRules : undefined}
                   topFanIds={isMe ? topFanIds : undefined}
                   hideReactionCounts={hideReactionCounts}
@@ -767,6 +817,50 @@ export function ProfileView({
           )}
         </div>
       )}
+
+      <ConnectionListModal
+        kind={connModalKind}
+        profileName={profile.displayName}
+        users={
+          connModalKind === 'followers'
+            ? profileFollowers
+            : connModalKind === 'following'
+              ? profileFollowing
+              : profileFriends
+        }
+        visibility={
+          connModalKind === 'followers'
+            ? profile.settings?.audience?.followersVisibility || 'public'
+            : connModalKind === 'following'
+              ? profile.settings?.audience?.followingVisibility || 'public'
+              : profile.settings?.audience?.friendsVisibility ||
+                profile.settings?.audience?.friendsListVisibility ||
+                'public'
+        }
+        canView={(() => {
+          if (isMe || isAdmin) return true;
+          const vis =
+            connModalKind === 'followers'
+              ? profile.settings?.audience?.followersVisibility || 'public'
+              : connModalKind === 'following'
+                ? profile.settings?.audience?.followingVisibility || 'public'
+                : profile.settings?.audience?.friendsVisibility ||
+                  profile.settings?.audience?.friendsListVisibility ||
+                  'public';
+          if (
+            connModalKind === 'followers' &&
+            profile.settings?.publicContent?.whoCanFollow === 'friends' &&
+            !isFriend
+          ) {
+            return false;
+          }
+          if (vis === 'public') return true;
+          if (vis === 'friends') return isFriend;
+          return false;
+        })()}
+        onClose={() => setConnModalKind(null)}
+        onOpenProfile={onOpenProfile}
+      />
     </div>
   );
 }

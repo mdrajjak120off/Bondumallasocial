@@ -17,7 +17,8 @@ export class ErrorBoundary extends React.Component<
   static getDerivedStateFromError(error: Error): State {
     const isBn =
       typeof window !== 'undefined' &&
-      (localStorage.getItem('bondhumela_lang') || 'en') === 'bn';
+      localStorage.getItem('bondhumela_lang_explicit') === '1' &&
+      localStorage.getItem('bondhumela_lang') === 'bn';
     return {
       hasError: true,
       message:
@@ -30,7 +31,8 @@ export class ErrorBoundary extends React.Component<
     if (this.state.hasError) {
       const isBn =
         typeof window !== 'undefined' &&
-        (localStorage.getItem('bondhumela_lang') || 'en') === 'bn';
+        localStorage.getItem('bondhumela_lang_explicit') === '1' &&
+        localStorage.getItem('bondhumela_lang') === 'bn';
       let friendlyText = isBn
         ? 'কিছু একটা সমস্যা হয়েছে। অনুগ্রহ করে পেজটি পুনরায় লোড করুন।'
         : 'Something went wrong. Please reload the page.';

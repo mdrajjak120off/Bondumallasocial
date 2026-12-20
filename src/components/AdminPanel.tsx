@@ -62,6 +62,9 @@ import {
   Post,
   ReportItem,
   ShortVideo,
+  CopyrightStrike,
+  Friendship,
+  PrivacyGlobalDefaults,
   SiteFeature,
   SocialEvent,
   SupportTicket,
@@ -88,6 +91,12 @@ import { formatPresenceText, isUserActive, UserAvatar, UserBadges, VerifiedBadge
 import { PAYMENT_METHOD_LABELS } from './AdsManagerView';
 import { createDefaultCreatorSettings } from './CreatorDashboardView';
 import { FeatureManagerTab } from './admin/FeatureManagerTab';
+import {
+  AccountsCenterAdminTab,
+  CopyrightStrikesAdminTab,
+  PageAccessAdminTab,
+  PrivacyDefaultsAdminTab,
+} from './admin/NewAdminSections';
 import {
   AnalyticsTab,
   BroadcastBannerTab,
@@ -233,6 +242,22 @@ interface AdminPanelProps {
   onDeleteFundraiser?: (item: FundraiserItem) => Promise<void>;
   siteFeatures?: SiteFeature[];
   featuresSeeded?: boolean;
+  friendships?: Friendship[];
+  copyrightStrikes?: CopyrightStrike[];
+  privacyDefaults?: PrivacyGlobalDefaults;
+  onUpdatePageRoles?: (
+    page: Community,
+    admins: string[],
+    editors: string[],
+    moderators: string[],
+  ) => Promise<void>;
+  onTransferPageOwnership?: (page: Community, newOwner: UserProfile) => Promise<void>;
+  onSavePrivacyDefaults?: (next: PrivacyGlobalDefaults) => Promise<void>;
+  onCopyrightAction?: (
+    strike: CopyrightStrike,
+    action: 'issue_strike' | 'remove_content' | 'dismiss' | 'resolve_appeal' | 'suspend_user',
+    adminNote: string,
+  ) => Promise<void>;
 }
 
 type AdminTab =
@@ -258,7 +283,11 @@ type AdminTab =
   | 'storage'
   | 'security'
   | 'support'
-  | 'audit-log';
+  | 'audit-log'
+  | 'page-access'
+  | 'privacy-controls'
+  | 'accounts-security'
+  | 'copyright-strikes';
 
 export function AdminPanel({
   currentUser,
@@ -321,10 +350,27 @@ export function AdminPanel({
   onDeleteFundraiser,
   siteFeatures = [],
   featuresSeeded = false,
+  friendships = [],
+  copyrightStrikes = [],
+  privacyDefaults = {
+    followersVisibility: 'public',
+    followingVisibility: 'public',
+    friendsVisibility: 'public',
+    whoCanFollow: 'public',
+    publicPostComments: 'public',
+    publicPostNotifications: 'public',
+    publicProfileInfo: 'public',
+    updatedAtMs: 0,
+  },
+  onUpdatePageRoles,
+  onTransferPageOwnership,
+  onSavePrivacyDefaults,
+  onCopyrightAction,
 }: AdminPanelProps) {
   const { language, t, formatNumber, formatTime } = useLanguage();
   const isBn = language === 'bn';
   const [tab, setTab] = useState<AdminTab>('overview');
+  const [activeNavId, setActiveNavId] = useState<string>('overview');
   const [contentSubTab, setContentSubTab] = useState<
     'reports' | 'posts' | 'shorts' | 'pages' | 'groups'
   >('reports');
@@ -810,104 +856,199 @@ export function AdminPanel({
     }
   };
 
-  const navItems: {
-    id: AdminTab;
+  type NavEntry = {
+    key: string;
+    tab: AdminTab;
     label: string;
     icon: React.ComponentType<{ className?: string }>;
     badge?: number;
+    onSelect?: () => void;
+  };
+
+  const navSections: {
+    id: string;
+    title: string;
+    items: NavEntry[];
   }[] = [
-    { id: 'overview', label: t('adminOverviewTab'), icon: LayoutDashboard },
     {
-      id: 'features',
-      label: isBn ? 'ফিচার ও অপশন ম্যানেজার' : 'Feature Manager',
-      icon: Sparkles,
-      badge: siteFeatures.length > 0 ? siteFeatures.length : undefined,
+      id: 'core',
+      title: t('adminSectionCore'),
+      items: [
+        { key: 'overview', tab: 'overview', label: t('adminDashboard'), icon: LayoutDashboard },
+        {
+          key: 'features',
+          tab: 'features',
+          label: t('adminFeatureManager'),
+          icon: Sparkles,
+          badge: siteFeatures.length > 0 ? siteFeatures.length : undefined,
+        },
+        { key: 'menu-builder', tab: 'menu-builder', label: t('adminMenuBuilder'), icon: Navigation },
+      ],
     },
     {
-      id: 'menu-builder',
-      label: isBn ? 'মেনু ও নেভিগেশন' : 'Menu Builder',
-      icon: Navigation,
+      id: 'users-content',
+      title: t('adminSectionUsersContent'),
+      items: [
+        {
+          key: 'users',
+          tab: 'users',
+          label: `${t('adminUsersManagement')} (${formatNumber(users.length)})`,
+          icon: Users,
+        },
+        {
+          key: 'verification',
+          tab: 'verification',
+          label: t('adminVerificationQueue'),
+          icon: BadgeCheck,
+          badge: pendingVerifications.length,
+        },
+        {
+          key: 'content',
+          tab: 'content',
+          label: t('adminContentModeration'),
+          icon: FileText,
+          badge: openReports.length,
+          onSelect: () => setContentSubTab('posts'),
+        },
+        {
+          key: 'copyright-strikes',
+          tab: 'copyright-strikes',
+          label: t('adminCopyrightNav'),
+          icon: ShieldAlert,
+          badge: copyrightStrikes.filter((s) => s.status === 'pending' || s.status === 'appealed')
+            .length,
+        },
+        {
+          key: 'support',
+          tab: 'support',
+          label: t('adminReportsSupport'),
+          icon: Headphones,
+          badge: openTickets.length,
+        },
+      ],
     },
     {
-      id: 'analytics',
-      label: isBn ? 'অ্যানালিটিক্স' : 'Analytics',
-      icon: BarChart3,
+      id: 'monetization-ads',
+      title: t('adminSectionMonetizationAds'),
+      items: [
+        {
+          key: 'monetization',
+          tab: 'monetization',
+          label: t('adminMonetizationTab'),
+          icon: DollarSign,
+          badge: pendingMonetizationApps.length,
+        },
+        {
+          key: 'ad-funds',
+          tab: 'ad-funds',
+          label: t('adminAdFundRequests'),
+          icon: Wallet,
+          badge: pendingAdFunds.length,
+        },
+        {
+          key: 'payment-settings',
+          tab: 'payment-settings',
+          label: t('adminPaymentGateways'),
+          icon: Banknote,
+        },
+        {
+          key: 'ad-pricing',
+          tab: 'ad-pricing',
+          label: t('adminAdNetworksRates'),
+          icon: Tag,
+        },
+        {
+          key: 'withdrawals',
+          tab: 'monetization',
+          label: t('adminWithdrawals'),
+          icon: DollarSign,
+          badge: pendingWithdrawals.length,
+          onSelect: () => {
+            window.setTimeout(() => {
+              document
+                .getElementById('admin-withdrawals-section')
+                ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            }, 60);
+          },
+        },
+      ],
     },
     {
-      id: 'monetization',
-      label: t('adminMonetizationTab'),
-      icon: DollarSign,
-      badge: pendingMonetizationApps.length + pendingWithdrawals.length,
+      id: 'community-chat',
+      title: t('adminSectionCommunityChat'),
+      items: [
+        {
+          key: 'pages-groups',
+          tab: 'content',
+          label: t('adminPagesGroups'),
+          icon: Users,
+          badge: pages.length + groups.length > 0 ? pages.length + groups.length : undefined,
+          onSelect: () => setContentSubTab('pages'),
+        },
+        {
+          key: 'events-aid',
+          tab: 'events-aid',
+          label: t('adminEventsFundraisers'),
+          icon: Calendar,
+          badge: events.length + fundraisers.length > 0 ? events.length + fundraisers.length : undefined,
+        },
+        {
+          key: 'messenger',
+          tab: 'messenger',
+          label: t('adminMessengerControl'),
+          icon: MessageCircle,
+        },
+        {
+          key: 'storage',
+          tab: 'storage',
+          label: t('adminStorageBackups'),
+          icon: HardDrive,
+        },
+        {
+          key: 'audit-log',
+          tab: 'audit-log',
+          label: t('adminAuditLogs'),
+          icon: ShieldAlert,
+        },
+      ],
     },
     {
-      id: 'verification',
-      label: t('adminVerificationTab'),
-      icon: BadgeCheck,
-      badge: pendingVerifications.length,
-    },
-    {
-      id: 'ad-funds',
-      label: isBn ? 'অ্যাড ফান্ড অনুরোধ' : 'Ad Funds Queue',
-      icon: Wallet,
-      badge: pendingAdFunds.length,
-    },
-    { id: 'users', label: `${t('adminUsersTab')} (${formatNumber(users.length)})`, icon: Users },
-    {
-      id: 'content',
-      label: t('adminContentTab'),
-      icon: FileText,
-      badge: openReports.length,
-    },
-    {
-      id: 'events-aid',
-      label: isBn ? 'ইভেন্ট ও ফান্ডরেইজার' : 'Events & Aid',
-      icon: Calendar,
-      badge: events.length + fundraisers.length > 0 ? events.length + fundraisers.length : undefined,
-    },
-    {
-      id: 'messenger',
-      label: isBn ? 'মেসেঞ্জার কন্ট্রোল' : 'Messenger Controls',
-      icon: MessageCircle,
-    },
-    { id: 'marketplace', label: t('marketplace'), icon: ShoppingBag },
-    { id: 'ads', label: t('adminAdsReviewTab'), icon: Megaphone, badge: pendingAds.length },
-    { id: 'ad-pricing', label: t('adminAdPricingTab'), icon: Tag },
-    { id: 'payment-settings', label: t('adminPaymentGatewayTab'), icon: Wallet },
-    {
-      id: 'broadcast',
-      label: isBn ? 'ব্রডকাস্ট ও ব্যানার' : 'Broadcast & Banner',
-      icon: Megaphone,
-    },
-    {
-      id: 'roles',
-      label: isBn ? 'রোল ও পারমিশন' : 'Roles & Permissions',
-      icon: ShieldCheck,
-    },
-    {
-      id: 'site-settings',
-      label: isBn ? 'সাইট সেটিংস' : 'Site Settings',
-      icon: Sliders,
-    },
-    {
-      id: 'languages',
-      label: isBn ? 'ভাষা ম্যানেজার' : 'Language Manager',
-      icon: Globe,
-    },
-    {
-      id: 'storage',
-      label: isBn ? 'স্টোরেজ ও মিডিয়া' : 'Storage & Media',
-      icon: HardDrive,
-    },
-    {
-      id: 'security',
-      label: isBn ? 'সিকিউরিটি ও ব্যাকআপ' : 'Security & Backup',
-      icon: ShieldAlert,
-    },
-    { id: 'support', label: t('adminSupportTab'), icon: Headphones, badge: openTickets.length },
-    {
-      id: 'audit-log',
-      label: isBn ? 'অডিট লগ' : 'Audit Log',
-      icon: ShieldAlert,
+      id: 'system',
+      title: t('adminSectionSystem'),
+      items: [
+        { key: 'analytics', tab: 'analytics', label: t('adminAnalytics'), icon: BarChart3 },
+        { key: 'marketplace', tab: 'marketplace', label: t('marketplace'), icon: ShoppingBag },
+        {
+          key: 'ads',
+          tab: 'ads',
+          label: t('adminAdCampaigns'),
+          icon: Megaphone,
+          badge: pendingAds.length,
+        },
+        { key: 'broadcast', tab: 'broadcast', label: t('adminBroadcastBanner'), icon: Megaphone },
+        { key: 'roles', tab: 'roles', label: t('adminRolesPermissions'), icon: ShieldCheck },
+        { key: 'site-settings', tab: 'site-settings', label: t('adminSiteSettings'), icon: Sliders },
+        { key: 'languages', tab: 'languages', label: t('adminLanguageManager'), icon: Globe },
+        {
+          key: 'page-access',
+          tab: 'page-access',
+          label: t('adminPageAccessNav'),
+          icon: ShieldCheck,
+        },
+        {
+          key: 'privacy-controls',
+          tab: 'privacy-controls',
+          label: t('adminPrivacyControlsNav'),
+          icon: Eye,
+        },
+        {
+          key: 'accounts-security',
+          tab: 'accounts-security',
+          label: t('adminAccountsSecurityNav'),
+          icon: ShieldCheck,
+        },
+        { key: 'security', tab: 'security', label: t('adminSecurityCenter'), icon: ShieldAlert },
+      ],
     },
   ];
 
@@ -994,44 +1135,53 @@ export function AdminPanel({
       </div>
 
       {/* SaaS Left-Sidebar + Right Content Workspace */}
-      <div className="grid grid-cols-1 lg:grid-cols-[248px_1fr] gap-4 items-start">
-        <aside className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-2 flex lg:flex-col gap-1 overflow-x-auto lg:sticky lg:top-20">
-          {navItems.map((item) => {
-            const Icon = item.icon;
-            const active = tab === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => {
-                  setTab(item.id);
-                  setStatusMsg('');
-                  setErrorMsg('');
-                }}
-                className={`min-h-[42px] px-3 rounded-xl text-xs font-semibold flex items-center justify-between gap-2 whitespace-nowrap transition-colors ${
-                  active
-                    ? 'bg-blue-600 text-white'
-                    : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-                }`}
-              >
-                <span className="flex items-center gap-2">
-                  <Icon className="w-4 h-4 shrink-0" />
-                  <span>{item.label}</span>
-                </span>
-                {typeof item.badge === 'number' && item.badge > 0 && (
-                  <span
-                    className={`text-[11px] font-bold px-1.5 py-0.5 rounded-md tabular-nums ${
+      <div className="grid grid-cols-1 lg:grid-cols-[260px_1fr] gap-4 items-start">
+        <aside className="bg-white dark:bg-[#0e1a2b] rounded-2xl border border-slate-200/80 dark:border-[#1c2c42] p-2.5 flex lg:flex-col gap-3 overflow-x-auto lg:sticky lg:top-20 lg:max-h-[calc(100vh-6rem)] lg:overflow-y-auto">
+          {navSections.map((section) => (
+            <div key={section.id} className="flex lg:flex-col gap-1 shrink-0">
+              <p className="hidden lg:block px-3 pt-1.5 pb-1 text-[10px] font-bold tracking-wider uppercase text-slate-400 dark:text-slate-500">
+                {section.title}
+              </p>
+              {section.items.map((item) => {
+                const Icon = item.icon;
+                const active = activeNavId === item.key;
+                return (
+                  <button
+                    key={item.key}
+                    type="button"
+                    onClick={() => {
+                      setActiveNavId(item.key);
+                      setTab(item.tab);
+                      setStatusMsg('');
+                      setErrorMsg('');
+                      item.onSelect?.();
+                    }}
+                    className={`min-h-[38px] px-3 rounded-xl text-xs font-semibold flex items-center justify-between gap-2 whitespace-nowrap transition-colors ${
                       active
-                        ? 'bg-white/20 text-white'
-                        : 'bg-amber-100 dark:bg-amber-900/60 text-amber-800 dark:text-amber-200'
+                        ? 'bg-blue-600 text-white shadow-sm shadow-blue-600/20'
+                        : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-[#16253b]'
                     }`}
                   >
-                    {formatNumber(item.badge)}
-                  </span>
-                )}
-              </button>
-            );
-          })}
+                    <span className="flex items-center gap-2 min-w-0">
+                      <Icon className="w-4 h-4 shrink-0" />
+                      <span className="truncate">{item.label}</span>
+                    </span>
+                    {typeof item.badge === 'number' && item.badge > 0 && (
+                      <span
+                        className={`text-[10px] font-bold px-1.5 py-0.5 rounded-md tabular-nums shrink-0 ${
+                          active
+                            ? 'bg-white/20 text-white'
+                            : 'bg-amber-100 dark:bg-amber-900/50 text-amber-800 dark:text-amber-200'
+                        }`}
+                      >
+                        {formatNumber(item.badge)}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          ))}
         </aside>
 
         <div className="space-y-4 min-w-0">
@@ -1471,7 +1621,10 @@ export function AdminPanel({
               </div>
 
               {/* Withdrawal Requests Queue */}
-              <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-4 space-y-3">
+              <div
+                id="admin-withdrawals-section"
+                className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-4 space-y-3 scroll-mt-20"
+              >
                 <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
                   {isBn
                     ? `টাকা উত্তোলন অনুরোধ (${formatNumber(withdrawalRequests.length)}টি)`
@@ -2017,6 +2170,36 @@ export function AdminPanel({
                 </div>
               )}
             </div>
+          )}
+
+          {/* NEW DEDICATED ADMIN SECTIONS */}
+          {tab === 'page-access' && (
+            <PageAccessAdminTab
+              pages={pages}
+              users={users}
+              friendships={friendships}
+              onUpdatePageRoles={onUpdatePageRoles}
+              onTransferOwnership={onTransferPageOwnership}
+            />
+          )}
+
+          {tab === 'privacy-controls' && (
+            <PrivacyDefaultsAdminTab
+              defaults={privacyDefaults}
+              onSaveDefaults={onSavePrivacyDefaults}
+            />
+          )}
+
+          {tab === 'accounts-security' && (
+            <AccountsCenterAdminTab users={users} pages={pages} />
+          )}
+
+          {tab === 'copyright-strikes' && (
+            <CopyrightStrikesAdminTab
+              strikes={copyrightStrikes}
+              users={users}
+              onAction={onCopyrightAction}
+            />
           )}
 
           {/* TAB: Immutable Admin Audit Log */}
@@ -2670,8 +2853,22 @@ export function AdminPanel({
                         {item.title}
                       </p>
                       <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-                        ৳ {formatNumber(item.price)} · {item.category} · {item.location} ·{' '}
-                        {t('sellerLabel')}: {item.sellerName}
+                        ৳ {formatNumber(item.price)} ·{' '}
+                        {(() => {
+                          const catMap: Record<string, string> = {
+                            'ইলেকট্রনিক্স': t('mktCatElectronics'),
+                            'মোবাইল': t('mktCatMobile'),
+                            'ফ্যাশন': t('mktCatFashion'),
+                            'হোম অ্যান্ড লিভিং': t('mktCatHome'),
+                            'গাড়ি ও বাইক': t('mktCatVehicles'),
+                            'প্রপার্টি': t('mktCatProperty'),
+                            'বই': t('mktCatBooks'),
+                            'সার্ভিস': t('mktCatServices'),
+                            'অন্যান্য': t('catOther'),
+                          };
+                          return catMap[item.category] || item.category;
+                        })()}{' '}
+                        · {item.location} · {t('sellerLabel')}: {item.sellerName}
                       </p>
                       <p className="text-[11px] font-semibold mt-0.5">
                         <span

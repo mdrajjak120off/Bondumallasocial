@@ -1244,6 +1244,38 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["title", "message", "audience", "channel", "authorId", "authorName", "createdAt"]
+    },
+    "CopyrightStrike": {
+      "title": "CopyrightStrike",
+      "description": "Copyright infringement claims, strikes, and creator appeals.",
+      "type": "object",
+      "properties": {
+        "reporterId": { "type": "string" },
+        "reporterName": { "type": "string" },
+        "reporterEmail": { "type": "string" },
+        "accusedUserId": { "type": "string" },
+        "accusedUserName": { "type": "string" },
+        "targetType": { "type": "string", "enum": ["post", "short", "image"] },
+        "targetId": { "type": "string" },
+        "targetPreview": { "type": "string" },
+        "targetMediaUrl": { "type": "string" },
+        "originalProofUrl": { "type": "string" },
+        "reason": { "type": "string" },
+        "ownershipDeclaration": { "type": "boolean" },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "strike_issued", "content_removed", "dismissed", "appealed", "appeal_resolved"]
+        },
+        "appealMessage": { "type": "string" },
+        "adminNote": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "reporterId", "reporterName", "accusedUserId", "accusedUserName",
+        "targetType", "targetId", "originalProofUrl", "reason",
+        "ownershipDeclaration", "status", "createdAt", "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -1402,6 +1434,10 @@
     "/broadcasts/{broadcastId}": {
       "schema": { "$ref": "#/entities/Broadcast" },
       "description": "Admin broadcast notifications history."
+    },
+    "/copyrightStrikes/{strikeId}": {
+      "schema": { "$ref": "#/entities/CopyrightStrike" },
+      "description": "Copyright infringement claims, strikes, and creator appeals."
     }
   }
 }

@@ -32,6 +32,7 @@ import {
 } from 'lucide-react';
 import {
   AudienceVisibility,
+  Community,
   DarkModePreference,
   DEFAULT_USER_SETTINGS,
   LIMITS,
@@ -42,6 +43,7 @@ import {
   WithdrawalRequest,
 } from '../types/social';
 import { LANGUAGE_OPTIONS, useLanguage } from '../lib/i18n';
+import { AccountsCenterPanel } from './AccountsCenterPanel';
 
 interface SettingsPrivacyViewProps {
   currentUser: UserProfile;
@@ -71,15 +73,26 @@ interface SettingsPrivacyViewProps {
   onNavigateVerification: () => void;
   onNavigateHelp: () => void;
   onBack: () => void;
+  myPages?: Community[];
+  onOpenProfile?: (uid: string) => void;
+  initialCategory?: SettingsCategory;
 }
 
-type SettingsCategory = 'accounts' | 'tools' | 'preferences' | 'audience';
+export type SettingsCategory =
+  | 'accounts-center'
+  | 'accounts'
+  | 'public-content'
+  | 'tools'
+  | 'preferences'
+  | 'audience';
 
 function mergeSettings(raw?: UserSettings): Required<UserSettings> {
   return {
     security: { ...DEFAULT_USER_SETTINGS.security, ...(raw?.security || {}) },
     preferences: { ...DEFAULT_USER_SETTINGS.preferences, ...(raw?.preferences || {}) },
     audience: { ...DEFAULT_USER_SETTINGS.audience, ...(raw?.audience || {}) },
+    publicContent: { ...DEFAULT_USER_SETTINGS.publicContent, ...(raw?.publicContent || {}) },
+    accountsCenter: { ...DEFAULT_USER_SETTINGS.accountsCenter, ...(raw?.accountsCenter || {}) },
   };
 }
 
@@ -133,9 +146,12 @@ export function SettingsPrivacyView({
   onNavigateVerification,
   onNavigateHelp,
   onBack,
+  myPages = [],
+  onOpenProfile,
+  initialCategory = 'accounts-center',
 }: SettingsPrivacyViewProps) {
   const { language, setLanguage, t, formatNumber, formatTime } = useLanguage();
-  const [category, setCategory] = useState<SettingsCategory>('accounts');
+  const [category, setCategory] = useState<SettingsCategory>(initialCategory);
   const [saving, setSaving] = useState(false);
 
   const settings = useMemo(() => mergeSettings(currentUser.settings), [currentUser.settings]);
@@ -210,6 +226,34 @@ export function SettingsPrivacyView({
     }
   };
 
+  const updatePublicContent = async (
+    patch: Partial<NonNullable<UserSettings['publicContent']>>,
+  ) => {
+    setSaving(true);
+    try {
+      await onSaveSettings({
+        ...settings,
+        publicContent: { ...settings.publicContent, ...patch },
+      });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const updateAccountsCenter = async (
+    patch: Partial<NonNullable<UserSettings['accountsCenter']>>,
+  ) => {
+    setSaving(true);
+    try {
+      await onSaveSettings({
+        ...settings,
+        accountsCenter: { ...settings.accountsCenter, ...patch },
+      });
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const handleSavePrivateSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaving(true);
@@ -275,7 +319,9 @@ export function SettingsPrivacyView({
   }, [currentUser.isProfileLocked, settings]);
 
   const categories: { id: SettingsCategory; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
+    { id: 'accounts-center', label: t('acTitle'), icon: Shield },
     { id: 'accounts', label: t('settingsCatAccounts'), icon: ShieldCheck },
+    { id: 'public-content', label: t('publicContentNavLabel'), icon: Globe },
     { id: 'tools', label: t('settingsCatTools'), icon: SlidersHorizontal },
     { id: 'preferences', label: t('settingsCatPreferences'), icon: Moon },
     { id: 'audience', label: t('settingsCatAudience'), icon: Lock },
@@ -344,6 +390,122 @@ export function SettingsPrivacyView({
         </aside>
 
         <div className="space-y-4">
+          {/* CATEGORY 0: ACCOUNTS CENTER (META STYLE) */}
+          {category === 'accounts-center' && (
+            <AccountsCenterPanel
+              currentUser={currentUser}
+              userPrivateInfo={userPrivateInfo}
+              myPages={myPages}
+              settings={settings}
+              saving={saving}
+              onUpdateSecurity={updateSecurity}
+              onUpdateAccountsCenter={updateAccountsCenter}
+              onSavePrivateInfo={onSavePrivateInfo}
+              onChangePassword={onChangePassword}
+              onDownloadMyData={onDownloadMyData}
+              onRequestDelete={() => setShowDeleteConfirm(true)}
+              onNavigateVerification={onNavigateVerification}
+              onOpenProfile={onOpenProfile}
+            />
+          )}
+
+          {/* CATEGORY: FOLLOWERS & PUBLIC CONTENT */}
+          {category === 'public-content' && (
+            <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-4 sm:p-5 space-y-4">
+              <div className="flex items-center gap-2">
+                <Globe className="w-4 h-4 text-blue-600" />
+                <div>
+                  <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                    {t('publicContentTitle')}
+                  </h2>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    {t('publicContentDesc')}
+                  </p>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    {t('whoCanFollowLabel')}
+                  </label>
+                  <select
+                    value={settings.publicContent.whoCanFollow}
+                    disabled={saving}
+                    onChange={(e) =>
+                      updatePublicContent({
+                        whoCanFollow: e.target.value as 'public' | 'friends',
+                      })
+                    }
+                    className="w-full min-h-[40px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-xs font-semibold text-slate-900 dark:text-slate-100"
+                  >
+                    <option value="public">{t('audiencePublic')}</option>
+                    <option value="friends">{t('audienceFriends')}</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    {t('publicPostCommentsLabel')}
+                  </label>
+                  <select
+                    value={settings.publicContent.publicPostComments}
+                    disabled={saving}
+                    onChange={(e) =>
+                      updatePublicContent({
+                        publicPostComments: e.target.value as 'public' | 'friends' | 'mentioned',
+                      })
+                    }
+                    className="w-full min-h-[40px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-xs font-semibold text-slate-900 dark:text-slate-100"
+                  >
+                    <option value="public">{t('audiencePublic')}</option>
+                    <option value="friends">{t('audienceFriends')}</option>
+                    <option value="mentioned">{t('audienceMentioned')}</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    {t('publicPostNotifsLabel')}
+                  </label>
+                  <select
+                    value={settings.publicContent.publicPostNotifications}
+                    disabled={saving}
+                    onChange={(e) =>
+                      updatePublicContent({
+                        publicPostNotifications: e.target.value as 'public' | 'friends',
+                      })
+                    }
+                    className="w-full min-h-[40px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-xs font-semibold text-slate-900 dark:text-slate-100"
+                  >
+                    <option value="public">{t('audiencePublic')}</option>
+                    <option value="friends">{t('audienceFriends')}</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    {t('publicProfileInfoLabel')}
+                  </label>
+                  <select
+                    value={settings.publicContent.publicProfileInfo}
+                    disabled={saving}
+                    onChange={(e) =>
+                      updatePublicContent({
+                        publicProfileInfo: e.target.value as AudienceVisibility,
+                      })
+                    }
+                    className="w-full min-h-[40px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-xs font-semibold text-slate-900 dark:text-slate-100"
+                  >
+                    <option value="public">{t('audiencePublic')}</option>
+                    <option value="friends">{t('audienceFriends')}</option>
+                    <option value="only_me">{t('audienceOnlyMe')}</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+          )}
+
           {/* CATEGORY 1: ACCOUNTS & SECURITY */}
           {category === 'accounts' && (
             <div className="space-y-4">
@@ -1093,10 +1255,47 @@ export function SettingsPrivacyView({
                       {t('whoCanSeeFriendsLabel')}
                     </label>
                     <select
-                      value={settings.audience.friendsListVisibility}
+                      value={settings.audience.friendsVisibility || settings.audience.friendsListVisibility}
                       onChange={(e) =>
                         updateAudience({
                           friendsListVisibility: e.target.value as AudienceVisibility,
+                          friendsVisibility: e.target.value as AudienceVisibility,
+                        })
+                      }
+                      className="w-full min-h-[40px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-xs font-semibold text-slate-900 dark:text-slate-100"
+                    >
+                      <option value="public">{t('publicShortOption')}</option>
+                      <option value="friends">{t('onlyFriendsOption')}</option>
+                      <option value="only_me">{t('onlyMeOption')}</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                      {t('whoCanSeeFollowersLabel')}
+                    </label>
+                    <select
+                      value={settings.audience.followersVisibility || 'public'}
+                      onChange={(e) =>
+                        updateAudience({
+                          followersVisibility: e.target.value as AudienceVisibility,
+                        })
+                      }
+                      className="w-full min-h-[40px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-xs font-semibold text-slate-900 dark:text-slate-100"
+                    >
+                      <option value="public">{t('publicShortOption')}</option>
+                      <option value="friends">{t('onlyFriendsOption')}</option>
+                      <option value="only_me">{t('onlyMeOption')}</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                      {t('whoCanSeeFollowingLabel')}
+                    </label>
+                    <select
+                      value={settings.audience.followingVisibility || 'public'}
+                      onChange={(e) =>
+                        updateAudience({
+                          followingVisibility: e.target.value as AudienceVisibility,
                         })
                       }
                       className="w-full min-h-[40px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-xs font-semibold text-slate-900 dark:text-slate-100"

@@ -1118,7 +1118,7 @@ export function LanguageManagerTab({
           type="text"
           value={newBn}
           onChange={(e) => setNewBn(e.target.value)}
-          placeholder="বাংলা টেক্সট"
+          placeholder="Bengali text"
           className="min-h-[36px] rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 px-3"
         />
         <button

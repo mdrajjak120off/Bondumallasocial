@@ -123,6 +123,32 @@ export interface UserSettings {
     storyReshare?: boolean;
     tagReviewEnabled?: boolean;
     showActiveStatus?: boolean;
+    followersVisibility?: AudienceVisibility;
+    followingVisibility?: AudienceVisibility;
+    friendsVisibility?: AudienceVisibility;
+  };
+  publicContent?: {
+    whoCanFollow?: 'public' | 'friends';
+    publicPostComments?: 'public' | 'friends' | 'mentioned';
+    publicPostNotifications?: 'public' | 'friends';
+    publicProfileInfo?: 'public' | 'friends' | 'only_me';
+  };
+  accountsCenter?: {
+    crossAccountLogin?: boolean;
+    connectedExperiences?: boolean;
+    passkeyEnabled?: boolean;
+    memorializationContact?: string;
+    linkedPaymentMethods?: string[];
+    activeSessions?: {
+      id: string;
+      device: string;
+      location: string;
+      lastActiveMs: number;
+      current?: boolean;
+    }[];
+    recentAdvertisers?: string[];
+    securityCheckupDoneAtMs?: number;
+    deactivationRequested?: boolean;
   };
 }
 
@@ -169,6 +195,26 @@ export const DEFAULT_USER_SETTINGS: Required<UserSettings> = {
     storyReshare: true,
     tagReviewEnabled: false,
     showActiveStatus: true,
+    followersVisibility: 'public',
+    followingVisibility: 'public',
+    friendsVisibility: 'public',
+  },
+  publicContent: {
+    whoCanFollow: 'public',
+    publicPostComments: 'public',
+    publicPostNotifications: 'public',
+    publicProfileInfo: 'public',
+  },
+  accountsCenter: {
+    crossAccountLogin: true,
+    connectedExperiences: true,
+    passkeyEnabled: false,
+    memorializationContact: '',
+    linkedPaymentMethods: [],
+    activeSessions: [],
+    recentAdvertisers: [],
+    securityCheckupDoneAtMs: 0,
+    deactivationRequested: false,
   },
 };
 
@@ -195,6 +241,7 @@ export interface UserProfile {
   lastSeenMs?: number;
   followersCount?: number;
   followingCount?: number;
+  copyrightStrikesCount?: number;
   monetizationStatus?: 'none' | 'pending' | 'approved' | 'rejected';
   walletBalance?: number;
   adWalletBalance?: number;
@@ -316,6 +363,7 @@ export interface Post {
   linkType?: LinkType;
   isBranded?: boolean;
   brandPartnerName?: string;
+  commentAudience?: 'public' | 'friends' | 'mentioned';
   isSample: boolean;
   createdAtMs: number;
   updatedAtMs: number;
@@ -1076,4 +1124,47 @@ export interface BroadcastItem {
   authorName: string;
   createdAtMs: number;
 }
+
+export type CopyrightTargetType = 'post' | 'short' | 'image';
+
+export type CopyrightStrikeStatus =
+  | 'pending'
+  | 'strike_issued'
+  | 'content_removed'
+  | 'dismissed'
+  | 'appealed'
+  | 'appeal_resolved';
+
+export interface CopyrightStrike {
+  id: string;
+  reporterId: string;
+  reporterName: string;
+  reporterEmail: string;
+  accusedUserId: string;
+  accusedUserName: string;
+  targetType: CopyrightTargetType;
+  targetId: string;
+  targetPreview: string;
+  targetMediaUrl: string;
+  originalProofUrl: string;
+  reason: string;
+  ownershipDeclaration: boolean;
+  status: CopyrightStrikeStatus;
+  appealMessage: string;
+  adminNote: string;
+  createdAtMs: number;
+  updatedAtMs: number;
+}
+
+export interface PrivacyGlobalDefaults {
+  followersVisibility: AudienceVisibility;
+  followingVisibility: AudienceVisibility;
+  friendsVisibility: AudienceVisibility;
+  whoCanFollow: 'public' | 'friends';
+  publicPostComments: 'public' | 'friends' | 'mentioned';
+  publicPostNotifications: 'public' | 'friends';
+  publicProfileInfo: 'public' | 'friends' | 'only_me';
+  updatedAtMs: number;
+}
+
 

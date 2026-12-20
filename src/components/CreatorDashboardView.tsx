@@ -51,6 +51,7 @@ import {
   AdminRevenueEntry,
   ApplyableBadgeType,
   Community,
+  CopyrightStrike,
   CreatorSettings,
   DEFAULT_MONETIZATION_CONFIG,
   FanEngagementTools,
@@ -90,6 +91,7 @@ export type CreatorToolId =
   | 'invite-friends'
   | 'moderation-assist'
   | 'page-access'
+  | 'copyright'
   | 'branded-content'
   | 'linked-accounts';
 
@@ -129,7 +131,12 @@ interface CreatorDashboardViewProps {
     page: Community,
     admins: string[],
     editors: string[],
+    moderators?: string[],
   ) => Promise<void>;
+  onTransferPageOwnership?: (page: Community, newOwner: UserProfile) => Promise<void>;
+  copyrightStrikes?: CopyrightStrike[];
+  onAppealCopyrightStrike?: (strike: CopyrightStrike, appealMessage: string) => Promise<void>;
+  onOpenCopyrightModal?: () => void;
   onSendInvite: (
     targetType: 'page' | 'group',
     community: Community,
@@ -289,6 +296,9 @@ export function CreatorDashboardView({
   revenueEntries,
   onSaveCreatorSettings,
   onUpdatePageRoles,
+  onTransferPageOwnership,
+  copyrightStrikes = [],
+  onAppealCopyrightStrike,
   onSendInvite,
   onRespondInvite,
   onUpdatePostMeta,
@@ -358,6 +368,9 @@ export function CreatorDashboardView({
   // Page access roles state
   const [rolePageId, setRolePageId] = useState<string>('');
   const [roleUserSearch, setRoleUserSearch] = useState('');
+  const [roleSourceTab, setRoleSourceTab] = useState<'friends' | 'search'>('friends');
+  const [transferOwnerId, setTransferOwnerId] = useState('');
+  const [appealDrafts, setAppealDrafts] = useState<Record<string, string>>({});
 
   // Linked accounts local draft state
   const [igLink, setIgLink] = useState('');
@@ -906,10 +919,17 @@ export function CreatorDashboardView({
     },
     {
       id: 'page-access',
-      title: isBn ? 'পেজ ও প্রোফাইল অ্যাক্সেস (Access)' : 'Page & Profile Access',
-      subtitle: isBn ? 'অ্যাডমিন ও এডিটর রোল পরিচালনা' : 'Manage Page Admin & Editor roles',
+      title: t('pageAccessOnlyTitle'),
+      subtitle: t('pageAccessOnlySubtitle'),
       icon: UserCheck,
       accent: 'bg-teal-50 dark:bg-teal-950/60 text-teal-700 dark:text-teal-400',
+    },
+    {
+      id: 'copyright',
+      title: t('copyrightToolsTitle'),
+      subtitle: t('copyrightToolsSubtitle'),
+      icon: ShieldAlert,
+      accent: 'bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-400',
     },
     {
       id: 'branded-content',
@@ -3144,46 +3164,22 @@ export function CreatorDashboardView({
               </form>
             )}
 
-            {/* TOOL 7: Page / Profile Access */}
+            {/* TOOL 7: Page Access Control (Pages Only) */}
             {activeTool === 'page-access' && (
               <div className="space-y-3.5">
                 <div>
                   <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
-                    {isBn
-                      ? 'পেজ ও প্রোফাইল অ্যাক্সেস নিয়ন্ত্রণ (Page / Profile Access)'
-                      : 'Page & Profile Access Control'}
+                    {t('pageAccessOnlyTitle')}
                   </h3>
                   <p className="text-xs text-slate-500 dark:text-slate-400">
-                    {isBn
-                      ? 'আপনার তৈরি পেজ পরিচালনার জন্য অ্যাডমিন (Admin) বা এডিটর (Editor) রোল নির্ধারণ করুন।'
-                      : 'Assign Admin or Editor roles to help manage your Pages.'}
+                    {t('pageAccessOnlyDesc')}
                   </p>
-                </div>
-
-                <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-700 p-3.5 flex items-center justify-between gap-3">
-                  <div>
-                    <p className="text-xs font-bold text-slate-900 dark:text-slate-100">
-                      {isBn
-                        ? `ব্যক্তিগত প্রোফাইল অ্যাক্সেস: ${currentUser.displayName}`
-                        : `Personal Profile Access: ${currentUser.displayName}`}
-                    </p>
-                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                      {isBn
-                        ? 'প্রোফাইল মালিক (পূর্ণ নিয়ন্ত্রণ) · নিজের কন্টেন্ট ও সেটিংস কেবল আপনিই পরিবর্তন করতে পারেন।'
-                        : 'Profile Owner (Full Control) · Only you can modify your content and settings.'}
-                    </p>
-                  </div>
-                  <span className="text-[11px] font-bold text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-950/60 px-2.5 py-1 rounded-lg">
-                    Owner
-                  </span>
                 </div>
 
                 {myPages.length === 0 ? (
                   <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-700 p-5 text-center space-y-2">
                     <p className="text-xs text-slate-600 dark:text-slate-400">
-                      {isBn
-                        ? 'পেজ অ্যাক্সেস রোল পরিচালনা করতে আপনার নিজের তৈরি অন্তত একটি পেজ থাকতে হবে।'
-                        : 'You must create at least one Page to manage page access roles.'}
+                      {t('pageAccessCreateFirstHint')}
                     </p>
                     <button
                       type="button"
@@ -3197,7 +3193,7 @@ export function CreatorDashboardView({
                   <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-700 p-3.5 space-y-3">
                     <div>
                       <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
-                        {isBn ? 'পেজ নির্বাচন করুন' : 'Select Page'}
+                        {t('selectPageLabel')}
                       </label>
                       <select
                         value={rolePageId}
@@ -3212,127 +3208,318 @@ export function CreatorDashboardView({
                       </select>
                     </div>
 
-                    {activeRolePage && (
-                      <>
-                        <div className="relative">
-                          <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                          <input
-                            type="search"
-                            value={roleUserSearch}
-                            onChange={(e) => setRoleUserSearch(e.target.value)}
-                            placeholder={
-                              isBn
-                                ? 'অ্যাডমিন বা এডিটর যোগ করতে ব্যবহারকারী খুঁজুন...'
-                                : 'Search users to assign Admin or Editor...'
-                            }
-                            className="w-full min-h-[38px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 pl-8 pr-3 text-xs text-slate-900 dark:text-slate-100"
-                          />
-                        </div>
+                    {activeRolePage && (() => {
+                      const friendUidSet = new Set(
+                        friendships
+                          .filter((f) => f.status === 'accepted')
+                          .map((f) =>
+                            f.requesterId === currentUser.uid ? f.recipientId : f.requesterId,
+                          ),
+                      );
+                      const rawQuery = roleUserSearch.trim();
+                      const extractedId = (() => {
+                        const match = rawQuery.match(/profile\/([A-Za-z0-9_-]+)/);
+                        return match ? match[1] : rawQuery;
+                      })();
+                      const candidates = otherUsers.filter((u) => {
+                        if (roleSourceTab === 'friends') {
+                          return friendUidSet.has(u.uid);
+                        }
+                        if (!rawQuery) return true;
+                        const qLower = rawQuery.toLowerCase();
+                        return (
+                          u.displayName.toLowerCase().includes(qLower) ||
+                          u.uid === extractedId ||
+                          u.uid.toLowerCase().includes(qLower)
+                        );
+                      });
 
-                        <div className="divide-y divide-slate-100 dark:divide-slate-800 max-h-60 overflow-y-auto">
-                          {otherUsers
-                            .filter((u) =>
-                              roleUserSearch.trim()
-                                ? u.displayName
-                                    .toLowerCase()
-                                    .includes(roleUserSearch.trim().toLowerCase())
-                                : true,
-                            )
-                            .slice(0, 20)
-                            .map((u) => {
-                              const currentAdmins = activeRolePage.admins || [];
-                              const currentEditors = activeRolePage.editors || [];
-                              const isPageAdmin = currentAdmins.includes(u.uid);
-                              const isPageEditor = currentEditors.includes(u.uid);
+                      return (
+                        <>
+                          <div className="flex gap-1.5 bg-slate-100 dark:bg-slate-800 p-1 rounded-xl">
+                            <button
+                              type="button"
+                              onClick={() => setRoleSourceTab('friends')}
+                              className={`flex-1 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                                roleSourceTab === 'friends'
+                                  ? 'bg-white dark:bg-slate-900 text-blue-600 shadow-xs'
+                                  : 'text-slate-600 dark:text-slate-400'
+                              }`}
+                            >
+                              {t('pickFromFriendsTab')} ({friendUidSet.size})
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setRoleSourceTab('search')}
+                              className={`flex-1 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                                roleSourceTab === 'search'
+                                  ? 'bg-white dark:bg-slate-900 text-blue-600 shadow-xs'
+                                  : 'text-slate-600 dark:text-slate-400'
+                              }`}
+                            >
+                              {t('searchByNameIdUrlTab')}
+                            </button>
+                          </div>
 
-                              const setRole = async (role: 'admin' | 'editor' | 'none') => {
-                                const nextAdmins = currentAdmins.filter((id) => id !== u.uid);
-                                const nextEditors = currentEditors.filter((id) => id !== u.uid);
-                                if (role === 'admin') nextAdmins.push(u.uid);
-                                if (role === 'editor') nextEditors.push(u.uid);
-                                setBusyAction(true);
-                                try {
-                                  await onUpdatePageRoles(activeRolePage, nextAdmins, nextEditors);
-                                } finally {
-                                  setBusyAction(false);
-                                }
-                              };
+                          {roleSourceTab === 'search' && (
+                            <div className="relative">
+                              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                              <input
+                                type="search"
+                                value={roleUserSearch}
+                                onChange={(e) => setRoleUserSearch(e.target.value)}
+                                placeholder={t('searchProfileNameIdUrlPlaceholder')}
+                                className="w-full min-h-[38px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 pl-8 pr-3 text-xs text-slate-900 dark:text-slate-100"
+                              />
+                            </div>
+                          )}
 
-                              return (
-                                <div
-                                  key={u.uid}
-                                  className="py-2.5 flex flex-wrap items-center justify-between gap-2"
-                                >
-                                  <div className="flex items-center gap-2.5 min-w-0">
-                                    <UserAvatar
-                                      name={u.displayName}
-                                      photoUrl={u.photoUrl}
-                                      size="xs"
-                                    />
-                                    <div className="min-w-0">
-                                      <p className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
-                                        {u.displayName}
-                                      </p>
-                                      <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                                        {isPageAdmin
-                                          ? isBn
-                                            ? 'বর্তমান রোল: অ্যাডমিন'
-                                            : 'Current Role: Admin'
-                                          : isPageEditor
-                                            ? isBn
-                                              ? 'বর্তমান রোল: এডিটর'
-                                              : 'Current Role: Editor'
-                                            : isBn
-                                              ? 'কোনো রোল নেই'
-                                              : 'No role assigned'}
-                                      </p>
+                          <div className="divide-y divide-slate-100 dark:divide-slate-800 max-h-64 overflow-y-auto">
+                            {candidates.length === 0 ? (
+                              <p className="text-xs text-slate-500 text-center py-6">
+                                {roleSourceTab === 'friends'
+                                  ? t('noFriendsForPageAccess')
+                                  : t('noMatchingUsersFound')}
+                              </p>
+                            ) : (
+                              candidates.slice(0, 25).map((u) => {
+                                const currentAdmins = activeRolePage.admins || [];
+                                const currentEditors = activeRolePage.editors || [];
+                                const currentMods = activeRolePage.moderators || [];
+                                const isPageAdmin = currentAdmins.includes(u.uid);
+                                const isPageEditor = currentEditors.includes(u.uid);
+                                const isPageMod = currentMods.includes(u.uid);
+
+                                const setRole = async (
+                                  role: 'admin' | 'editor' | 'moderator' | 'none',
+                                ) => {
+                                  const nextAdmins = currentAdmins.filter((id) => id !== u.uid);
+                                  const nextEditors = currentEditors.filter((id) => id !== u.uid);
+                                  const nextMods = currentMods.filter((id) => id !== u.uid);
+                                  if (role === 'admin') nextAdmins.push(u.uid);
+                                  if (role === 'editor') nextEditors.push(u.uid);
+                                  if (role === 'moderator') nextMods.push(u.uid);
+                                  setBusyAction(true);
+                                  try {
+                                    await onUpdatePageRoles(
+                                      activeRolePage,
+                                      nextAdmins,
+                                      nextEditors,
+                                      nextMods,
+                                    );
+                                  } finally {
+                                    setBusyAction(false);
+                                  }
+                                };
+
+                                return (
+                                  <div
+                                    key={u.uid}
+                                    className="py-2.5 flex flex-wrap items-center justify-between gap-2"
+                                  >
+                                    <div className="flex items-center gap-2.5 min-w-0">
+                                      <UserAvatar
+                                        name={u.displayName}
+                                        photoUrl={u.photoUrl}
+                                        size="xs"
+                                      />
+                                      <div className="min-w-0">
+                                        <p className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
+                                          {u.displayName}
+                                        </p>
+                                        <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                                          {isPageAdmin
+                                            ? 'Admin'
+                                            : isPageEditor
+                                              ? 'Editor'
+                                              : isPageMod
+                                                ? 'Moderator'
+                                                : `ID: ${u.uid.slice(0, 10)}`}
+                                        </p>
+                                      </div>
+                                    </div>
+
+                                    <div className="flex flex-wrap items-center gap-1">
+                                      <button
+                                        type="button"
+                                        disabled={busyAction}
+                                        onClick={() => setRole(isPageAdmin ? 'none' : 'admin')}
+                                        className={`min-h-[30px] px-2.5 rounded-lg text-[11px] font-semibold ${
+                                          isPageAdmin
+                                            ? 'bg-blue-600 text-white'
+                                            : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200'
+                                        }`}
+                                      >
+                                        {isPageAdmin ? 'Admin ✓' : 'Admin'}
+                                      </button>
+                                      <button
+                                        type="button"
+                                        disabled={busyAction}
+                                        onClick={() => setRole(isPageEditor ? 'none' : 'editor')}
+                                        className={`min-h-[30px] px-2.5 rounded-lg text-[11px] font-semibold ${
+                                          isPageEditor
+                                            ? 'bg-teal-600 text-white'
+                                            : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200'
+                                        }`}
+                                      >
+                                        {isPageEditor ? 'Editor ✓' : 'Editor'}
+                                      </button>
+                                      <button
+                                        type="button"
+                                        disabled={busyAction}
+                                        onClick={() => setRole(isPageMod ? 'none' : 'moderator')}
+                                        className={`min-h-[30px] px-2.5 rounded-lg text-[11px] font-semibold ${
+                                          isPageMod
+                                            ? 'bg-indigo-600 text-white'
+                                            : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200'
+                                        }`}
+                                      >
+                                        {isPageMod ? 'Mod ✓' : 'Mod'}
+                                      </button>
                                     </div>
                                   </div>
+                                );
+                              })
+                            )}
+                          </div>
 
-                                  <div className="flex items-center gap-1.5">
-                                    <button
-                                      type="button"
-                                      disabled={busyAction}
-                                      onClick={() => setRole(isPageAdmin ? 'none' : 'admin')}
-                                      className={`min-h-[32px] px-2.5 rounded-lg text-[11px] font-semibold ${
-                                        isPageAdmin
-                                          ? 'bg-blue-600 text-white'
-                                          : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-blue-50 dark:hover:bg-blue-950/60'
-                                      }`}
-                                    >
-                                      {isPageAdmin
-                                        ? isBn
-                                          ? 'অ্যাডমিন ✓'
-                                          : 'Admin ✓'
-                                        : isBn
-                                          ? 'অ্যাডমিন করুন'
-                                          : 'Make Admin'}
-                                    </button>
-                                    <button
-                                      type="button"
-                                      disabled={busyAction}
-                                      onClick={() => setRole(isPageEditor ? 'none' : 'editor')}
-                                      className={`min-h-[32px] px-2.5 rounded-lg text-[11px] font-semibold ${
-                                        isPageEditor
-                                          ? 'bg-teal-600 text-white'
-                                          : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-teal-50 dark:hover:bg-teal-950/60'
-                                      }`}
-                                    >
-                                      {isPageEditor
-                                        ? isBn
-                                          ? 'এডিটর ✓'
-                                          : 'Editor ✓'
-                                        : isBn
-                                          ? 'এডিটর করুন'
-                                          : 'Make Editor'}
-                                    </button>
-                                  </div>
-                                </div>
-                              );
-                            })}
+                          {onTransferPageOwnership && activeRolePage.creatorId === currentUser.uid && (
+                            <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-2">
+                              <p className="text-xs font-bold text-amber-700 dark:text-amber-400">
+                                {t('transferOwnershipTitle')}
+                              </p>
+                              <div className="flex flex-wrap gap-2">
+                                <select
+                                  value={transferOwnerId}
+                                  onChange={(e) => setTransferOwnerId(e.target.value)}
+                                  className="flex-1 min-h-[36px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-xs text-slate-900 dark:text-slate-100"
+                                >
+                                  <option value="">{t('selectNewOwnerLabel')}</option>
+                                  {otherUsers.slice(0, 60).map((u) => (
+                                    <option key={u.uid} value={u.uid}>
+                                      {u.displayName}
+                                    </option>
+                                  ))}
+                                </select>
+                                <button
+                                  type="button"
+                                  disabled={!transferOwnerId || busyAction}
+                                  onClick={async () => {
+                                    const newOwner = otherUsers.find((u) => u.uid === transferOwnerId);
+                                    if (!newOwner) return;
+                                    setBusyAction(true);
+                                    try {
+                                      await onTransferPageOwnership(activeRolePage, newOwner);
+                                      setTransferOwnerId('');
+                                    } finally {
+                                      setBusyAction(false);
+                                    }
+                                  }}
+                                  className="min-h-[36px] px-4 rounded-xl bg-amber-600 text-white text-xs font-semibold disabled:opacity-50"
+                                >
+                                  {t('transferBtn')}
+                                </button>
+                              </div>
+                            </div>
+                          )}
+                        </>
+                      );
+                    })()}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* TOOL: Copyright Tools & Strikes */}
+            {activeTool === 'copyright' && (
+              <div className="space-y-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                      {t('copyrightToolsTitle')}
+                    </h3>
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                      {t('copyrightToolsDesc')}
+                    </p>
+                  </div>
+                  <div className="rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-900/50 px-3 py-1.5 text-xs font-bold text-rose-700 dark:text-rose-300 tabular-nums">
+                    {t('strikesCountLabel')}:{' '}
+                    {formatNumber(Number(currentUser.copyrightStrikesCount || 0))}
+                  </div>
+                </div>
+
+                {copyrightStrikes.length === 0 ? (
+                  <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-700 p-6 text-center space-y-1.5">
+                    <ShieldCheck className="w-8 h-8 text-emerald-500 mx-auto" />
+                    <p className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+                      {t('noCopyrightStrikesTitle')}
+                    </p>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      {t('noCopyrightStrikesDesc')}
+                    </p>
+                  </div>
+                ) : (
+                  <div className="space-y-2.5">
+                    {copyrightStrikes.map((s) => {
+                      const isAccused = s.accusedUserId === currentUser.uid;
+                      return (
+                        <div
+                          key={s.id}
+                          className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-700 p-3.5 space-y-2"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <p className="text-xs font-bold text-slate-900 dark:text-slate-100">
+                              {isAccused ? t('strikeReceivedLabel') : t('claimSubmittedLabel')} ·{' '}
+                              {s.targetType.toUpperCase()}
+                            </p>
+                            <span className="text-[10px] font-bold uppercase text-amber-600 dark:text-amber-400">
+                              {s.status.replace(/_/g, ' ')}
+                            </span>
+                          </div>
+                          <p className="text-xs text-slate-600 dark:text-slate-300">{s.reason}</p>
+                          <p className="text-[11px] text-slate-400">{formatTime(s.createdAtMs)}</p>
+                          {s.adminNote && (
+                            <p className="text-[11px] text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-950/40 rounded-lg px-2.5 py-1.5">
+                              Admin: {s.adminNote}
+                            </p>
+                          )}
+                          {isAccused &&
+                            onAppealCopyrightStrike &&
+                            (s.status === 'strike_issued' || s.status === 'content_removed') && (
+                              <div className="flex flex-col sm:flex-row gap-2 pt-1">
+                                <input
+                                  type="text"
+                                  value={appealDrafts[s.id] || ''}
+                                  onChange={(e) =>
+                                    setAppealDrafts((prev) => ({ ...prev, [s.id]: e.target.value }))
+                                  }
+                                  placeholder={t('appealPlaceholder')}
+                                  className="flex-1 min-h-[36px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-xs text-slate-900 dark:text-slate-100"
+                                />
+                                <button
+                                  type="button"
+                                  disabled={busyAction || !(appealDrafts[s.id] || '').trim()}
+                                  onClick={async () => {
+                                    setBusyAction(true);
+                                    try {
+                                      await onAppealCopyrightStrike(
+                                        s,
+                                        (appealDrafts[s.id] || '').trim(),
+                                      );
+                                      setAppealDrafts((prev) => ({ ...prev, [s.id]: '' }));
+                                    } finally {
+                                      setBusyAction(false);
+                                    }
+                                  }}
+                                  className="min-h-[36px] px-4 rounded-xl bg-blue-600 text-white text-xs font-semibold disabled:opacity-50"
+                                >
+                                  {t('submitAppealBtn')}
+                                </button>
+                              </div>
+                            )}
                         </div>
-                      </>
-                    )}
+                      );
+                    })}
                   </div>
                 )}
               </div>
