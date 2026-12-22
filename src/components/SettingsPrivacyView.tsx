@@ -62,6 +62,7 @@ interface SettingsPrivacyViewProps {
   }) => Promise<void>;
   onSaveProfileMeta: (updates: {
     isProfileLocked?: boolean;
+    isPictureGuardOn?: boolean;
     work?: string;
     education?: string;
     relationshipStatus?: string;
@@ -1154,6 +1155,42 @@ export function SettingsPrivacyView({
                   }`}
                 >
                   {currentUser.isProfileLocked ? t('unlockProfileBtn') : t('lockProfileBtn')}
+                </button>
+              </div>
+
+              {/* Profile Picture Shield */}
+              <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-start gap-3">
+                  <div className="w-10 h-10 rounded-xl bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400 flex items-center justify-center shrink-0">
+                    <ShieldCheck className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                      {t('profileShieldTitle')}
+                    </h2>
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                      {t('profileShieldDesc')}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={async () => {
+                    setSaving(true);
+                    try {
+                      await onSaveProfileMeta({ isPictureGuardOn: !currentUser.isPictureGuardOn });
+                    } finally {
+                      setSaving(false);
+                    }
+                  }}
+                  className={`min-h-[40px] px-4 rounded-xl text-xs font-semibold transition-colors ${
+                    currentUser.isPictureGuardOn
+                      ? 'bg-blue-600 text-white hover:bg-blue-700'
+                      : 'bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/60'
+                  }`}
+                >
+                  {currentUser.isPictureGuardOn ? t('turnOffShieldBtn') : t('turnOnShieldBtn')}
                 </button>
               </div>
 

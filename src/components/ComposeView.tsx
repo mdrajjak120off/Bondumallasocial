@@ -80,6 +80,7 @@ export interface ComposePostPayload {
   isBranded?: boolean;
   brandPartnerName?: string;
   mentions?: string[];
+  checkIn?: string;
 }
 
 interface ComposeViewProps {
@@ -297,6 +298,7 @@ export function ComposeView({
         isBranded,
         brandPartnerName: cleanPartner,
         mentions,
+        checkIn: showLocation ? locationText.trim().slice(0, 120) : '',
       });
       setText('');
       setPhotoUrl('');

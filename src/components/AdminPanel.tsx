@@ -21,9 +21,11 @@ import {
   Info,
   LayoutDashboard,
   Loader2,
+  Lock,
   Megaphone,
   MessageCircle,
   Navigation,
+  Pause,
   Pencil,
   Plus,
   Search,
@@ -44,11 +46,13 @@ import {
   AdCampaign,
   AdFundRequest,
   AdPackage,
+  AdRevenueConfig,
   AdminAuditLog,
   AdminRevenueEntry,
   Announcement,
   Community,
   CreatorSettings,
+  DEFAULT_AD_REVENUE_CONFIG,
   DEFAULT_MONETIZATION_CONFIG,
   FundraiserItem,
   LIMITS,
@@ -159,6 +163,7 @@ interface AdminPanelProps {
   announcements: Announcement[];
   paymentConfig: PaymentConfig;
   monetizationConfig: MonetizationConfig;
+  adRevenueConfig?: AdRevenueConfig;
   monetizationApps: MonetizationApplication[];
   withdrawalRequests: WithdrawalRequest[];
   verificationRequests: VerificationRequest[];
@@ -184,7 +189,7 @@ interface AdminPanelProps {
   onDeleteMarketplaceItem: (item: MarketplaceItem) => Promise<void>;
   onUpdateAdStatus: (
     ad: AdCampaign,
-    status: 'approved' | 'rejected',
+    status: 'approved' | 'paused' | 'rejected',
     adminNote: string,
   ) => Promise<void>;
   onDeleteAd: (ad: AdCampaign) => Promise<void>;
@@ -195,6 +200,7 @@ interface AdminPanelProps {
   onSeedStarterPackages: () => Promise<void>;
   onToggleAllowCustomBudget: (allow: boolean) => Promise<void>;
   onSaveMonetizationConfig: (config: Omit<MonetizationConfig, 'updatedAtMs'>) => Promise<void>;
+  onSaveAdRevenueConfig?: (config: Omit<AdRevenueConfig, 'updatedAtMs'>) => Promise<void>;
   onReviewMonetizationApp: (
     app: MonetizationApplication,
     status: 'approved' | 'rejected',
@@ -304,6 +310,7 @@ export function AdminPanel({
   announcements,
   paymentConfig,
   monetizationConfig,
+  adRevenueConfig,
   monetizationApps,
   withdrawalRequests,
   verificationRequests,
@@ -332,6 +339,7 @@ export function AdminPanel({
   onSeedStarterPackages,
   onToggleAllowCustomBudget,
   onSaveMonetizationConfig,
+  onSaveAdRevenueConfig,
   onReviewMonetizationApp,
   onReviewWithdrawal,
   onReviewVerification,
@@ -374,7 +382,7 @@ export function AdminPanel({
   const [contentSubTab, setContentSubTab] = useState<
     'reports' | 'posts' | 'shorts' | 'pages' | 'groups'
   >('reports');
-  const [adFilter, setAdFilter] = useState<'pending' | 'approved' | 'rejected' | 'all'>('pending');
+  const [adFilter, setAdFilter] = useState<'pending' | 'approved' | 'paused' | 'rejected' | 'all'>('pending');
   const [verifBadgeFilter, setVerifBadgeFilter] = useState<
     'all' | 'creator' | 'short_creator' | 'gaming' | 'blue'
   >('all');
@@ -577,6 +585,64 @@ export function AdminPanel({
     setRatePerViewShort(String(monetizationConfig.ratePerViewShort ?? 0.1));
     setMinWithdraw(String(monetizationConfig.minWithdrawalAmount));
   }, [monetizationConfig]);
+
+  const [revAdvertiserRate, setRevAdvertiserRate] = useState(
+    String(adRevenueConfig?.advertiserRatePerView ?? DEFAULT_AD_REVENUE_CONFIG.advertiserRatePerView),
+  );
+  const [revCreatorRate, setRevCreatorRate] = useState(
+    String(adRevenueConfig?.creatorRatePerView ?? DEFAULT_AD_REVENUE_CONFIG.creatorRatePerView),
+  );
+  const [revPostViewRate, setRevPostViewRate] = useState(
+    String(adRevenueConfig?.postViewRate ?? DEFAULT_AD_REVENUE_CONFIG.postViewRate),
+  );
+  const [revVideoViewRate, setRevVideoViewRate] = useState(
+    String(adRevenueConfig?.videoViewRate ?? DEFAULT_AD_REVENUE_CONFIG.videoViewRate),
+  );
+  const [revShortViewRate, setRevShortViewRate] = useState(
+    String(adRevenueConfig?.shortViewRate ?? DEFAULT_AD_REVENUE_CONFIG.shortViewRate),
+  );
+  const [revCooldownSec, setRevCooldownSec] = useState(
+    String(adRevenueConfig?.impressionCooldownSeconds ?? DEFAULT_AD_REVENUE_CONFIG.impressionCooldownSeconds),
+  );
+
+  useEffect(() => {
+    if (!adRevenueConfig) return;
+    setRevAdvertiserRate(String(adRevenueConfig.advertiserRatePerView));
+    setRevCreatorRate(String(adRevenueConfig.creatorRatePerView));
+    setRevPostViewRate(String(adRevenueConfig.postViewRate));
+    setRevVideoViewRate(String(adRevenueConfig.videoViewRate));
+    setRevShortViewRate(String(adRevenueConfig.shortViewRate));
+    setRevCooldownSec(String(adRevenueConfig.impressionCooldownSeconds));
+  }, [adRevenueConfig]);
+
+  const handleSaveAdRevenueConfigForm = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onSaveAdRevenueConfig) return;
+    const advertiserRatePerView = Math.min(100, Math.max(0, Number(revAdvertiserRate) || 0));
+    const creatorRatePerView = Math.min(100, Math.max(0, Number(revCreatorRate) || 0));
+    const postViewRate = Math.min(50, Math.max(0, Number(revPostViewRate) || 0));
+    const videoViewRate = Math.min(50, Math.max(0, Number(revVideoViewRate) || 0));
+    const shortViewRate = Math.min(50, Math.max(0, Number(revShortViewRate) || 0));
+    const impressionCooldownSeconds = Math.min(86400, Math.max(5, Math.round(Number(revCooldownSec) || 60)));
+    setBusy(true);
+    setErrorMsg('');
+    setStatusMsg('');
+    try {
+      await onSaveAdRevenueConfig({
+        advertiserRatePerView,
+        creatorRatePerView,
+        postViewRate,
+        videoViewRate,
+        shortViewRate,
+        impressionCooldownSeconds,
+      });
+      setStatusMsg(t('adRevenueConfigSavedToast'));
+    } catch {
+      setErrorMsg(t('adRevenueConfigSaveError'));
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const creatorScopeOptions = [
     ...users
@@ -2464,11 +2530,23 @@ export function AdminPanel({
                       online={isUserActive(u)}
                     />
                     <div className="min-w-0">
-                      <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate flex items-center gap-1">
+                      <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate flex flex-wrap items-center gap-1.5">
                         <span className="truncate">
                           {u.displayName} {isSelf ? `(${t('youLabel')})` : ''}
                         </span>
                         <UserBadges user={u} size="xs" />
+                        {u.isProfileLocked && (
+                          <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[10px] font-semibold text-slate-700 dark:text-slate-300 shrink-0">
+                            <Lock className="w-2.5 h-2.5" />
+                            <span>{t('adminProfileLockedBadge')}</span>
+                          </span>
+                        )}
+                        {u.isPictureGuardOn && (
+                          <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-blue-50 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-800 text-[10px] font-semibold text-blue-700 dark:text-blue-300 shrink-0">
+                            <ShieldCheck className="w-2.5 h-2.5" />
+                            <span>{t('adminPictureShieldBadge')}</span>
+                          </span>
+                        )}
                       </p>
                       <p className="text-xs text-slate-500 dark:text-slate-400 truncate tabular-nums">
                         {u.city || (isBn ? 'বাংলাদেশ' : 'Bangladesh')} ·{' '}
@@ -2950,11 +3028,12 @@ export function AdminPanel({
             <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
               {isBn ? 'বিজ্ঞাপন ও পেমেন্ট যাচাই' : 'Ads & Payment Verification'}
             </h3>
-            <div className="flex items-center gap-1 bg-slate-100 dark:bg-slate-800 p-1 rounded-xl">
+            <div className="flex flex-wrap items-center gap-1 bg-slate-100 dark:bg-slate-800 p-1 rounded-xl">
               {(
                 [
                   { id: 'pending', label: t('statusPending') },
                   { id: 'approved', label: t('statusApproved') },
+                  { id: 'paused', label: t('statusPaused') },
                   { id: 'rejected', label: t('statusRejected') },
                   { id: 'all', label: t('allLabel') },
                 ] as const
@@ -2981,7 +3060,19 @@ export function AdminPanel({
             </p>
           ) : (
             <div className="divide-y divide-slate-100 dark:divide-slate-800">
-              {filteredAds.map((ad) => (
+              {filteredAds.map((ad) => {
+                const impressions = Number(ad.impressions || 0);
+                const clicks = Number(ad.clicks || 0);
+                const ratePerView = Number(
+                  ad.lastRatePerView ??
+                    adRevenueConfig?.advertiserRatePerView ??
+                    DEFAULT_AD_REVENUE_CONFIG.advertiserRatePerView,
+                );
+                const budgetUsed = Number(ad.budgetUsed || 0);
+                const remainingBudget = Math.max(0, Number((ad.budget - budgetUsed).toFixed(2)));
+                const progressPct = ad.budget > 0 ? Math.min(100, Math.round((budgetUsed / ad.budget) * 100)) : 0;
+
+                return (
                 <div key={ad.id} className="py-4 first:pt-0 last:pb-0 space-y-2.5">
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0">
@@ -2996,17 +3087,53 @@ export function AdminPanel({
                       className={`text-xs font-bold shrink-0 ${
                         ad.status === 'approved'
                           ? 'text-emerald-700 dark:text-emerald-400'
-                          : ad.status === 'rejected'
-                            ? 'text-rose-600 dark:text-rose-400'
-                            : 'text-amber-700 dark:text-amber-400'
+                          : ad.status === 'paused'
+                            ? 'text-orange-600 dark:text-orange-400'
+                            : ad.status === 'rejected'
+                              ? 'text-rose-600 dark:text-rose-400'
+                              : 'text-amber-700 dark:text-amber-400'
                       }`}
                     >
                       {ad.status === 'approved'
                         ? t('statusApproved')
-                        : ad.status === 'rejected'
-                          ? t('statusRejected')
-                          : t('statusPending')}
+                        : ad.status === 'paused'
+                          ? t('statusPaused')
+                          : ad.status === 'rejected'
+                            ? t('statusRejected')
+                            : t('statusPending')}
                     </span>
+                  </div>
+
+                  {/* Impression & Budget Analytics Grid */}
+                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 tabular-nums">
+                    <div className="rounded-xl bg-blue-50/70 dark:bg-blue-950/30 border border-blue-100 dark:border-blue-900/50 px-3 py-2">
+                      <p className="text-[11px] font-medium text-blue-700 dark:text-blue-300">{t('adImpressionsLabel')}</p>
+                      <p className="text-sm font-bold text-slate-900 dark:text-slate-100">{formatNumber(impressions)}</p>
+                    </div>
+                    <div className="rounded-xl bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-100 dark:border-indigo-900/50 px-3 py-2">
+                      <p className="text-[11px] font-medium text-indigo-700 dark:text-indigo-300">{t('adClicksLabel')}</p>
+                      <p className="text-sm font-bold text-slate-900 dark:text-slate-100">{formatNumber(clicks)}</p>
+                    </div>
+                    <div className="rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200/70 dark:border-slate-700 px-3 py-2">
+                      <p className="text-[11px] font-medium text-slate-600 dark:text-slate-400">{t('adRatePerViewLabel')}</p>
+                      <p className="text-sm font-bold text-slate-900 dark:text-slate-100">৳{ratePerView.toFixed(2)}</p>
+                    </div>
+                    <div className="rounded-xl bg-amber-50/70 dark:bg-amber-950/30 border border-amber-100 dark:border-amber-900/50 px-3 py-2">
+                      <p className="text-[11px] font-medium text-amber-700 dark:text-amber-300">{t('adBudgetUsedLabel')}</p>
+                      <p className="text-sm font-bold text-slate-900 dark:text-slate-100">৳{budgetUsed.toFixed(2)}</p>
+                    </div>
+                    <div className="rounded-xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-100 dark:border-emerald-900/50 px-3 py-2 col-span-2 sm:col-span-1">
+                      <p className="text-[11px] font-medium text-emerald-700 dark:text-emerald-300">{t('adRemainingBudgetLabel')}</p>
+                      <p className="text-sm font-bold text-slate-900 dark:text-slate-100">৳{remainingBudget.toFixed(2)}</p>
+                    </div>
+                  </div>
+                  <div className="w-full h-1.5 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+                    <div
+                      className={`h-full rounded-full transition-all ${
+                        progressPct >= 100 ? 'bg-orange-500' : 'bg-blue-600'
+                      }`}
+                      style={{ width: `${progressPct}%` }}
+                    />
                   </div>
 
                   <div className="rounded-xl bg-slate-50 dark:bg-slate-800 p-3 text-xs space-y-1 tabular-nums text-slate-700 dark:text-slate-300">
@@ -3052,7 +3179,7 @@ export function AdminPanel({
                       }
                       className="flex-1 min-h-[38px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-xs text-slate-900 dark:text-slate-100"
                     />
-                    <div className="flex items-center gap-1.5 shrink-0">
+                    <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                       {ad.status !== 'approved' && (
                         <button
                           type="button"
@@ -3066,7 +3193,23 @@ export function AdminPanel({
                           className="min-h-[38px] px-3 rounded-xl bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700 flex items-center gap-1"
                         >
                           <Check className="w-3.5 h-3.5" />
-                          <span>{t('adminApproveBtn')}</span>
+                          <span>{ad.status === 'paused' ? t('adminResumeAdBtn') : t('adminApproveBtn')}</span>
+                        </button>
+                      )}
+                      {ad.status === 'approved' && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onUpdateAdStatus(
+                              ad,
+                              'paused',
+                              (adNotes[ad.id] ?? ad.adminNote ?? '').trim(),
+                            )
+                          }
+                          className="min-h-[38px] px-3 rounded-xl bg-orange-100 dark:bg-orange-950/60 text-orange-800 dark:text-orange-300 text-xs font-semibold hover:bg-orange-200 dark:hover:bg-orange-900/60 flex items-center gap-1"
+                        >
+                          <Pause className="w-3.5 h-3.5" />
+                          <span>{t('adminPauseAdBtn')}</span>
                         </button>
                       )}
                       {ad.status !== 'rejected' && (
@@ -3096,7 +3239,8 @@ export function AdminPanel({
                     </div>
                   </div>
                 </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>
@@ -3176,6 +3320,126 @@ export function AdminPanel({
               </div>
             )}
           </div>
+
+          {/* Ad Networks & View Rates (settings/adRevenueConfig) */}
+          {onSaveAdRevenueConfig && (
+            <form
+              onSubmit={handleSaveAdRevenueConfigForm}
+              className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-4 sm:p-5 space-y-4"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-blue-700 dark:text-blue-400">
+                  <DollarSign className="w-4 h-4" />
+                  <div>
+                    <h4 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                      {t('adRevenueConfigTitle')}
+                    </h4>
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                      {t('adRevenueConfigDesc')}
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                    {t('advertiserRatePerViewLabel')}
+                  </label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    max="100"
+                    value={revAdvertiserRate}
+                    onChange={(e) => setRevAdvertiserRate(e.target.value)}
+                    className="w-full min-h-[42px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-sm tabular-nums text-slate-900 dark:text-slate-100"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                    {t('creatorRatePerViewLabel')}
+                  </label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    max="100"
+                    value={revCreatorRate}
+                    onChange={(e) => setRevCreatorRate(e.target.value)}
+                    className="w-full min-h-[42px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-sm tabular-nums text-slate-900 dark:text-slate-100"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                    {t('postViewRateLabel')}
+                  </label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    max="50"
+                    value={revPostViewRate}
+                    onChange={(e) => setRevPostViewRate(e.target.value)}
+                    className="w-full min-h-[42px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-sm tabular-nums text-slate-900 dark:text-slate-100"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                    {t('videoViewRateLabel')}
+                  </label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    max="50"
+                    value={revVideoViewRate}
+                    onChange={(e) => setRevVideoViewRate(e.target.value)}
+                    className="w-full min-h-[42px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-sm tabular-nums text-slate-900 dark:text-slate-100"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                    {t('shortViewRateLabel')}
+                  </label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    max="50"
+                    value={revShortViewRate}
+                    onChange={(e) => setRevShortViewRate(e.target.value)}
+                    className="w-full min-h-[42px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-sm tabular-nums text-slate-900 dark:text-slate-100"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                    {t('impressionCooldownSecondsLabel')}
+                  </label>
+                  <input
+                    type="number"
+                    step="1"
+                    min="5"
+                    max="86400"
+                    value={revCooldownSec}
+                    onChange={(e) => setRevCooldownSec(e.target.value)}
+                    className="w-full min-h-[42px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-sm tabular-nums text-slate-900 dark:text-slate-100"
+                  />
+                </div>
+              </div>
+
+              <div className="flex justify-end">
+                <button
+                  type="submit"
+                  disabled={busy}
+                  className="min-h-[40px] px-4 rounded-xl bg-blue-600 text-white text-xs font-semibold hover:bg-blue-700 disabled:opacity-60 flex items-center gap-1.5"
+                >
+                  <Check className="w-3.5 h-3.5" />
+                  <span>{t('saveAdRevenueConfigBtn')}</span>
+                </button>
+              </div>
+            </form>
+          )}
 
           {/* Create / Edit Package Form */}
           <form

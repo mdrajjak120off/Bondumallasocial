@@ -97,7 +97,7 @@ service cloud.firestore {
           'isSample', 'isVerified', 'badgeType', 'verificationStatus', 'isModerator', 'isPopular',
           'isOnline', 'lastSeen', 'followersCount', 'followingCount', 'copyrightStrikesCount',
           'monetizationStatus', 'walletBalance', 'adWalletBalance', 'emailNote',
-          'isProfileLocked', 'work', 'education', 'relationshipStatus', 'settings',
+          'isProfileLocked', 'isPictureGuardOn', 'work', 'education', 'relationshipStatus', 'settings',
           'createdAt', 'updatedAt'
         ])
         && isValidId(data.uid)
@@ -128,6 +128,7 @@ service cloud.firestore {
         && (!('adWalletBalance' in data) || (data.adWalletBalance is number && data.adWalletBalance >= 0 && data.adWalletBalance <= 100000000))
         && (!('emailNote' in data) || (data.emailNote is string && data.emailNote.size() <= 160))
         && (!('isProfileLocked' in data) || data.isProfileLocked is bool)
+        && (!('isPictureGuardOn' in data) || data.isPictureGuardOn is bool)
         && (!('work' in data) || (data.work is string && data.work.size() <= 120))
         && (!('education' in data) || (data.education is string && data.education.size() <= 120))
         && (!('relationshipStatus' in data) || (data.relationshipStatus is string && data.relationshipStatus.size() <= 60))
@@ -189,7 +190,7 @@ service cloud.firestore {
           'authorId', 'authorName', 'authorPhoto', 'text', 'photoUrl', 'visibility',
           'likeCount', 'loveCount', 'hahaCount', 'wowCount', 'sadCount', 'commentCount',
           'shareCount', 'sharedPost', 'communityId', 'communityName', 'communityType', 'linkUrl', 'linkType',
-          'isBranded', 'brandPartnerName', 'commentAudience', 'viewCount', 'mentions',
+          'isBranded', 'brandPartnerName', 'commentAudience', 'viewCount', 'mentions', 'checkIn',
           'isSample', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.authorId)
@@ -209,6 +210,7 @@ service cloud.firestore {
         && (!('isBranded' in data) || data.isBranded is bool)
         && (!('brandPartnerName' in data) || (data.brandPartnerName is string && data.brandPartnerName.size() <= 80))
         && (!('commentAudience' in data) || data.commentAudience in ['public', 'friends', 'mentioned'])
+        && (!('checkIn' in data) || (data.checkIn is string && data.checkIn.size() <= 120))
         && (
           data.text.size() >= 1 ||
           data.photoUrl.size() >= 1 ||
@@ -350,6 +352,7 @@ service cloud.firestore {
           'targetType', 'targetId', 'targetUrl', 'ctaLabel', 'description',
           'mediaUrl', 'mediaType', 'packageId', 'packageName', 'budget', 'durationDays', 'paymentMethod',
           'senderNumber', 'transactionId', 'status', 'adminNote', 'clicks',
+          'impressions', 'budgetUsed', 'lastRatePerView',
           'createdAt', 'updatedAt'
         ])
         && isValidId(data.advertiserId)
@@ -370,9 +373,12 @@ service cloud.firestore {
         && data.paymentMethod in ['bkash', 'nagad', 'rocket', 'upay', 'card', 'bank', 'sslcommerz', 'card_bank']
         && data.senderNumber is string && data.senderNumber.size() >= 3 && data.senderNumber.size() <= 40
         && data.transactionId is string && data.transactionId.size() >= 3 && data.transactionId.size() <= 80
-        && data.status in ['pending', 'approved', 'rejected']
+        && data.status in ['pending', 'approved', 'paused', 'rejected']
         && data.adminNote is string && data.adminNote.size() <= 300
         && data.clicks is int && data.clicks >= 0
+        && (!('impressions' in data) || (data.impressions is int && data.impressions >= 0 && data.impressions <= 1000000000))
+        && (!('budgetUsed' in data) || (data.budgetUsed is number && data.budgetUsed >= 0 && data.budgetUsed <= 100000000))
+        && (!('lastRatePerView' in data) || (data.lastRatePerView is number && data.lastRatePerView >= 0 && data.lastRatePerView <= 1000))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -715,6 +721,26 @@ service cloud.firestore {
         && (!('ratePerViewShort' in data) || (data.ratePerViewShort is number && data.ratePerViewShort >= 0 && data.ratePerViewShort <= 50))
         && data.creatorSharePercent is int && data.creatorSharePercent == 50
         && data.minWithdrawalAmount is number && data.minWithdrawalAmount >= 10 && data.minWithdrawalAmount <= 100000
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAdRevenueConfig(data) {
+      return data.keys().hasAll([
+          'advertiserRatePerView', 'creatorRatePerView',
+          'postViewRate', 'videoViewRate', 'shortViewRate',
+          'impressionCooldownSeconds', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'advertiserRatePerView', 'creatorRatePerView',
+          'postViewRate', 'videoViewRate', 'shortViewRate',
+          'impressionCooldownSeconds', 'updatedAt'
+        ])
+        && data.advertiserRatePerView is number && data.advertiserRatePerView >= 0 && data.advertiserRatePerView <= 100
+        && data.creatorRatePerView is number && data.creatorRatePerView >= 0 && data.creatorRatePerView <= 100
+        && data.postViewRate is number && data.postViewRate >= 0 && data.postViewRate <= 50
+        && data.videoViewRate is number && data.videoViewRate >= 0 && data.videoViewRate <= 50
+        && data.shortViewRate is number && data.shortViewRate >= 0 && data.shortViewRate <= 50
+        && data.impressionCooldownSeconds is int && data.impressionCooldownSeconds >= 5 && data.impressionCooldownSeconds <= 86400
         && data.updatedAt is timestamp;
     }
 
@@ -1081,7 +1107,7 @@ service cloud.firestore {
             && (
               (isOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly([
                 'displayName', 'nameLower', 'bio', 'city', 'photoUrl', 'coverUrl',
-                'isProfileLocked', 'work', 'education', 'relationshipStatus', 'settings',
+                'isProfileLocked', 'isPictureGuardOn', 'work', 'education', 'relationshipStatus', 'settings',
                 'isOnline', 'lastSeen', 'updatedAt'
               ])) ||
               (isOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly([
@@ -1203,7 +1229,7 @@ service cloud.firestore {
         && (
           (existing().authorId == request.auth.uid && isCallerNotBlocked()
             && incoming().diff(existing()).affectedKeys().hasOnly([
-              'text', 'photoUrl', 'visibility', 'isBranded', 'brandPartnerName', 'commentAudience', 'mentions', 'updatedAt'
+              'text', 'photoUrl', 'visibility', 'isBranded', 'brandPartnerName', 'commentAudience', 'mentions', 'checkIn', 'updatedAt'
             ])) ||
           (isCallerNotBlocked()
             && incoming().diff(existing()).affectedKeys().hasOnly([
@@ -1702,13 +1728,15 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (
           (docId == 'monetizationConfig' && isValidMonetizationConfig(incoming())) ||
-          (docId != 'monetizationConfig' && isValidPaymentConfig(incoming()))
+          (docId == 'adRevenueConfig' && isValidAdRevenueConfig(incoming())) ||
+          (docId != 'monetizationConfig' && docId != 'adRevenueConfig' && isValidPaymentConfig(incoming()))
         );
       allow update: if isAdmin() && isValidId(docId)
         && incoming().updatedAt == request.time
         && (
           (docId == 'monetizationConfig' && isValidMonetizationConfig(incoming())) ||
-          (docId != 'monetizationConfig'
+          (docId == 'adRevenueConfig' && isValidAdRevenueConfig(incoming())) ||
+          (docId != 'monetizationConfig' && docId != 'adRevenueConfig'
             && isValidPaymentConfig(incoming())
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'bkashNumber', 'bkashType', 'nagadNumber', 'nagadType',
@@ -1759,6 +1787,8 @@ service cloud.firestore {
         && incoming().status == 'pending'
         && incoming().adminNote == ''
         && incoming().clicks == 0
+        && (!('impressions' in incoming()) || incoming().impressions == 0)
+        && (!('budgetUsed' in incoming()) || incoming().budgetUsed == 0)
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isSignedIn() && isValidId(adId)
@@ -1770,9 +1800,28 @@ service cloud.firestore {
           (isCallerNotBlocked()
             && incoming().diff(existing()).affectedKeys().hasOnly(['clicks', 'updatedAt'])
             && incoming().clicks == existing().clicks + 1) ||
+          (isCallerNotBlocked()
+            && existing().status == 'approved'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['impressions', 'budgetUsed', 'lastRatePerView', 'status', 'updatedAt'])
+            && incoming().impressions is int
+            && (
+              (!('impressions' in existing()) && incoming().impressions == 1) ||
+              ('impressions' in existing() && existing().impressions is int && incoming().impressions == existing().impressions + 1)
+            )
+            && incoming().budgetUsed is number && incoming().budgetUsed >= 0
+            && (
+              (!('budgetUsed' in existing()) && incoming().budgetUsed <= 100) ||
+              ('budgetUsed' in existing() && existing().budgetUsed is number
+                && incoming().budgetUsed >= existing().budgetUsed
+                && (incoming().budgetUsed - existing().budgetUsed) <= 100)
+            )
+            && (
+              incoming().status == 'approved' ||
+              (incoming().status == 'paused' && incoming().budgetUsed >= existing().budget)
+            )) ||
           (isAdmin()
             && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminNote', 'updatedAt'])
-            && incoming().status in ['pending', 'approved', 'rejected'])
+            && incoming().status in ['pending', 'approved', 'paused', 'rejected'])
         );
       allow delete: if isSignedIn() && isValidId(adId) && (
         (existing().advertiserId == request.auth.uid && existing().status != 'approved') ||

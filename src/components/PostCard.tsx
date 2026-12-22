@@ -307,6 +307,7 @@ export function PostCard({
               photoUrl={authorPhoto}
               size="md"
               online={isUserActive(resolvedAuthor)}
+              pictureGuard={Boolean(resolvedAuthor?.isPictureGuardOn)}
             />
           </button>
           <div className="min-w-0">

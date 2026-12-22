@@ -91,6 +91,7 @@ import {
   AdCampaign,
   AdFundRequest,
   AdPackage,
+  AdRevenueConfig,
   AdminAuditLog,
   AdminRevenueEntry,
   Announcement,
@@ -99,6 +100,7 @@ import {
   Community,
   CopyrightStrike,
   CreatorSettings,
+  DEFAULT_AD_REVENUE_CONFIG,
   DEFAULT_MONETIZATION_CONFIG,
   DEFAULT_USER_SETTINGS,
   FanEngagementTools,
@@ -253,6 +255,7 @@ function mapUserDoc(uid: string, data: Record<string, unknown>): UserProfile {
     adWalletBalance: Number(data.adWalletBalance || 0),
     emailNote: String(data.emailNote || ''),
     isProfileLocked: Boolean(data.isProfileLocked),
+    isPictureGuardOn: Boolean(data.isPictureGuardOn),
     work: String(data.work || ''),
     education: String(data.education || ''),
     relationshipStatus: String(data.relationshipStatus || ''),
@@ -294,6 +297,7 @@ function mapPostDoc(id: string, data: Record<string, unknown>): Post {
       data.commentAudience === 'friends' || data.commentAudience === 'mentioned'
         ? data.commentAudience
         : 'public',
+    checkIn: String(data.checkIn || ''),
     isSample: Boolean(data.isSample),
     createdAtMs: tsToMs(data.createdAt),
     updatedAtMs: tsToMs(data.updatedAt),
@@ -360,6 +364,10 @@ interface ProfileRouteProps {
   onOpenSettings: () => void;
   followingIds?: Set<string>;
   onToggleFollow?: (target: UserProfile) => Promise<void>;
+  onSaveProfileMeta?: (updates: {
+    isProfileLocked?: boolean;
+    isPictureGuardOn?: boolean;
+  }) => Promise<void>;
   onReportCopyright?: (payload: CopyrightTarget) => void;
   onUpdateCommentAudience?: (
     post: Post,
@@ -412,6 +420,7 @@ function ProfileRoute({
   onOpenCommunity,
   onOpenCreatorDashboard,
   onOpenSettings,
+  onSaveProfileMeta,
   onReportCopyright,
   onUpdateCommentAudience,
 }: ProfileRouteProps) {
@@ -512,6 +521,17 @@ function ProfileRoute({
       return usersMap[otherId];
     })
     .filter((u): u is UserProfile => Boolean(u));
+  const currentUserFriends = friendships
+    .filter(
+      (f) =>
+        f.status === 'accepted' &&
+        (f.requesterId === currentUser.uid || f.recipientId === currentUser.uid),
+    )
+    .map((f) => {
+      const otherId = f.requesterId === currentUser.uid ? f.recipientId : f.requesterId;
+      return usersMap[otherId];
+    })
+    .filter((u): u is UserProfile => Boolean(u));
 
   return (
     <ProfileView
@@ -566,6 +586,8 @@ function ProfileRoute({
       followingIds={followingIds}
       onToggleFollow={onToggleFollow}
       profileFriends={profileFriends}
+      currentUserFriends={currentUserFriends}
+      onSaveProfileMeta={onSaveProfileMeta}
       profileFollowers={users.filter((u) => u.uid !== targetProfile.uid).slice(0, Number(targetProfile.followersCount || 0))}
       profileFollowing={
         targetProfile.uid === currentUser.uid && followingIds
@@ -1030,6 +1052,10 @@ function BondhumelaApp() {
     ...DEFAULT_MONETIZATION_CONFIG,
     updatedAtMs: 0,
   });
+  const [adRevenueConfig, setAdRevenueConfig] = useState<AdRevenueConfig>({
+    ...DEFAULT_AD_REVENUE_CONFIG,
+    updatedAtMs: 0,
+  });
   const [monetizationApps, setMonetizationApps] = useState<MonetizationApplication[]>([]);
   const [withdrawalRequests, setWithdrawalRequests] = useState<WithdrawalRequest[]>([]);
   const [verificationRequests, setVerificationRequests] = useState<VerificationRequest[]>([]);
@@ -1116,6 +1142,7 @@ function BondhumelaApp() {
   const viewedPostIdsRef = useRef<Set<string>>(new Set());
   const viewedShortIdsRef = useRef<Set<string>>(new Set());
   const recordedAdEventsRef = useRef<Set<string>>(new Set());
+  const recordedAdImpressionsRef = useRef<Set<string>>(new Set());
   const timeLimitAlertedRef = useRef(false);
 
   // Redirect legacy /?post=ID links cleanly to /post/ID
@@ -1696,6 +1723,10 @@ function BondhumelaApp() {
         status: (data.status || 'pending') as AdCampaign['status'],
         adminNote: String(data.adminNote || ''),
         clicks: Number(data.clicks || 0),
+        impressions: Number(data.impressions || 0),
+        budgetUsed: Number(data.budgetUsed || 0),
+        lastRatePerView:
+          typeof data.lastRatePerView === 'number' ? data.lastRatePerView : undefined,
         createdAtMs: tsToMs(data.createdAt),
         updatedAtMs: tsToMs(data.updatedAt),
       };
@@ -1718,7 +1749,7 @@ function BondhumelaApp() {
       unsubAdsMain = onSnapshot(
         query(
           collection(db, 'ads'),
-          where('status', 'in', ['pending', 'approved', 'rejected']),
+          where('status', 'in', ['pending', 'approved', 'paused', 'rejected']),
           limit(60),
         ),
         (snap) => {
@@ -2063,6 +2094,33 @@ function BondhumelaApp() {
       (err) => handleFirestoreError(err, OperationType.GET, 'settings/monetizationConfig'),
     );
 
+    const unsubAdRevConfig = onSnapshot(
+      doc(db, 'settings', 'adRevenueConfig'),
+      (snap) => {
+        if (snap.exists()) {
+          const d = snap.data();
+          setAdRevenueConfig({
+            advertiserRatePerView: Number(
+              d.advertiserRatePerView ?? DEFAULT_AD_REVENUE_CONFIG.advertiserRatePerView,
+            ),
+            creatorRatePerView: Number(
+              d.creatorRatePerView ?? DEFAULT_AD_REVENUE_CONFIG.creatorRatePerView,
+            ),
+            postViewRate: Number(d.postViewRate ?? DEFAULT_AD_REVENUE_CONFIG.postViewRate),
+            videoViewRate: Number(d.videoViewRate ?? DEFAULT_AD_REVENUE_CONFIG.videoViewRate),
+            shortViewRate: Number(d.shortViewRate ?? DEFAULT_AD_REVENUE_CONFIG.shortViewRate),
+            impressionCooldownSeconds: Number(
+              d.impressionCooldownSeconds ?? DEFAULT_AD_REVENUE_CONFIG.impressionCooldownSeconds,
+            ),
+            updatedAtMs: tsToMs(d.updatedAt),
+          });
+        } else {
+          setAdRevenueConfig({ ...DEFAULT_AD_REVENUE_CONFIG, updatedAtMs: 0 });
+        }
+      },
+      (err) => handleFirestoreError(err, OperationType.GET, 'settings/adRevenueConfig'),
+    );
+
     const appsQ = isAdmin
       ? query(
           collection(db, 'monetizationApplications'),
@@ -2384,6 +2442,7 @@ function BondhumelaApp() {
     return () => {
       unsubPrivate();
       unsubMonConfig();
+      unsubAdRevConfig();
       unsubApps();
       unsubWithdrawals();
       unsubVerif();
@@ -2801,6 +2860,9 @@ function BondhumelaApp() {
       if (payload.linkUrl) {
         docBody.linkUrl = payload.linkUrl.slice(0, LIMITS.LINK_URL_MAX);
         docBody.linkType = payload.linkType || 'web';
+      }
+      if (payload.checkIn && payload.checkIn.trim()) {
+        docBody.checkIn = payload.checkIn.trim().slice(0, 120);
       }
       if (community) {
         docBody.communityId = community.id.slice(0, LIMITS.ID_MAX);
@@ -3355,8 +3417,16 @@ function BondhumelaApp() {
         if (author?.monetizationStatus === 'approved') {
           const isVideoPost = post.linkType === 'video' || post.linkType === 'youtube';
           const rate = isVideoPost
-            ? Number(monetizationConfig.ratePerViewVideo ?? DEFAULT_MONETIZATION_CONFIG.ratePerViewVideo ?? 0.15)
-            : Number(monetizationConfig.ratePerViewPost ?? DEFAULT_MONETIZATION_CONFIG.ratePerViewPost ?? 0.05);
+            ? Number(
+                adRevenueConfig.videoViewRate ??
+                  monetizationConfig.ratePerViewVideo ??
+                  DEFAULT_AD_REVENUE_CONFIG.videoViewRate,
+              )
+            : Number(
+                adRevenueConfig.postViewRate ??
+                  monetizationConfig.ratePerViewPost ??
+                  DEFAULT_AD_REVENUE_CONFIG.postViewRate,
+              );
           if (rate > 0 && rate <= 10) {
             updateDoc(doc(db, 'users', post.authorId), {
               walletBalance: increment(Number(rate.toFixed(4))),
@@ -3368,7 +3438,7 @@ function BondhumelaApp() {
         }
       }
     },
-    [currentUser, usersMap, monetizationConfig, canCountViewWithDedup],
+    [currentUser, usersMap, monetizationConfig, adRevenueConfig, canCountViewWithDedup],
   );
 
   const handleViewShort = useCallback(
@@ -3389,7 +3459,9 @@ function BondhumelaApp() {
         const author = usersMap[short.authorId];
         if (author?.monetizationStatus === 'approved') {
           const rate = Number(
-            monetizationConfig.ratePerViewShort ?? DEFAULT_MONETIZATION_CONFIG.ratePerViewShort ?? 0.1,
+            adRevenueConfig.shortViewRate ??
+              monetizationConfig.ratePerViewShort ??
+              DEFAULT_AD_REVENUE_CONFIG.shortViewRate,
           );
           if (rate > 0 && rate <= 10) {
             updateDoc(doc(db, 'users', short.authorId), {
@@ -3402,7 +3474,7 @@ function BondhumelaApp() {
         }
       }
     },
-    [currentUser, usersMap, monetizationConfig, canCountViewWithDedup],
+    [currentUser, usersMap, monetizationConfig, adRevenueConfig, canCountViewWithDedup],
   );
 
   const handleRecordAdRevenue = useCallback(
@@ -3447,9 +3519,13 @@ function BondhumelaApp() {
       if (!isMonetized) return;
 
       recordedAdEventsRef.current.add(dedupeKey);
+      const configuredCreatorRate = Number(adRevenueConfig.creatorRatePerView || 0);
       const totalAmount = Math.min(20, Math.max(0.2, Number(monetizationConfig.adRevenuePerEvent || 2)));
-      const creatorShare = Number((totalAmount / 2).toFixed(2));
-      const adminShare = Number((totalAmount - creatorShare).toFixed(2));
+      const creatorShare =
+        configuredCreatorRate > 0
+          ? Number(configuredCreatorRate.toFixed(2))
+          : Number((totalAmount / 2).toFixed(2));
+      const adminShare = Math.max(0, Number((totalAmount - creatorShare).toFixed(2)));
 
       try {
         const batch = writeBatch(db);
@@ -3476,7 +3552,53 @@ function BondhumelaApp() {
         // non-blocking revenue split recording
       }
     },
-    [currentUser, pages, usersMap, monetizationConfig.adRevenuePerEvent],
+    [currentUser, pages, usersMap, monetizationConfig.adRevenuePerEvent, adRevenueConfig.creatorRatePerView],
+  );
+
+  const handleAdImpression = useCallback(
+    (ad: AdCampaign) => {
+      if (!currentUser || currentUser.isBlocked || ad.status !== 'approved') return;
+      const cooldownMs = Math.max(
+        5,
+        Number(adRevenueConfig.impressionCooldownSeconds || DEFAULT_AD_REVENUE_CONFIG.impressionCooldownSeconds),
+      ) * 1000;
+      const key = `${currentUser.uid}_${ad.id}`;
+      if (recordedAdImpressionsRef.current.has(key)) return;
+
+      try {
+        const raw = window.localStorage.getItem('bm_ad_imp_ts');
+        const map: Record<string, number> = raw ? (JSON.parse(raw) as Record<string, number>) : {};
+        const lastTs = Number(map[key] || 0);
+        if (lastTs && Date.now() - lastTs < cooldownMs) return;
+        map[key] = Date.now();
+        window.localStorage.setItem('bm_ad_imp_ts', JSON.stringify(map));
+      } catch {
+        // ignore storage errors
+      }
+
+      recordedAdImpressionsRef.current.add(key);
+
+      const rate = Math.min(
+        100,
+        Math.max(
+          0,
+          Number(adRevenueConfig.advertiserRatePerView ?? DEFAULT_AD_REVENUE_CONFIG.advertiserRatePerView),
+        ),
+      );
+      const nextBudgetUsed = Number(((ad.budgetUsed || 0) + rate).toFixed(4));
+      const nextStatus: AdCampaign['status'] = nextBudgetUsed >= ad.budget ? 'paused' : 'approved';
+
+      updateDoc(doc(db, 'ads', ad.id), {
+        impressions: increment(1),
+        budgetUsed: nextBudgetUsed,
+        lastRatePerView: rate,
+        status: nextStatus,
+        updatedAt: serverTimestamp(),
+      }).catch(() => {
+        // non-blocking ad impression tracking
+      });
+    },
+    [currentUser, adRevenueConfig.advertiserRatePerView, adRevenueConfig.impressionCooldownSeconds],
   );
 
   const handlePostAdEvent = useCallback(
@@ -4130,7 +4252,7 @@ function BondhumelaApp() {
 
   const handleAdminUpdateAdStatus = async (
     ad: AdCampaign,
-    status: 'approved' | 'rejected',
+    status: 'approved' | 'paused' | 'rejected',
     adminNote: string,
   ) => {
     if (!isAdmin) return;
@@ -4142,12 +4264,10 @@ function BondhumelaApp() {
       });
       showToast(
         status === 'approved'
-          ? isBn
-            ? 'বিজ্ঞাপনটি অনুমোদিত হয়েছে!'
-            : 'Ad campaign approved!'
-          : isBn
-            ? 'বিজ্ঞাপনটি বাতিল করা হয়েছে।'
-            : 'Ad campaign rejected.',
+          ? t('adApprovedToast')
+          : status === 'paused'
+            ? t('adPausedToast')
+            : t('adRejectedToast'),
       );
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, `ads/${ad.id}`);
@@ -5109,6 +5229,42 @@ function BondhumelaApp() {
     }
   };
 
+  const handleSaveAdRevenueConfig = async (
+    config: Omit<AdRevenueConfig, 'updatedAtMs'>,
+  ) => {
+    if (!isAdmin) return;
+    try {
+      const advertiserRatePerView = Math.min(100, Math.max(0, Number(config.advertiserRatePerView) || 0));
+      const creatorRatePerView = Math.min(100, Math.max(0, Number(config.creatorRatePerView) || 0));
+      const postViewRate = Math.min(50, Math.max(0, Number(config.postViewRate) || 0));
+      const videoViewRate = Math.min(50, Math.max(0, Number(config.videoViewRate) || 0));
+      const shortViewRate = Math.min(50, Math.max(0, Number(config.shortViewRate) || 0));
+      const impressionCooldownSeconds = Math.min(
+        86400,
+        Math.max(5, Math.round(Number(config.impressionCooldownSeconds) || 60)),
+      );
+      await setDoc(doc(db, 'settings', 'adRevenueConfig'), {
+        advertiserRatePerView,
+        creatorRatePerView,
+        postViewRate,
+        videoViewRate,
+        shortViewRate,
+        impressionCooldownSeconds,
+        updatedAt: serverTimestamp(),
+      });
+      await logAdminAudit(
+        'Update Ad Revenue Config',
+        'config',
+        'adRevenueConfig',
+        'Ad Revenue Config',
+        `Adv/View:৳${advertiserRatePerView}, Creator/View:৳${creatorRatePerView}, Cooldown:${impressionCooldownSeconds}s`,
+      );
+      showToast(t('adRevenueConfigSavedToast'));
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, 'settings/adRevenueConfig');
+    }
+  };
+
   const handleSubmitMonetizationApp = async (payload: {
     targetType: 'profile' | 'page';
     targetId: string;
@@ -5607,6 +5763,7 @@ function BondhumelaApp() {
 
   const handleSaveProfileMeta = async (updates: {
     isProfileLocked?: boolean;
+    isPictureGuardOn?: boolean;
     work?: string;
     education?: string;
     relationshipStatus?: string;
@@ -5616,6 +5773,9 @@ function BondhumelaApp() {
       const patch: Record<string, unknown> = { updatedAt: serverTimestamp() };
       if (updates.isProfileLocked !== undefined) {
         patch.isProfileLocked = updates.isProfileLocked;
+      }
+      if (updates.isPictureGuardOn !== undefined) {
+        patch.isPictureGuardOn = updates.isPictureGuardOn;
       }
       if (updates.work !== undefined) {
         patch.work = updates.work.trim().slice(0, LIMITS.WORK_MAX);
@@ -5937,6 +6097,7 @@ function BondhumelaApp() {
             ad={ad}
             onAdClick={handleClickAd}
             onOpenProfile={openProfile}
+            onAdImpression={handleAdImpression}
           />,
         );
       }
@@ -5973,6 +6134,7 @@ function BondhumelaApp() {
           ad={ad}
           onAdClick={handleClickAd}
           onOpenProfile={openProfile}
+          onAdImpression={handleAdImpression}
         />,
       );
     }
@@ -6646,6 +6808,7 @@ function BondhumelaApp() {
                   onOpenSettings={() => navigate('/settings')}
                   followingIds={followingIds}
                   onToggleFollow={handleToggleFollow}
+                  onSaveProfileMeta={handleSaveProfileMeta}
                   onReportCopyright={setCopyrightTarget}
                   onUpdateCommentAudience={handleUpdatePostCommentAudience}
                 />
@@ -7174,6 +7337,7 @@ function BondhumelaApp() {
                     announcements={announcements}
                     paymentConfig={paymentConfig}
                     monetizationConfig={monetizationConfig}
+                    adRevenueConfig={adRevenueConfig}
                     monetizationApps={monetizationApps}
                     withdrawalRequests={withdrawalRequests}
                     verificationRequests={verificationRequests}
@@ -7202,6 +7366,7 @@ function BondhumelaApp() {
                     onSeedStarterPackages={handleAdminSeedStarterPackages}
                     onToggleAllowCustomBudget={handleAdminToggleAllowCustomBudget}
                     onSaveMonetizationConfig={handleSaveMonetizationConfig}
+                    onSaveAdRevenueConfig={handleSaveAdRevenueConfig}
                     onReviewMonetizationApp={handleAdminReviewMonetizationApp}
                     onReviewWithdrawal={handleAdminReviewWithdrawal}
                     onReviewVerification={handleAdminReviewVerification}
@@ -7336,6 +7501,7 @@ function BondhumelaApp() {
               ad={sidebarAd}
               onAdClick={handleClickAd}
               onOpenAdsManager={() => navigateTab('ads')}
+              onAdImpression={handleAdImpression}
             />
 
             <div className="bg-white dark:bg-[#0e1a2b] rounded-[14px] border border-slate-200 dark:border-[#1c2c42] p-4 space-y-3">

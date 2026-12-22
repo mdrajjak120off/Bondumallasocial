@@ -4,6 +4,7 @@ import {
   Ban,
   BarChart3,
   Briefcase,
+  Calendar,
   Camera,
   Check,
   ExternalLink,
@@ -11,13 +12,20 @@ import {
   Flag,
   GraduationCap,
   Heart,
+  Image as ImageIcon,
+  Info,
   Lock,
   MapPin,
   MessageCircle,
+  MoreHorizontal,
   Pencil,
+  PlaySquare,
   Settings,
+  ShieldCheck,
+  Unlock,
   UserCheck,
   UserPlus,
+  Users,
   X,
 } from 'lucide-react';
 import {
@@ -111,6 +119,11 @@ interface ProfileViewProps {
   profileFriends?: UserProfile[];
   profileFollowers?: UserProfile[];
   profileFollowing?: UserProfile[];
+  currentUserFriends?: UserProfile[];
+  onSaveProfileMeta?: (updates: {
+    isProfileLocked?: boolean;
+    isPictureGuardOn?: boolean;
+  }) => Promise<void>;
   onReportCopyright?: (payload: {
     targetType: 'post' | 'short' | 'image';
     targetId: string;
@@ -175,6 +188,8 @@ export function ProfileView({
   profileFriends = [],
   profileFollowers = [],
   profileFollowing = [],
+  currentUserFriends = [],
+  onSaveProfileMeta,
   onReportCopyright,
   onUpdateCommentAudience,
 }: ProfileViewProps) {
@@ -183,7 +198,12 @@ export function ProfileView({
   const isFriend = friendship?.status === 'accepted';
   const [connModalKind, setConnModalKind] = useState<ConnectionListKind | null>(null);
   const [editing, setEditing] = useState(false);
-  const [activeTab, setActiveTab] = useState<'posts' | 'shorts'>('posts');
+  const [activeTab, setActiveTab] = useState<
+    'posts' | 'shorts' | 'videos' | 'about' | 'photos' | 'friends' | 'checkins'
+  >('posts');
+  const [showProfileMenu, setShowProfileMenu] = useState(false);
+  const [togglingMeta, setTogglingMeta] = useState(false);
+  const [lightboxPhoto, setLightboxPhoto] = useState<string | null>(null);
   const [displayName, setDisplayName] = useState(profile.displayName);
   const [bio, setBio] = useState(profile.bio);
   const [city, setCity] = useState(profile.city);
@@ -261,12 +281,62 @@ export function ProfileView({
 
   const userPosts = posts.filter((p) => p.authorId === profile.uid);
   const userShorts = shorts.filter((s) => s.authorId === profile.uid);
+  const userVideos = userPosts.filter(
+    (p) => p.linkType === 'video' || p.linkType === 'youtube',
+  );
+  const userPhotos = userPosts
+    .filter((p) => Boolean(p.photoUrl))
+    .map((p) => ({ id: p.id, url: p.photoUrl, createdAtMs: p.createdAtMs, text: p.text }));
+  const userCheckIns = userPosts
+    .map((p) => {
+      if (p.checkIn && p.checkIn.trim()) {
+        return { id: p.id, location: p.checkIn.trim(), createdAtMs: p.createdAtMs, text: p.text };
+      }
+      const match = p.text.match(/📍\s*(?:Check-in|স্থান)\s*:\s*(.+)/i);
+      if (match?.[1]?.trim()) {
+        return { id: p.id, location: match[1].trim(), createdAtMs: p.createdAtMs, text: p.text };
+      }
+      return null;
+    })
+    .filter((item): item is { id: string; location: string; createdAtMs: number; text: string } => Boolean(item));
+  const myFriendIdSet = new Set(currentUserFriends.map((u) => u.uid));
+  const friendsVisibility =
+    profile.settings?.audience?.friendsVisibility ||
+    profile.settings?.audience?.friendsListVisibility ||
+    'public';
+  const canViewFriendsList =
+    isMe ||
+    isAdmin ||
+    friendsVisibility === 'public' ||
+    (friendsVisibility === 'friends' && isFriend);
   const isLockedFromViewer = Boolean(profile.isProfileLocked) && !isMe && !isFriend && !isAdmin;
+
+  const handleToggleLock = async () => {
+    if (!onSaveProfileMeta || togglingMeta) return;
+    setTogglingMeta(true);
+    try {
+      await onSaveProfileMeta({ isProfileLocked: !profile.isProfileLocked });
+      setShowProfileMenu(false);
+    } finally {
+      setTogglingMeta(false);
+    }
+  };
+
+  const handleToggleShield = async () => {
+    if (!onSaveProfileMeta || togglingMeta) return;
+    setTogglingMeta(true);
+    try {
+      await onSaveProfileMeta({ isPictureGuardOn: !profile.isPictureGuardOn });
+      setShowProfileMenu(false);
+    } finally {
+      setTogglingMeta(false);
+    }
+  };
 
   return (
     <div className="space-y-4">
-      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 overflow-hidden">
-        <div className="relative">
+      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 overflow-visible">
+        <div className="relative overflow-hidden rounded-t-2xl">
           <CoverBanner coverUrl={profile.coverUrl} alt={profile.displayName} />
           <button
             type="button"
@@ -280,12 +350,32 @@ export function ProfileView({
 
         <div className="px-4 sm:px-6 pb-5">
           <div className="relative -mt-12 flex items-end justify-between gap-4 flex-wrap">
-            <div className="rounded-full p-1 bg-white dark:bg-slate-900 inline-block">
-              <UserAvatar name={profile.displayName} photoUrl={profile.photoUrl} size="xl" />
+            <div
+              className="rounded-full p-1 bg-white dark:bg-slate-900 inline-block"
+              onContextMenu={profile.isPictureGuardOn ? (e) => e.preventDefault() : undefined}
+            >
+              <button
+                type="button"
+                onClick={() => {
+                  if (profile.photoUrl && !isLockedFromViewer) {
+                    setLightboxPhoto(profile.photoUrl);
+                  }
+                }}
+                onContextMenu={profile.isPictureGuardOn ? (e) => e.preventDefault() : undefined}
+                className="rounded-full block focus:outline-none"
+                aria-label={profile.displayName}
+              >
+                <UserAvatar
+                  name={profile.displayName}
+                  photoUrl={profile.photoUrl}
+                  size="xl"
+                  pictureGuard={Boolean(profile.isPictureGuardOn)}
+                />
+              </button>
             </div>
 
             {isMe ? (
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2 relative">
                 {onOpenCreatorDashboard && (
                   <button
                     type="button"
@@ -314,6 +404,54 @@ export function ProfileView({
                   <Pencil className="w-4 h-4" />
                   <span>{t('profileEditTitle')}</span>
                 </button>
+                {onSaveProfileMeta && (
+                  <div className="relative">
+                    <button
+                      type="button"
+                      onClick={() => setShowProfileMenu((prev) => !prev)}
+                      aria-label={t('profileMenuBtn')}
+                      className="min-w-[42px] min-h-[42px] rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700 flex items-center justify-center"
+                    >
+                      <MoreHorizontal className="w-4 h-4" />
+                    </button>
+                    {showProfileMenu && (
+                      <div className="absolute right-0 mt-2 w-60 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-lg p-1.5 z-30 space-y-1">
+                        <button
+                          type="button"
+                          disabled={togglingMeta}
+                          onClick={handleToggleLock}
+                          className="w-full min-h-[40px] px-3 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 text-left text-xs font-semibold text-slate-800 dark:text-slate-100 flex items-center gap-2.5 disabled:opacity-60"
+                        >
+                          {profile.isProfileLocked ? (
+                            <Unlock className="w-4 h-4 text-amber-600 shrink-0" />
+                          ) : (
+                            <Lock className="w-4 h-4 text-blue-600 shrink-0" />
+                          )}
+                          <span>
+                            {profile.isProfileLocked ? t('unlockProfileBtn') : t('lockProfileBtn')}
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={togglingMeta}
+                          onClick={handleToggleShield}
+                          className="w-full min-h-[40px] px-3 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 text-left text-xs font-semibold text-slate-800 dark:text-slate-100 flex items-center gap-2.5 disabled:opacity-60"
+                        >
+                          <ShieldCheck
+                            className={`w-4 h-4 shrink-0 ${
+                              profile.isPictureGuardOn ? 'text-blue-600' : 'text-slate-500'
+                            }`}
+                          />
+                          <span>
+                            {profile.isPictureGuardOn
+                              ? t('turnOffShieldBtn')
+                              : t('turnOnShieldBtn')}
+                          </span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
             ) : (
               <div className="flex flex-wrap items-center gap-2">
@@ -708,7 +846,7 @@ export function ProfileView({
         </div>
       )}
 
-      {/* Profile Locked Gate or User's Posts & Shorts */}
+      {/* Profile Locked Gate or User's Tabs */}
       {isLockedFromViewer ? (
         <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-8 text-center space-y-2.5">
           <div className="w-12 h-12 rounded-2xl bg-blue-50 dark:bg-blue-950 text-blue-600 dark:text-blue-400 flex items-center justify-center mx-auto">
@@ -720,36 +858,47 @@ export function ProfileView({
           <p className="text-xs text-slate-500 dark:text-slate-400 max-w-sm mx-auto">
             {t('profileLockedDesc')}
           </p>
+          {profile.isPictureGuardOn && (
+            <p className="text-[11px] font-semibold text-blue-600 dark:text-blue-400 inline-flex items-center gap-1 justify-center">
+              <ShieldCheck className="w-3.5 h-3.5" />
+              <span>{t('profileShieldActiveNote')}</span>
+            </p>
+          )}
         </div>
       ) : (
         <div className="space-y-4">
-          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-1.5 flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => setActiveTab('posts')}
-              className={`flex-1 min-h-[42px] rounded-xl text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap ${
-                activeTab === 'posts'
-                  ? 'bg-blue-600 text-white'
-                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-              }`}
-            >
-              {t('profileTabPostsCount', { count: formatNumber(userPosts.length) })}
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab('shorts')}
-              className={`flex-1 min-h-[42px] rounded-xl text-xs sm:text-sm font-semibold transition-colors flex items-center justify-center gap-1.5 whitespace-nowrap ${
-                activeTab === 'shorts'
-                  ? 'bg-blue-600 text-white'
-                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-              }`}
-            >
-              <Film className="w-4 h-4" />
-              <span>{t('profileTabShortsCount', { count: formatNumber(userShorts.length) })}</span>
-            </button>
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-1.5 flex items-center gap-1 overflow-x-auto no-scrollbar">
+            {(
+              [
+                { id: 'posts', label: t('profileTabPostsCount', { count: formatNumber(userPosts.length) }), icon: null },
+                { id: 'shorts', label: t('profileTabShortsCount', { count: formatNumber(userShorts.length) }), icon: Film },
+                { id: 'videos', label: t('profileTabVideosCount', { count: formatNumber(userVideos.length) }), icon: PlaySquare },
+                { id: 'about', label: t('profileTabAbout'), icon: Info },
+                { id: 'photos', label: t('profileTabPhotosCount', { count: formatNumber(userPhotos.length) }), icon: ImageIcon },
+                { id: 'friends', label: t('profileTabFriendsCount', { count: formatNumber(profileFriends.length) }), icon: Users },
+                { id: 'checkins', label: t('profileTabCheckInsCount', { count: formatNumber(userCheckIns.length) }), icon: MapPin },
+              ] as const
+            ).map((item) => {
+              const Icon = item.icon;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setActiveTab(item.id)}
+                  className={`min-h-[40px] px-3 rounded-xl text-xs sm:text-sm font-semibold transition-colors flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 ${
+                    activeTab === item.id
+                      ? 'bg-blue-600 text-white'
+                      : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  {Icon && <Icon className="w-3.5 h-3.5" />}
+                  <span>{item.label}</span>
+                </button>
+              );
+            })}
           </div>
 
-          {activeTab === 'posts' ? (
+          {activeTab === 'posts' && (
             userPosts.length === 0 ? (
               <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-8 text-center text-sm text-slate-500 dark:text-slate-400">
                 {t('profileNoPostsYet')}
@@ -792,29 +941,276 @@ export function ProfileView({
                 />
               ))
             )
-          ) : userShorts.length === 0 ? (
-            <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-8 text-center text-sm text-slate-500 dark:text-slate-400">
-              {t('profileNoShortsYet')}
-            </div>
-          ) : (
-            userShorts.map((short) => (
-              <FeedShortCard
-                key={short.id}
-                short={short}
-                authorProfile={usersMap[short.authorId]}
-                liked={Boolean(likedShortIds[short.id])}
-                canDelete={short.authorId === currentUser.uid || isAdmin}
-                onToggleLike={() => (onToggleShortLike ? onToggleShortLike(short) : Promise.resolve())}
-                onOpenComments={() =>
-                  onOpenShortComments ? onOpenShortComments(short) : Promise.resolve()
-                }
-                onShare={() => (onShareShort ? onShareShort(short) : Promise.resolve())}
-                onDelete={() => (onDeleteShort ? onDeleteShort(short) : Promise.resolve())}
-                onOpenProfile={onOpenProfile}
-                onOpenShortsTab={onOpenShortsTab}
-              />
-            ))
           )}
+
+          {activeTab === 'shorts' && (
+            userShorts.length === 0 ? (
+              <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-8 text-center text-sm text-slate-500 dark:text-slate-400">
+                {t('profileNoShortsYet')}
+              </div>
+            ) : (
+              userShorts.map((short) => (
+                <FeedShortCard
+                  key={short.id}
+                  short={short}
+                  authorProfile={usersMap[short.authorId]}
+                  liked={Boolean(likedShortIds[short.id])}
+                  canDelete={short.authorId === currentUser.uid || isAdmin}
+                  onToggleLike={() => (onToggleShortLike ? onToggleShortLike(short) : Promise.resolve())}
+                  onOpenComments={() =>
+                    onOpenShortComments ? onOpenShortComments(short) : Promise.resolve()
+                  }
+                  onShare={() => (onShareShort ? onShareShort(short) : Promise.resolve())}
+                  onDelete={() => (onDeleteShort ? onDeleteShort(short) : Promise.resolve())}
+                  onOpenProfile={onOpenProfile}
+                  onOpenShortsTab={onOpenShortsTab}
+                />
+              ))
+            )
+          )}
+
+          {activeTab === 'videos' && (
+            userVideos.length === 0 ? (
+              <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-8 text-center text-sm text-slate-500 dark:text-slate-400">
+                {t('profileNoVideosYet')}
+              </div>
+            ) : (
+              userVideos.map((post) => (
+                <PostCard
+                  key={post.id}
+                  post={post}
+                  authorProfile={usersMap[post.authorId]}
+                  usersMap={usersMap}
+                  currentUser={currentUser}
+                  isAdmin={isAdmin}
+                  myReaction={myReactions[post.id] || null}
+                  comments={commentsByPost[post.id] || []}
+                  onOpenProfile={onOpenProfile}
+                  onReact={onReact}
+                  onEditPost={onEditPost}
+                  onDeletePost={onDeletePost}
+                  onLoadComments={onLoadComments}
+                  onAddComment={onAddComment}
+                  onEditComment={onEditComment}
+                  onDeleteComment={onDeleteComment}
+                  onReport={onReport}
+                  onBlockUser={onBlockUser}
+                  onShare={onShare}
+                  onOpenLikesList={onOpenLikesList}
+                  onViewPost={onViewPost}
+                  onOpenCommunity={onOpenCommunity}
+                  isFollowingAuthor={Boolean(followingIds?.has(post.authorId))}
+                  onToggleFollow={onToggleFollow}
+                  isFriendWithAuthor={isFriend}
+                  onUpdateCommentAudience={onUpdateCommentAudience}
+                  onReportCopyright={onReportCopyright}
+                  moderationRules={isMe ? moderationRules : undefined}
+                  topFanIds={isMe ? topFanIds : undefined}
+                  hideReactionCounts={hideReactionCounts}
+                  sponsoredAd={sponsoredAd}
+                  onAdEvent={onAdEvent}
+                />
+              ))
+            )
+          )}
+
+          {activeTab === 'about' && (
+            <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-5 space-y-4">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                  {t('profileAboutHeading', { name: profile.displayName })}
+                </h3>
+                {isMe && (
+                  <button
+                    type="button"
+                    onClick={startEdit}
+                    className="text-xs font-semibold text-blue-600 dark:text-blue-400 hover:underline"
+                  >
+                    {t('profileEditTitle')}
+                  </button>
+                )}
+              </div>
+              <div className="space-y-3 text-sm text-slate-700 dark:text-slate-300">
+                {profile.bio && (
+                  <div className="rounded-xl bg-slate-50 dark:bg-slate-800/70 p-3.5 text-sm leading-relaxed">
+                    {profile.bio}
+                  </div>
+                )}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="flex items-center gap-2.5 p-3 rounded-xl border border-slate-200/70 dark:border-slate-800">
+                    <Briefcase className="w-4 h-4 text-blue-600 shrink-0" />
+                    <div className="min-w-0">
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400">{t('profileWorkFieldLabel')}</p>
+                      <p className="text-xs font-semibold truncate">{profile.work || t('profileNotSpecified')}</p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2.5 p-3 rounded-xl border border-slate-200/70 dark:border-slate-800">
+                    <GraduationCap className="w-4 h-4 text-blue-600 shrink-0" />
+                    <div className="min-w-0">
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400">{t('profileEducationFieldLabel')}</p>
+                      <p className="text-xs font-semibold truncate">{profile.education || t('profileNotSpecified')}</p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2.5 p-3 rounded-xl border border-slate-200/70 dark:border-slate-800">
+                    <MapPin className="w-4 h-4 text-blue-600 shrink-0" />
+                    <div className="min-w-0">
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400">{t('profileLocationLabel')}</p>
+                      <p className="text-xs font-semibold truncate">{profile.city || t('profileNotSpecified')}</p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2.5 p-3 rounded-xl border border-slate-200/70 dark:border-slate-800">
+                    <Heart className="w-4 h-4 text-rose-500 shrink-0" />
+                    <div className="min-w-0">
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400">{t('profileRelationshipFieldLabel')}</p>
+                      <p className="text-xs font-semibold truncate">{profile.relationshipStatus || t('profileNotSpecified')}</p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2.5 p-3 rounded-xl border border-slate-200/70 dark:border-slate-800 sm:col-span-2">
+                    <Calendar className="w-4 h-4 text-emerald-600 shrink-0" />
+                    <div className="min-w-0">
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400">{t('profileJoinedLabel')}</p>
+                      <p className="text-xs font-semibold truncate">
+                        {profile.createdAtMs ? formatTime(profile.createdAtMs) : t('profileNotSpecified')}
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {activeTab === 'photos' && (
+            userPhotos.length === 0 ? (
+              <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-8 text-center text-sm text-slate-500 dark:text-slate-400">
+                {t('profileNoPhotosYet')}
+              </div>
+            ) : (
+              <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-3">
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                  {userPhotos.map((photo) => (
+                    <button
+                      key={photo.id}
+                      type="button"
+                      onClick={() => setLightboxPhoto(photo.url)}
+                      onContextMenu={profile.isPictureGuardOn ? (e) => e.preventDefault() : undefined}
+                      className="aspect-square rounded-xl overflow-hidden bg-slate-100 dark:bg-slate-800 group focus:outline-none"
+                    >
+                      <img
+                        src={photo.url}
+                        alt={photo.text.slice(0, 60) || profile.displayName}
+                        draggable={profile.isPictureGuardOn ? false : undefined}
+                        className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                      />
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )
+          )}
+
+          {activeTab === 'friends' && (
+            !canViewFriendsList ? (
+              <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-8 text-center space-y-2">
+                <Lock className="w-6 h-6 text-slate-400 mx-auto" />
+                <p className="text-sm font-semibold text-slate-700 dark:text-slate-300">
+                  {t('profileFriendsPrivateMsg')}
+                </p>
+              </div>
+            ) : profileFriends.length === 0 ? (
+              <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-8 text-center text-sm text-slate-500 dark:text-slate-400">
+                {t('profileNoFriendsYet')}
+              </div>
+            ) : (
+              <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-4 grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {profileFriends.map((friend) => {
+                  const isMutual = !isMe && friend.uid !== currentUser.uid && myFriendIdSet.has(friend.uid);
+                  return (
+                    <button
+                      key={friend.uid}
+                      type="button"
+                      onClick={() => onOpenProfile(friend.uid)}
+                      className="flex items-center gap-3 p-2.5 rounded-xl border border-slate-200/70 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/70 text-left transition-colors"
+                    >
+                      <UserAvatar
+                        name={friend.displayName}
+                        photoUrl={friend.photoUrl}
+                        size="md"
+                        online={isUserActive(friend)}
+                        pictureGuard={Boolean(friend.isPictureGuardOn)}
+                      />
+                      <div className="min-w-0 flex-1">
+                        <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate flex items-center gap-1">
+                          <span className="truncate">{friend.displayName}</span>
+                          <UserBadges user={friend} size="xs" />
+                        </p>
+                        <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                          {isMutual
+                            ? t('profileMutualFriendBadge')
+                            : friend.city || t('profileFriendLabel')}
+                        </p>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )
+          )}
+
+          {activeTab === 'checkins' && (
+            userCheckIns.length === 0 ? (
+              <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-8 text-center text-sm text-slate-500 dark:text-slate-400">
+                {t('profileNoCheckInsYet')}
+              </div>
+            ) : (
+              <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-4 divide-y divide-slate-100 dark:divide-slate-800">
+                {userCheckIns.map((ci) => (
+                  <div key={ci.id} className="py-3 first:pt-0 last:pb-0 flex items-start gap-3">
+                    <div className="w-10 h-10 rounded-xl bg-rose-50 dark:bg-rose-950/50 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0">
+                      <MapPin className="w-5 h-5" />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <p className="text-sm font-bold text-slate-900 dark:text-slate-100 truncate">
+                        {ci.location}
+                      </p>
+                      <p className="text-xs text-slate-500 dark:text-slate-400">
+                        {formatTime(ci.createdAtMs)}
+                      </p>
+                      {ci.text && (
+                        <p className="text-xs text-slate-600 dark:text-slate-300 mt-1 line-clamp-2">
+                          {ci.text}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )
+          )}
+        </div>
+      )}
+
+      {lightboxPhoto && (
+        <div
+          className="fixed inset-0 z-50 bg-black/85 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setLightboxPhoto(null)}
+          onContextMenu={profile.isPictureGuardOn ? (e) => e.preventDefault() : undefined}
+        >
+          <button
+            type="button"
+            onClick={() => setLightboxPhoto(null)}
+            aria-label={t('close')}
+            className="absolute top-4 right-4 w-10 h-10 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center"
+          >
+            <X className="w-5 h-5" />
+          </button>
+          <img
+            src={lightboxPhoto}
+            alt={profile.displayName}
+            draggable={profile.isPictureGuardOn ? false : undefined}
+            onClick={(e) => e.stopPropagation()}
+            onContextMenu={profile.isPictureGuardOn ? (e) => e.preventDefault() : undefined}
+            className="max-w-full max-h-[85vh] rounded-2xl object-contain shadow-2xl"
+          />
         </div>
       )}
 

@@ -96,17 +96,65 @@ export interface AdCampaignFormPayload {
   transactionId: string;
 }
 
+function useAdImpressionRef(
+  ad: AdCampaign | null | undefined,
+  onAdImpression?: (ad: AdCampaign) => void,
+) {
+  const targetRef = useRef<HTMLDivElement | null>(null);
+  const firedForAdIdRef = useRef<string | null>(null);
+  const callbackRef = useRef(onAdImpression);
+  callbackRef.current = onAdImpression;
+
+  useEffect(() => {
+    if (!ad || ad.status !== 'approved' || !callbackRef.current) return;
+    if (firedForAdIdRef.current === ad.id) return;
+    const el = targetRef.current;
+    if (!el || typeof IntersectionObserver === 'undefined') return;
+
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const entry = entries[0];
+        if (!entry) return;
+        if (entry.isIntersecting && entry.intersectionRatio >= 0.5) {
+          if (!timer && firedForAdIdRef.current !== ad.id) {
+            timer = setTimeout(() => {
+              firedForAdIdRef.current = ad.id;
+              callbackRef.current?.(ad);
+            }, 1000);
+          }
+        } else if (timer) {
+          clearTimeout(timer);
+          timer = null;
+        }
+      },
+      { threshold: [0, 0.5, 1] },
+    );
+
+    observer.observe(el);
+    return () => {
+      if (timer) clearTimeout(timer);
+      observer.disconnect();
+    };
+  }, [ad?.id, ad?.status]);
+
+  return targetRef;
+}
+
 export function SponsoredAdCard({
   ad,
   onAdClick,
   onOpenProfile,
+  onAdImpression,
 }: {
   ad: AdCampaign;
   onAdClick: (ad: AdCampaign) => void;
   onOpenProfile: (uid: string) => void;
+  onAdImpression?: (ad: AdCampaign) => void;
 }) {
   const { t } = useLanguage();
   const [imgFailed, setImgFailed] = useState(false);
+  const impressionRef = useAdImpressionRef(ad, onAdImpression);
 
   useEffect(() => {
     setImgFailed(false);
@@ -119,6 +167,7 @@ export function SponsoredAdCard({
     : '';
 
   return (
+    <div ref={impressionRef}>
     <article className="bg-white dark:bg-[#0e1a2b] rounded-[14px] border border-blue-200/80 dark:border-[#1c2c42] p-4 sm:p-5 space-y-3.5">
       {/* Header */}
       <div className="flex items-start justify-between gap-3">
@@ -209,6 +258,7 @@ export function SponsoredAdCard({
         </button>
       </div>
     </article>
+    </div>
   );
 }
 
@@ -216,14 +266,17 @@ export function SidebarSponsoredAdCard({
   ad,
   onAdClick,
   onOpenAdsManager,
+  onAdImpression,
 }: {
   ad?: AdCampaign | null;
   onAdClick: (ad: AdCampaign) => void;
   onOpenAdsManager: () => void;
+  onAdImpression?: (ad: AdCampaign) => void;
 }) {
   const { language, t } = useLanguage();
   const isBn = language === 'bn';
   const [imgFailed, setImgFailed] = useState(false);
+  const impressionRef = useAdImpressionRef(ad, onAdImpression);
 
   useEffect(() => {
     setImgFailed(false);
@@ -236,7 +289,7 @@ export function SidebarSponsoredAdCard({
     : '';
 
   return (
-    <div className="bg-white dark:bg-[#0e1a2b] rounded-[14px] border border-slate-200 dark:border-[#1c2c42] p-4 space-y-3">
+    <div ref={impressionRef} className="bg-white dark:bg-[#0e1a2b] rounded-[14px] border border-slate-200 dark:border-[#1c2c42] p-4 space-y-3">
       <div className="flex items-center justify-between gap-2">
         <h3 className="text-xs font-bold text-slate-600 dark:text-slate-400 uppercase tracking-wide">
           {isBn ? 'স্পন্সরড বিজ্ঞাপন' : 'Sponsored'}
@@ -1525,16 +1578,20 @@ export function AdsManagerView({
                         className={
                           ad.status === 'approved'
                             ? 'text-emerald-700 dark:text-emerald-400'
-                            : ad.status === 'rejected'
-                              ? 'text-rose-600 dark:text-rose-400'
-                              : 'text-amber-700 dark:text-amber-400'
+                            : ad.status === 'paused'
+                              ? 'text-orange-600 dark:text-orange-400'
+                              : ad.status === 'rejected'
+                                ? 'text-rose-600 dark:text-rose-400'
+                                : 'text-amber-700 dark:text-amber-400'
                         }
                       >
                         {ad.status === 'approved'
                           ? t('adStatusRunning')
-                          : ad.status === 'rejected'
-                            ? t('rejected')
-                            : t('adStatusPendingVerify')}
+                          : ad.status === 'paused'
+                            ? t('statusPaused')
+                            : ad.status === 'rejected'
+                              ? t('rejected')
+                              : t('adStatusPendingVerify')}
                       </span>
                       <span aria-hidden="true" className="text-slate-300 dark:text-slate-600">·</span>
                       <span className="text-slate-500 dark:text-slate-400">{t(TARGET_TYPE_KEYS[ad.targetType])}</span>
@@ -1556,7 +1613,7 @@ export function AdsManagerView({
                   )}
                 </div>
 
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs bg-slate-50 dark:bg-slate-800 rounded-xl p-3 tabular-nums">
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 text-xs bg-slate-50 dark:bg-slate-800 rounded-xl p-3 tabular-nums">
                   <div>
                     <span className="text-slate-500 dark:text-slate-400 block">{t('adBudgetInputLabel').replace(' *', '')}</span>
                     <span className="font-bold text-slate-900 dark:text-slate-100">
@@ -1564,15 +1621,9 @@ export function AdsManagerView({
                     </span>
                   </div>
                   <div>
-                    <span className="text-slate-500 dark:text-slate-400 block">{t('adDurationLabel').replace(':', '')}</span>
+                    <span className="text-slate-500 dark:text-slate-400 block">{t('adImpressionsLabel')}</span>
                     <span className="font-bold text-slate-900 dark:text-slate-100">
-                      {formatNumber(ad.durationDays)} {t('daysUnit')}
-                    </span>
-                  </div>
-                  <div>
-                    <span className="text-slate-500 dark:text-slate-400 block">{t('paymentMethodTitle')}</span>
-                    <span className="font-bold text-slate-900 dark:text-slate-100 truncate block">
-                      {t(PAYMENT_METHOD_KEYS[ad.paymentMethod])}
+                      {formatNumber(Number(ad.impressions || 0))}
                     </span>
                   </div>
                   <div>
@@ -1582,9 +1633,28 @@ export function AdsManagerView({
                       {formatNumber(ad.clicks)}
                     </span>
                   </div>
+                  <div>
+                    <span className="text-slate-500 dark:text-slate-400 block">{t('adBudgetUsedLabel')}</span>
+                    <span className="font-bold text-amber-700 dark:text-amber-300">
+                      ৳ {Number(ad.budgetUsed || 0).toFixed(2)}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-slate-500 dark:text-slate-400 block">{t('adRemainingBudgetLabel')}</span>
+                    <span className="font-bold text-emerald-700 dark:text-emerald-400">
+                      ৳ {Math.max(0, ad.budget - Number(ad.budgetUsed || 0)).toFixed(2)}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-slate-500 dark:text-slate-400 block">{t('adDurationLabel').replace(':', '')}</span>
+                    <span className="font-bold text-slate-900 dark:text-slate-100">
+                      {formatNumber(ad.durationDays)} {t('daysUnit')}
+                    </span>
+                  </div>
                 </div>
 
                 <p className="text-xs text-slate-600 dark:text-slate-400">
+                  {t('paymentMethodTitle')}: <strong className="text-slate-800 dark:text-slate-200">{t(PAYMENT_METHOD_KEYS[ad.paymentMethod])}</strong> ·{' '}
                   {t('senderNumberLabel')}: <strong className="text-slate-800 dark:text-slate-200">{ad.senderNumber}</strong> ·{' '}
                   TrxID: <strong className="text-slate-800 dark:text-slate-200">{ad.transactionId}</strong>
                 </p>

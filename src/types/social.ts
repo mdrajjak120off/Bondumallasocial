@@ -247,6 +247,7 @@ export interface UserProfile {
   adWalletBalance?: number;
   emailNote?: string;
   isProfileLocked?: boolean;
+  isPictureGuardOn?: boolean;
   work?: string;
   education?: string;
   relationshipStatus?: string;
@@ -364,6 +365,7 @@ export interface Post {
   isBranded?: boolean;
   brandPartnerName?: string;
   commentAudience?: 'public' | 'friends' | 'mentioned';
+  checkIn?: string;
   isSample: boolean;
   createdAtMs: number;
   updatedAtMs: number;
@@ -566,9 +568,12 @@ export interface AdCampaign {
   paymentMethod: PaymentMethod;
   senderNumber: string;
   transactionId: string;
-  status: 'pending' | 'approved' | 'rejected';
+  status: 'pending' | 'approved' | 'paused' | 'rejected';
   adminNote: string;
   clicks: number;
+  impressions?: number;
+  budgetUsed?: number;
+  lastRatePerView?: number;
   createdAtMs: number;
   updatedAtMs: number;
 }
@@ -765,6 +770,25 @@ export const DEFAULT_MONETIZATION_CONFIG: Omit<MonetizationConfig, 'updatedAtMs'
   ratePerViewShort: 0.1,
   creatorSharePercent: 50,
   minWithdrawalAmount: 100,
+};
+
+export interface AdRevenueConfig {
+  advertiserRatePerView: number;
+  creatorRatePerView: number;
+  postViewRate: number;
+  videoViewRate: number;
+  shortViewRate: number;
+  impressionCooldownSeconds: number;
+  updatedAtMs: number;
+}
+
+export const DEFAULT_AD_REVENUE_CONFIG: Omit<AdRevenueConfig, 'updatedAtMs'> = {
+  advertiserRatePerView: 0.25,
+  creatorRatePerView: 0.12,
+  postViewRate: 0.05,
+  videoViewRate: 0.15,
+  shortViewRate: 0.1,
+  impressionCooldownSeconds: 60,
 };
 
 export interface MonetizationApplication {

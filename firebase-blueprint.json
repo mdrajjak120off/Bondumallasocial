@@ -104,6 +104,9 @@
         "isProfileLocked": {
           "type": "boolean"
         },
+        "isPictureGuardOn": {
+          "type": "boolean"
+        },
         "work": {
           "type": "string",
           "maxLength": 120
@@ -282,6 +285,7 @@
         "brandPartnerName": { "type": "string", "maxLength": 80 },
         "viewCount": { "type": "integer" },
         "mentions": { "type": "array" },
+        "checkIn": { "type": "string", "maxLength": 120 },
         "isSample": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -834,9 +838,12 @@
         "paymentMethod": { "type": "string", "enum": ["bkash", "nagad", "rocket", "upay", "card", "bank", "sslcommerz", "card_bank"] },
         "senderNumber": { "type": "string", "minLength": 3, "maxLength": 40 },
         "transactionId": { "type": "string", "minLength": 3, "maxLength": 80 },
-        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "status": { "type": "string", "enum": ["pending", "approved", "paused", "rejected"] },
         "adminNote": { "type": "string", "maxLength": 300 },
         "clicks": { "type": "integer" },
+        "impressions": { "type": "integer" },
+        "budgetUsed": { "type": "number" },
+        "lastRatePerView": { "type": "number" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -982,6 +989,29 @@
         "adRevenuePerEvent",
         "creatorSharePercent",
         "minWithdrawalAmount",
+        "updatedAt"
+      ]
+    },
+    "AdRevenueConfig": {
+      "title": "AdRevenueConfig",
+      "description": "Admin-managed ad impression rates, creator view rates, and impression cooldown settings.",
+      "type": "object",
+      "properties": {
+        "advertiserRatePerView": { "type": "number" },
+        "creatorRatePerView": { "type": "number" },
+        "postViewRate": { "type": "number" },
+        "videoViewRate": { "type": "number" },
+        "shortViewRate": { "type": "number" },
+        "impressionCooldownSeconds": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "advertiserRatePerView",
+        "creatorRatePerView",
+        "postViewRate",
+        "videoViewRate",
+        "shortViewRate",
+        "impressionCooldownSeconds",
         "updatedAt"
       ]
     },

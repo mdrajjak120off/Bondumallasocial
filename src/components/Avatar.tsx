@@ -484,12 +484,14 @@ export function UserAvatar({
   size = 'md',
   className = '',
   online = false,
+  pictureGuard = false,
 }: {
   name: string;
   photoUrl?: string;
   size?: 'xs' | 'sm' | 'md' | 'lg' | 'xl';
   className?: string;
   online?: boolean;
+  pictureGuard?: boolean;
 }) {
   const [failed, setFailed] = useState(false);
 
@@ -513,9 +515,26 @@ export function UserAvatar({
     xl: 'w-4 h-4 border-2',
   }[size];
 
+  const shieldBadgeClass = {
+    xs: 'w-3.5 h-3.5 -bottom-0.5 -right-0.5',
+    sm: 'w-4 h-4 -bottom-0.5 -right-0.5',
+    md: 'w-[18px] h-[18px] -bottom-0.5 -right-0.5',
+    lg: 'w-6 h-6 bottom-0 right-0',
+    xl: 'w-7 h-7 bottom-0.5 right-0.5',
+  }[size];
+
+  const shieldIconClass = {
+    xs: 'w-2 h-2',
+    sm: 'w-2.5 h-2.5',
+    md: 'w-3 h-3',
+    lg: 'w-3.5 h-3.5',
+    xl: 'w-4 h-4',
+  }[size];
+
   const { language } = useLanguage();
   const initials = getInitials(name, language === 'bn' ? 'ব' : 'BM');
   const palette = pickPalette(name || 'bondhumela');
+  const guardRing = pictureGuard ? 'ring-2 ring-blue-500 ring-offset-1 ring-offset-white dark:ring-offset-[#0e1a2b]' : '';
 
   const avatarEl =
     photoUrl && !failed ? (
@@ -523,27 +542,42 @@ export function UserAvatar({
         src={photoUrl}
         alt={name}
         referrerPolicy="no-referrer"
+        draggable={pictureGuard ? false : undefined}
+        onContextMenu={pictureGuard ? (e) => e.preventDefault() : undefined}
         onError={() => setFailed(true)}
-        className={`${sizeClass} rounded-full object-cover shrink-0 border border-slate-200 dark:border-[#1c2c42] bg-slate-100 dark:bg-[#142338] ${className}`}
+        className={`${sizeClass} rounded-full object-cover shrink-0 border border-slate-200 dark:border-[#1c2c42] bg-slate-100 dark:bg-[#142338] ${guardRing} ${pictureGuard ? 'select-none' : ''} ${className}`}
       />
     ) : (
       <div
-        className={`${sizeClass} ${palette} rounded-full flex items-center justify-center font-bold shrink-0 select-none ${className}`}
+        className={`${sizeClass} ${palette} rounded-full flex items-center justify-center font-bold shrink-0 select-none ${guardRing} ${className}`}
         aria-label={name}
       >
         {initials}
       </div>
     );
 
-  if (!online) return avatarEl;
+  if (!online && !pictureGuard) return avatarEl;
 
   return (
-    <span className="relative inline-flex shrink-0">
+    <span
+      className="relative inline-flex shrink-0"
+      onContextMenu={pictureGuard ? (e) => e.preventDefault() : undefined}
+    >
       {avatarEl}
-      <span
-        aria-hidden="true"
-        className={`absolute bottom-0 right-0 rounded-full bg-emerald-500 border-white dark:border-[#0e1a2b] ${dotClass}`}
-      />
+      {online && (
+        <span
+          aria-hidden="true"
+          className={`absolute bottom-0 ${pictureGuard ? 'left-0' : 'right-0'} rounded-full bg-emerald-500 border-white dark:border-[#0e1a2b] ${dotClass}`}
+        />
+      )}
+      {pictureGuard && (
+        <span
+          title={language === 'bn' ? 'প্রোফাইল পিকচার শিল্ড চালু' : 'Profile Picture Shield active'}
+          className={`absolute ${shieldBadgeClass} rounded-full bg-blue-600 text-white border-2 border-white dark:border-[#0e1a2b] flex items-center justify-center shadow-xs pointer-events-none`}
+        >
+          <ShieldCheck className={shieldIconClass} />
+        </span>
+      )}
     </span>
   );
 }
