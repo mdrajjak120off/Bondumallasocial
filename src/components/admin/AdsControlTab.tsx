@@ -24,6 +24,13 @@ import {
   DEFAULT_ADS_CONTROL_CONFIG,
 } from '../../types/social';
 import { useLanguage } from '../../lib/i18n';
+import {
+  AD_FILL_DIAG_EVENT,
+  AdFillStatus,
+  AdPlacementDiagnostic,
+  clearAdFillDiagnostics,
+  readAdFillDiagnostics,
+} from '../AdSlot';
 
 interface AdsControlTabProps {
   config: AdsControlConfig;
@@ -166,10 +173,56 @@ export function AdsControlTab({
     cloneDraft(config),
   );
   const [saving, setSaving] = useState(false);
+  const [fillDiags, setFillDiags] = useState<
+    Partial<Record<AdPlacementKey, AdPlacementDiagnostic>>
+  >(() => readAdFillDiagnostics());
 
   useEffect(() => {
     setDraft(cloneDraft(config));
   }, [config]);
+
+  useEffect(() => {
+    const syncDiags = () => setFillDiags(readAdFillDiagnostics());
+    window.addEventListener(AD_FILL_DIAG_EVENT, syncDiags);
+    window.addEventListener('storage', syncDiags);
+    return () => {
+      window.removeEventListener(AD_FILL_DIAG_EVENT, syncDiags);
+      window.removeEventListener('storage', syncDiags);
+    };
+  }, []);
+
+  const renderFillBadge = (diag?: AdPlacementDiagnostic) => {
+    const status: AdFillStatus | 'pending' = diag?.status || 'pending';
+    const cls =
+      status === 'filled'
+        ? 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300'
+        : status === 'fallback'
+          ? 'bg-blue-50 dark:bg-blue-950/50 border-blue-200 dark:border-blue-800 text-blue-700 dark:text-blue-300'
+          : status === 'no_fill'
+            ? 'bg-amber-50 dark:bg-amber-950/50 border-amber-200 dark:border-amber-800 text-amber-700 dark:text-amber-300'
+            : status === 'blocked'
+              ? 'bg-rose-50 dark:bg-rose-950/50 border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300'
+              : 'bg-slate-100 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400';
+    const label =
+      status === 'filled'
+        ? t('adFillFilled')
+        : status === 'fallback'
+          ? t('adFillFallback')
+          : status === 'no_fill'
+            ? t('adFillNoFill')
+            : status === 'blocked'
+              ? t('adFillBlocked')
+              : t('adFillPending');
+    return (
+      <span
+        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10px] font-bold font-mono ${cls}`}
+        title={diag?.reason ? `${diag.networkName} (${diag.reason})` : diag?.networkName || ''}
+      >
+        <span>{label}</span>
+        {diag?.networkName && <span className="font-sans font-semibold opacity-80">· {diag.networkName}</span>}
+      </span>
+    );
+  };
 
   const updateNetwork = (
     key: AdNetworkKey,
@@ -399,6 +452,11 @@ export function AdsControlTab({
               className="w-full min-h-[36px] rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 text-xs text-slate-900 dark:text-slate-100"
             />
           </div>
+          {format === 'video' && (
+            <div className="sm:col-span-2 rounded-lg bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200/80 dark:border-amber-800/70 px-3 py-2 text-[11px] text-amber-800 dark:text-amber-200">
+              {t('adVideoOnlyNotice')}
+            </div>
+          )}
           {(format === 'video' || format === 'rewarded') && (
             <>
               <div>
@@ -616,20 +674,70 @@ export function AdsControlTab({
       {/* Sub-tab 2: Placements */}
       {subTab === 'placements' && (
         <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-4 sm:p-5 space-y-3.5">
+          {/* Last Fill Status Diagnostics Summary */}
+          <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/80 dark:bg-[#0e1a2b] p-3.5 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-bold text-slate-900 dark:text-slate-100">
+                {t('adFillStatusLabel')}
+              </span>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setFillDiags(readAdFillDiagnostics())}
+                  className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                >
+                  {t('adDiagRefreshBtn')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    clearAdFillDiagnostics();
+                    setFillDiags({});
+                  }}
+                  className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                >
+                  {t('adDiagClearBtn')}
+                </button>
+              </div>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+              {(['feedBanner', 'sidebarBanner', 'postVideo', 'rewardedModal'] as AdPlacementKey[]).map(
+                (pKey) => (
+                  <div
+                    key={pKey}
+                    className="rounded-lg border border-slate-200/80 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 flex flex-col gap-1"
+                  >
+                    <span className="text-[11px] font-mono font-semibold text-slate-600 dark:text-slate-300">
+                      {pKey}
+                    </span>
+                    <div>{renderFillBadge(fillDiags[pKey])}</div>
+                  </div>
+                ),
+              )}
+            </div>
+          </div>
+
           {(Object.keys(PLACEMENT_META) as AdPlacementKey[]).map((placementKey) => {
             const meta = PLACEMENT_META[placementKey];
             const rule = draft.placements[placementKey];
+            const diag = fillDiags[placementKey];
             return (
               <div
                 key={placementKey}
                 className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/60 dark:bg-slate-800/40 p-4 space-y-3"
               >
                 <div className="flex flex-wrap items-start justify-between gap-2">
-                  <div>
-                    <h4 className="text-sm font-bold text-slate-900 dark:text-slate-100">
-                      {meta.label}
-                    </h4>
-                    <p className="text-xs text-slate-500 dark:text-slate-400">{meta.desc}</p>
+                  <div className="space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h4 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                        {meta.label}
+                      </h4>
+                      {renderFillBadge(diag)}
+                    </div>
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                      {meta.desc}
+                      {diag?.updatedAtMs ? ` · ${formatTime(diag.updatedAtMs)}` : ''}
+                    </p>
                   </div>
                   <label className="inline-flex items-center gap-2 text-xs font-bold text-slate-800 dark:text-slate-200 cursor-pointer">
                     <input

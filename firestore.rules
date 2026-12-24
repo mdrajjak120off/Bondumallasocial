@@ -349,13 +349,14 @@ service cloud.firestore {
           'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'advertiserId', 'advertiserName', 'advertiserPhoto', 'title',
+          'userId', 'advertiserId', 'advertiserName', 'advertiserPhoto', 'title',
           'targetType', 'targetId', 'targetUrl', 'ctaLabel', 'description',
           'mediaUrl', 'mediaType', 'packageId', 'packageName', 'budget', 'durationDays', 'paymentMethod',
           'senderNumber', 'transactionId', 'status', 'autoPublished', 'source', 'adminNote', 'clicks',
           'impressions', 'budgetUsed', 'lastRatePerView',
           'createdAt', 'updatedAt'
         ])
+        && (!('userId' in data) || isValidId(data.userId))
         && isValidId(data.advertiserId)
         && data.advertiserName is string && data.advertiserName.size() >= 1 && data.advertiserName.size() <= 80
         && data.advertiserPhoto is string && data.advertiserPhoto.size() <= 220000
@@ -1864,16 +1865,21 @@ service cloud.firestore {
     match /ads/{adId} {
       allow get: if isSignedIn() && isValidId(adId) && (
         resource == null || resource.data.status in ['approved', 'active'] ||
-        resource.data.advertiserId == request.auth.uid || isAdmin()
+        resource.data.advertiserId == request.auth.uid ||
+        ('userId' in resource.data && resource.data.userId == request.auth.uid) ||
+        isAdmin()
       );
       allow list: if isSignedIn() && (
         resource.data.status in ['approved', 'active'] ||
-        resource.data.advertiserId == request.auth.uid || isAdmin()
+        resource.data.advertiserId == request.auth.uid ||
+        ('userId' in resource.data && resource.data.userId == request.auth.uid) ||
+        isAdmin()
       );
       allow create: if isSignedIn() && isValidId(adId)
         && isCallerNotBlocked()
         && isValidAdCampaign(incoming())
         && incoming().advertiserId == request.auth.uid
+        && (!('userId' in incoming()) || incoming().userId == request.auth.uid)
         && incoming().adminNote == ''
         && incoming().clicks == 0
         && (!('impressions' in incoming()) || incoming().impressions == 0)
@@ -1904,6 +1910,7 @@ service cloud.firestore {
       allow update: if isSignedIn() && isValidId(adId)
         && isValidAdCampaign(incoming())
         && incoming().advertiserId == existing().advertiserId
+        && (!('userId' in existing()) || ('userId' in incoming() && incoming().userId == existing().userId))
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (

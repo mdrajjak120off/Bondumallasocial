@@ -9,7 +9,6 @@ import {
   Calendar,
   Check,
   CheckCircle2,
-  Database,
   DollarSign,
   Download,
   ExternalLink,
@@ -106,7 +105,6 @@ import { PAYMENT_METHOD_LABELS } from './AdsManagerView';
 import { createDefaultCreatorSettings } from './CreatorDashboardView';
 import { FeatureManagerTab } from './admin/FeatureManagerTab';
 import { AdsControlTab } from './admin/AdsControlTab';
-import { SupabaseAdminTab } from './admin/SupabaseAdminTab';
 import {
   AccountsCenterAdminTab,
   CopyrightStrikesAdminTab,
@@ -303,7 +301,6 @@ type AdminTab =
   | 'site-settings'
   | 'languages'
   | 'storage'
-  | 'supabase'
   | 'security'
   | 'support'
   | 'audit-log'
@@ -1128,12 +1125,6 @@ export function AdminPanel({
           tab: 'storage',
           label: t('adminStorageBackups'),
           icon: HardDrive,
-        },
-        {
-          key: 'supabase',
-          tab: 'supabase',
-          label: t('adminSupabaseTab'),
-          icon: Database,
         },
         {
           key: 'audit-log',
@@ -2518,27 +2509,6 @@ export function AdminPanel({
             <StorageMediaTab
               posts={posts}
               shorts={shorts}
-              onStatusMessage={(m) => {
-                setErrorMsg('');
-                setStatusMsg(m);
-              }}
-              onErrorMessage={(m) => {
-                setStatusMsg('');
-                setErrorMsg(m);
-              }}
-            />
-          )}
-
-          {tab === 'supabase' && (
-            <SupabaseAdminTab
-              users={users}
-              posts={posts}
-              pages={pages}
-              groups={groups}
-              ads={ads}
-              siteFeatures={siteFeatures}
-              adsControlConfig={adsControlConfig}
-              adNetworkEvents={adNetworkEvents}
               onStatusMessage={(m) => {
                 setErrorMsg('');
                 setStatusMsg(m);

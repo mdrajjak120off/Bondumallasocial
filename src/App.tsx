@@ -3412,70 +3412,117 @@ function BondhumelaApp() {
 
   // Ads Manager Handlers
   const handleCreateAd = async (payload: AdCampaignFormPayload) => {
-    if (!currentUser || currentUser.isBlocked) return;
+    const authUid = auth.currentUser?.uid || '';
+    if (!authUid) {
+      throw new Error('Please sign in again to create an ad campaign.');
+    }
+    if (!currentUser || currentUser.isBlocked) {
+      throw new Error('Your account cannot submit ad campaigns right now.');
+    }
+
     const adId = makeSafeId('ad');
     const cleanBudget = Number(Number(payload.budget || 0).toFixed(2));
-    const currentAdWallet = Number(currentUser.adWalletBalance || 0);
-    const shouldAutoPublish =
-      payload.paymentMethod === 'ad_wallet' &&
-      (adRevenueConfig.autoPublishFundedAds ?? DEFAULT_AD_REVENUE_CONFIG.autoPublishFundedAds);
+    const cleanDurationDays = Math.min(365, Math.max(1, Math.round(Number(payload.durationDays) || 1)));
+    const cleanTitle = payload.title.trim().slice(0, LIMITS.AD_TITLE_MAX);
+    const cleanAdvertiserName =
+      (currentUser.displayName || auth.currentUser?.displayName || 'Advertiser')
+        .trim()
+        .slice(0, LIMITS.DISPLAY_NAME_MAX) || 'Advertiser';
+    const cleanCta = (payload.ctaLabel || 'Learn More').trim().slice(0, LIMITS.AD_CTA_MAX) || 'Learn More';
+    const cleanSender =
+      payload.paymentMethod === 'ad_wallet'
+        ? 'AD_WALLET'
+        : (payload.senderNumber.trim().length >= 3 ? payload.senderNumber.trim() : 'N/A').slice(0, 40);
+    const fallbackTrxId = `WLT_${Date.now().toString(36).toUpperCase()}_${Math.random()
+      .toString(36)
+      .slice(2, 6)
+      .toUpperCase()}`;
+    const cleanTrxId = (
+      payload.transactionId.trim().length >= 3 ? payload.transactionId.trim() : fallbackTrxId
+    ).slice(0, LIMITS.TRX_ID_MAX);
 
-    if (payload.paymentMethod === 'ad_wallet') {
-      if (currentAdWallet <= 0 || cleanBudget <= 0 || cleanBudget > currentAdWallet) {
-        throw new Error(
-          t('adInsufficientBalanceErr', {
-            amount: formatNumber(Math.max(0, Number((cleanBudget - currentAdWallet).toFixed(2)))),
-          }),
-        );
-      }
+    if (!cleanTitle) {
+      throw new Error('Please enter a campaign title before submitting.');
     }
+    if (!Number.isFinite(cleanBudget) || cleanBudget <= 0 || cleanBudget > 10000000) {
+      throw new Error('Please enter a valid campaign budget.');
+    }
+
+    const baseAdDoc = {
+      userId: authUid,
+      advertiserId: authUid,
+      advertiserName: cleanAdvertiserName,
+      advertiserPhoto: (currentUser.photoUrl || '').slice(0, LIMITS.PHOTO_MAX),
+      title: cleanTitle,
+      targetType: payload.targetType,
+      targetId: payload.targetId.slice(0, LIMITS.ID_MAX),
+      targetUrl: payload.targetUrl.slice(0, LIMITS.LINK_URL_MAX),
+      ctaLabel: cleanCta,
+      description: payload.description.trim().slice(0, LIMITS.AD_DESC_MAX),
+      mediaUrl: payload.mediaUrl.slice(0, LIMITS.PHOTO_MAX),
+      mediaType: payload.mediaType,
+      packageId: (payload.packageId || 'custom').slice(0, LIMITS.ID_MAX),
+      packageName: (payload.packageName || 'Custom').slice(0, LIMITS.AD_PACKAGE_NAME_MAX),
+      budget: cleanBudget,
+      durationDays: cleanDurationDays,
+      senderNumber: cleanSender,
+      transactionId: cleanTrxId,
+      adminNote: '',
+      clicks: 0,
+      impressions: 0,
+      budgetUsed: 0,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
 
     try {
       if (payload.paymentMethod === 'ad_wallet') {
-        const nextAdWallet = Math.max(0, Number((currentAdWallet - cleanBudget).toFixed(2)));
+        const userRef = doc(db, 'users', authUid);
+        const [userSnap, revCfgSnap] = await Promise.all([
+          getDoc(userRef),
+          getDoc(doc(db, 'settings', 'adRevenueConfig')).catch(() => null),
+        ]);
+        const serverAdWallet = userSnap.exists()
+          ? Number(userSnap.data().adWalletBalance ?? 0)
+          : Number(currentUser.adWalletBalance || 0);
+
+        if (!Number.isFinite(serverAdWallet) || serverAdWallet <= 0 || cleanBudget > serverAdWallet) {
+          const shortfall = Math.max(0, Number((cleanBudget - Math.max(0, serverAdWallet)).toFixed(2)));
+          throw new Error(
+            t('adInsufficientBalanceErr', {
+              amount: formatNumber(shortfall),
+            }),
+          );
+        }
+
+        const remoteAutoPublish =
+          revCfgSnap && revCfgSnap.exists() && typeof revCfgSnap.data().autoPublishFundedAds === 'boolean'
+            ? (revCfgSnap.data().autoPublishFundedAds as boolean)
+            : (adRevenueConfig.autoPublishFundedAds ?? DEFAULT_AD_REVENUE_CONFIG.autoPublishFundedAds);
+        const shouldAutoPublish = Boolean(remoteAutoPublish);
+        const nextAdWallet = Math.max(0, Number((serverAdWallet - cleanBudget).toFixed(2)));
+
         const batch = writeBatch(db);
-        batch.update(doc(db, 'users', currentUser.uid), {
+        batch.update(userRef, {
           adWalletBalance: nextAdWallet,
           updatedAt: serverTimestamp(),
         });
         batch.set(doc(db, 'ads', adId), {
-          advertiserId: currentUser.uid,
-          advertiserName: currentUser.displayName.slice(0, LIMITS.DISPLAY_NAME_MAX),
-          advertiserPhoto: currentUser.photoUrl.slice(0, LIMITS.PHOTO_MAX),
-          title: payload.title.slice(0, LIMITS.AD_TITLE_MAX),
-          targetType: payload.targetType,
-          targetId: payload.targetId.slice(0, LIMITS.ID_MAX),
-          targetUrl: payload.targetUrl.slice(0, LIMITS.LINK_URL_MAX),
-          ctaLabel: payload.ctaLabel.slice(0, LIMITS.AD_CTA_MAX),
-          description: payload.description.slice(0, LIMITS.AD_DESC_MAX),
-          mediaUrl: payload.mediaUrl.slice(0, LIMITS.PHOTO_MAX),
-          mediaType: payload.mediaType,
-          packageId: payload.packageId.slice(0, LIMITS.ID_MAX),
-          packageName: payload.packageName.slice(0, LIMITS.AD_PACKAGE_NAME_MAX),
-          budget: cleanBudget,
-          durationDays: payload.durationDays,
+          ...baseAdDoc,
           paymentMethod: 'ad_wallet',
-          senderNumber: 'AD_WALLET',
-          transactionId: payload.transactionId.slice(0, LIMITS.TRX_ID_MAX),
           status: shouldAutoPublish ? 'active' : 'pending',
           autoPublished: shouldAutoPublish,
           source: shouldAutoPublish ? 'wallet_auto_publish' : 'manual_payment',
-          adminNote: '',
-          clicks: 0,
-          impressions: 0,
-          budgetUsed: 0,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
         });
         if (shouldAutoPublish) {
           const auditId = makeSafeId('aud');
           batch.set(doc(db, 'adminAuditLogs', auditId), {
-            adminId: currentUser.uid,
-            adminName: currentUser.displayName.trim().slice(0, LIMITS.DISPLAY_NAME_MAX) || 'Advertiser',
+            adminId: authUid,
+            adminName: cleanAdvertiserName,
             action: 'Auto-Publish Funded Ad',
             targetType: 'ad',
             targetId: adId,
-            targetName: payload.title.slice(0, 100),
+            targetName: cleanTitle.slice(0, 100),
             source: 'wallet_auto_publish',
             details: `Auto-published ৳${cleanBudget.toFixed(2)} campaign from Ad Wallet (remaining ৳${nextAdWallet.toFixed(2)}).`.slice(0, 500),
             createdAt: serverTimestamp(),
@@ -3491,31 +3538,11 @@ function BondhumelaApp() {
         );
       } else {
         await setDoc(doc(db, 'ads', adId), {
-          advertiserId: currentUser.uid,
-          advertiserName: currentUser.displayName.slice(0, LIMITS.DISPLAY_NAME_MAX),
-          advertiserPhoto: currentUser.photoUrl.slice(0, LIMITS.PHOTO_MAX),
-          title: payload.title.slice(0, LIMITS.AD_TITLE_MAX),
-          targetType: payload.targetType,
-          targetId: payload.targetId.slice(0, LIMITS.ID_MAX),
-          targetUrl: payload.targetUrl.slice(0, LIMITS.LINK_URL_MAX),
-          ctaLabel: payload.ctaLabel.slice(0, LIMITS.AD_CTA_MAX),
-          description: payload.description.slice(0, LIMITS.AD_DESC_MAX),
-          mediaUrl: payload.mediaUrl.slice(0, LIMITS.PHOTO_MAX),
-          mediaType: payload.mediaType,
-          packageId: payload.packageId.slice(0, LIMITS.ID_MAX),
-          packageName: payload.packageName.slice(0, LIMITS.AD_PACKAGE_NAME_MAX),
-          budget: cleanBudget,
-          durationDays: payload.durationDays,
+          ...baseAdDoc,
           paymentMethod: payload.paymentMethod,
-          senderNumber: payload.senderNumber.slice(0, 40),
-          transactionId: payload.transactionId.slice(0, LIMITS.TRX_ID_MAX),
           status: 'pending',
           autoPublished: false,
           source: 'manual_payment',
-          adminNote: '',
-          clicks: 0,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
         });
         showToast(
           isBn
@@ -3524,7 +3551,21 @@ function BondhumelaApp() {
         );
       }
     } catch (err) {
-      handleFirestoreError(err, OperationType.CREATE, `ads/${adId}`);
+      const errCode = (err as { code?: string })?.code || 'unknown';
+      const errMessage = err instanceof Error ? err.message : String(err);
+      console.error('[Ads] Create campaign failed:', {
+        code: errCode,
+        path: `ads/${adId}`,
+        uid: authUid,
+        paymentMethod: payload.paymentMethod,
+        message: errMessage,
+      });
+      if (errCode === 'permission-denied' || /Missing or insufficient permissions/i.test(errMessage)) {
+        throw new Error(
+          'Permission denied while publishing this ad campaign. Please sign in again, confirm your Ad Wallet has enough balance, and retry.',
+        );
+      }
+      throw err instanceof Error ? err : new Error('Could not create ad campaign. Please try again.');
     }
   };
 

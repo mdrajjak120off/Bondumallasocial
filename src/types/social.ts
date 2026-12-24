@@ -552,6 +552,7 @@ export const STARTER_AD_PACKAGES: Omit<AdPackage, 'createdAtMs' | 'updatedAtMs'>
 
 export interface AdCampaign {
   id: string;
+  userId?: string;
   advertiserId: string;
   advertiserName: string;
   advertiserPhoto: string;
