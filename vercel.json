@@ -1,7 +1,7 @@
 {
   "rewrites": [
     {
-      "source": "/(.*)",
+      "source": "/((?!robots\\.txt$|ads\\.txt$|sw\\.js$|yandex_9c7ecb90ce6a2bb9\\.html$|assets/).*)",
       "destination": "/index.html"
     }
   ]

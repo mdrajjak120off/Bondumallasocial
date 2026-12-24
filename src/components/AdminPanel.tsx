@@ -105,6 +105,7 @@ import { PAYMENT_METHOD_LABELS } from './AdsManagerView';
 import { createDefaultCreatorSettings } from './CreatorDashboardView';
 import { FeatureManagerTab } from './admin/FeatureManagerTab';
 import { AdsControlTab } from './admin/AdsControlTab';
+import { YandexAdsManagementTab } from './admin/YandexAdsManagementTab';
 import {
   AccountsCenterAdminTab,
   CopyrightStrikesAdminTab,
@@ -294,6 +295,7 @@ type AdminTab =
   | 'marketplace'
   | 'ads'
   | 'ads-control'
+  | 'yandex-ads'
   | 'ad-pricing'
   | 'payment-settings'
   | 'broadcast'
@@ -1072,6 +1074,12 @@ export function AdminPanel({
           tab: 'ads-control',
           label: t('adsControlNav'),
           icon: Radio,
+        },
+        {
+          key: 'yandex-ads',
+          tab: 'yandex-ads',
+          label: 'Ads Management',
+          icon: Sliders,
         },
         {
           key: 'ad-pricing',
@@ -2391,6 +2399,19 @@ export function AdminPanel({
               config={adsControlConfig || { ...DEFAULT_ADS_CONTROL_CONFIG, updatedAtMs: 0 }}
               recentEvents={adNetworkEvents}
               onSaveConfig={onSaveAdsControlConfig}
+              onStatusMessage={(m) => {
+                setErrorMsg('');
+                setStatusMsg(m);
+              }}
+              onErrorMessage={(m) => {
+                setStatusMsg('');
+                setErrorMsg(m);
+              }}
+            />
+          )}
+
+          {tab === 'yandex-ads' && (
+            <YandexAdsManagementTab
               onStatusMessage={(m) => {
                 setErrorMsg('');
                 setStatusMsg(m);

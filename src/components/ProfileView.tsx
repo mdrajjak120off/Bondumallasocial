@@ -7,9 +7,11 @@ import {
   Calendar,
   Camera,
   Check,
+  Coins,
   ExternalLink,
   Film,
   Flag,
+  Gift,
   GraduationCap,
   Heart,
   Image as ImageIcon,
@@ -136,6 +138,10 @@ interface ProfileViewProps {
     post: Post,
     audience: 'public' | 'friends' | 'mentioned',
   ) => Promise<void>;
+  rewardCoinsBalance?: number;
+  rewardCoinsAmount?: number;
+  yandexRewardEnabled?: boolean;
+  onWatchRewardedAd?: () => void;
 }
 
 export function ProfileView({
@@ -192,6 +198,10 @@ export function ProfileView({
   onSaveProfileMeta,
   onReportCopyright,
   onUpdateCommentAudience,
+  rewardCoinsBalance = 0,
+  rewardCoinsAmount = 10,
+  yandexRewardEnabled = false,
+  onWatchRewardedAd,
 }: ProfileViewProps) {
   const { t, language, formatNumber, formatTime } = useLanguage();
   const isMe = profile.uid === currentUser.uid;
@@ -376,6 +386,20 @@ export function ProfileView({
 
             {isMe ? (
               <div className="flex flex-wrap items-center gap-2 relative">
+                {!isAdmin && yandexRewardEnabled && onWatchRewardedAd && (
+                  <button
+                    type="button"
+                    onClick={onWatchRewardedAd}
+                    className="min-h-[42px] px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-semibold flex items-center gap-1.5 transition-colors"
+                  >
+                    <Gift className="w-4 h-4 shrink-0" />
+                    <span>Watch ad (+{rewardCoinsAmount} coins)</span>
+                    <span className="ml-0.5 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-white/20 text-[11px] font-bold tabular-nums">
+                      <Coins className="w-3 h-3" />
+                      {formatNumber(rewardCoinsBalance)}
+                    </span>
+                  </button>
+                )}
                 {onOpenCreatorDashboard && (
                   <button
                     type="button"

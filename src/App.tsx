@@ -187,6 +187,15 @@ import {
   resolveEligibleNetworks,
   RewardedAdModal,
 } from './components/NetworkAdSlot';
+import { addYandexCoins, loadYandexCoins, useYandexAds } from './config/yandexAdsConfig';
+import {
+  YandexAppOpenAd,
+  YandexBannerAd,
+  YandexFeedAd,
+  YandexInterstitialAd,
+  YandexNativeAdCard,
+  YandexRewardedAdModal,
+} from './components/YandexAds';
 import { StoriesStrip } from './components/StoriesStrip';
 import { SavedPostsView } from './components/SavedPostsView';
 import { WatchVideoView } from './components/WatchVideoView';
@@ -384,6 +393,10 @@ interface ProfileRouteProps {
     post: Post,
     audience: 'public' | 'friends' | 'mentioned',
   ) => Promise<void>;
+  rewardCoinsBalance?: number;
+  rewardCoinsAmount?: number;
+  yandexRewardEnabled?: boolean;
+  onWatchRewardedAd?: () => void;
 }
 
 function ProfileRoute({
@@ -434,6 +447,10 @@ function ProfileRoute({
   onSaveProfileMeta,
   onReportCopyright,
   onUpdateCommentAudience,
+  rewardCoinsBalance = 0,
+  rewardCoinsAmount = 10,
+  yandexRewardEnabled = false,
+  onWatchRewardedAd,
 }: ProfileRouteProps) {
   const { language } = useLanguage();
   const isBn = language === 'bn';
@@ -607,6 +624,10 @@ function ProfileRoute({
       }
       onReportCopyright={onReportCopyright}
       onUpdateCommentAudience={onUpdateCommentAudience}
+      rewardCoinsBalance={rewardCoinsBalance}
+      rewardCoinsAmount={rewardCoinsAmount}
+      yandexRewardEnabled={yandexRewardEnabled}
+      onWatchRewardedAd={onWatchRewardedAd}
     />
   );
 }
@@ -1073,6 +1094,9 @@ function BondhumelaApp() {
   });
   const [adNetworkEvents, setAdNetworkEvents] = useState<AdNetworkEvent[]>([]);
   const [rewardedModalOpen, setRewardedModalOpen] = useState(false);
+  const { settings: yandexAdsSettings } = useYandexAds();
+  const [yandexRewardedOpen, setYandexRewardedOpen] = useState(false);
+  const [yandexCoins, setYandexCoins] = useState(0);
   const [monetizationApps, setMonetizationApps] = useState<MonetizationApplication[]>([]);
   const [withdrawalRequests, setWithdrawalRequests] = useState<WithdrawalRequest[]>([]);
   const [verificationRequests, setVerificationRequests] = useState<VerificationRequest[]>([]);
@@ -1101,6 +1125,7 @@ function BondhumelaApp() {
 
   useEffect(() => {
     const uid = firebaseUser?.uid;
+    setYandexCoins(loadYandexCoins(uid));
     if (!uid) {
       setSavedPostIds([]);
       return;
@@ -6702,6 +6727,33 @@ function BondhumelaApp() {
           );
         }
       }
+
+      if (!isAdmin && yandexAdsSettings.enabled.native) {
+        const nativeEvery = Math.max(1, yandexAdsSettings.nativeIntervalPosts || 5);
+        if ((idx + 1) % nativeEvery === 0) {
+          feedNodes.push(
+            <YandexNativeAdCard
+              key={`yandex-native-${idx}`}
+              slotIndex={idx}
+              isAdmin={isAdmin}
+            />,
+          );
+        }
+      }
+
+      if (!isAdmin && yandexAdsSettings.enabled.feed) {
+        const feedEvery = Math.max(1, yandexAdsSettings.feedIntervalPosts || 6);
+        if ((idx + 1) % feedEvery === 0) {
+          feedNodes.push(
+            <YandexFeedAd
+              key={`yandex-feed-${idx}`}
+              variant="feed"
+              slotId={`post_${idx}`}
+              isAdmin={isAdmin}
+            />,
+          );
+        }
+      }
     });
 
     while (shortCursor < shorts.length) {
@@ -6743,6 +6795,10 @@ function BondhumelaApp() {
     return (
       <div className="space-y-4">
         <StoriesStrip currentUser={currentUser} usersMap={usersMap} />
+
+        {!isAdmin && (
+          <YandexBannerAd placement="top" id="ad-banner-top" isAdmin={isAdmin} />
+        )}
 
         {announcements.map((ann) => (
           <section
@@ -7412,6 +7468,10 @@ function BondhumelaApp() {
                   onSaveProfileMeta={handleSaveProfileMeta}
                   onReportCopyright={setCopyrightTarget}
                   onUpdateCommentAudience={handleUpdatePostCommentAudience}
+                  rewardCoinsBalance={yandexCoins}
+                  rewardCoinsAmount={yandexAdsSettings.rewardedCoins}
+                  yandexRewardEnabled={yandexAdsSettings.enabled.rewarded}
+                  onWatchRewardedAd={() => setYandexRewardedOpen(true)}
                 />
               }
             />
@@ -8119,6 +8179,26 @@ function BondhumelaApp() {
               />
             )}
 
+            {!isAdmin && (
+              <YandexBannerAd placement="sidebar" isAdmin={isAdmin} />
+            )}
+
+            {!isAdmin && yandexAdsSettings.enabled.rewarded && (
+              <button
+                type="button"
+                onClick={() => setYandexRewardedOpen(true)}
+                className="w-full min-h-[42px] px-3.5 rounded-[14px] bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center justify-between gap-2 shadow-sm transition-colors"
+              >
+                <span className="flex items-center gap-2">
+                  <Gift className="w-4 h-4 shrink-0" />
+                  <span>Watch ad to earn coins</span>
+                </span>
+                <span className="px-2 py-0.5 rounded-md bg-white/20 tabular-nums">
+                  +{yandexAdsSettings.rewardedCoins} ({formatNumber(yandexCoins)})
+                </span>
+              </button>
+            )}
+
             {resolveEligibleNetworks(adsControlConfig, 'rewardedModal').length > 0 &&
               adsControlConfig.ratesAndRewards.rewardedViewCredit > 0 && (
                 <button
@@ -8300,6 +8380,35 @@ function BondhumelaApp() {
           })
         }
       />
+
+      {/* Mobile Sticky Bottom Banner (Yandex RTB, hidden for admins) */}
+      {!isAdmin && (
+        <YandexBannerAd placement="mobile-sticky" isAdmin={isAdmin} />
+      )}
+
+      {/* Yandex App Open Ad (once per session, hidden for admins) */}
+      {!isAdmin && <YandexAppOpenAd isAdmin={isAdmin} />}
+
+      {/* Yandex Interstitial Ad (on section navigation, hidden for admins) */}
+      {!isAdmin && (
+        <YandexInterstitialAd routeKey={location.pathname} isAdmin={isAdmin} />
+      )}
+
+      {/* Yandex Rewarded Ad Modal (15s timer -> +coins, hidden for admins) */}
+      {!isAdmin && (
+        <YandexRewardedAdModal
+          open={yandexRewardedOpen}
+          isAdmin={isAdmin}
+          onClose={() => setYandexRewardedOpen(false)}
+          onComplete={(coinsEarned) => {
+            const nextTotal = addYandexCoins(currentUser?.uid, coinsEarned);
+            setYandexCoins(nextTotal);
+            showToast(
+              `+${coinsEarned} coins earned! Total balance: ${nextTotal} coins.`,
+            );
+          }}
+        />
+      )}
 
       {/* Toast Feedback */}
       {toast && (

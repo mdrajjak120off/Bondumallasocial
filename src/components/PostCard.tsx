@@ -42,6 +42,7 @@ import {
 import { useLanguage } from '../lib/i18n';
 import { FollowButton, isUserActive, UserAvatar, UserBadges } from './Avatar';
 import { NetworkAdEventPayload, NetworkAdSlot } from './NetworkAdSlot';
+import { YandexFeedAd } from './YandexAds';
 
 interface PostCardProps {
   post: Post;
@@ -1121,6 +1122,10 @@ export function PostCard({
                 );
               })}
             </div>
+          )}
+
+          {!isAdmin && (
+            <YandexFeedAd variant="comments" slotId={post.id} isAdmin={isAdmin} />
           )}
 
           {!currentUser.isBlocked &&
