@@ -44,6 +44,7 @@ import {
   Film,
   Flag,
   Gamepad2,
+  Gift,
   HeartHandshake,
   HelpCircle,
   Home,
@@ -90,8 +91,11 @@ import {
 import {
   AdCampaign,
   AdFundRequest,
+  AdNetworkEvent,
+  AdNetworkSlot,
   AdPackage,
   AdRevenueConfig,
+  AdsControlConfig,
   AdminAuditLog,
   AdminRevenueEntry,
   Announcement,
@@ -100,6 +104,7 @@ import {
   Community,
   CopyrightStrike,
   CreatorSettings,
+  DEFAULT_ADS_CONTROL_CONFIG,
   DEFAULT_AD_REVENUE_CONFIG,
   DEFAULT_MONETIZATION_CONFIG,
   DEFAULT_USER_SETTINGS,
@@ -176,6 +181,12 @@ import { HelpSupportView } from './components/HelpSupportView';
 import { ReportModal } from './components/ReportModal';
 import { CopyrightModal, CopyrightTarget } from './components/CopyrightModal';
 import { ShareModal } from './components/ShareModal';
+import {
+  NetworkAdEventPayload,
+  NetworkAdSlot,
+  resolveEligibleNetworks,
+  RewardedAdModal,
+} from './components/NetworkAdSlot';
 import { StoriesStrip } from './components/StoriesStrip';
 import { SavedPostsView } from './components/SavedPostsView';
 import { WatchVideoView } from './components/WatchVideoView';
@@ -1056,6 +1067,12 @@ function BondhumelaApp() {
     ...DEFAULT_AD_REVENUE_CONFIG,
     updatedAtMs: 0,
   });
+  const [adsControlConfig, setAdsControlConfig] = useState<AdsControlConfig>({
+    ...DEFAULT_ADS_CONTROL_CONFIG,
+    updatedAtMs: 0,
+  });
+  const [adNetworkEvents, setAdNetworkEvents] = useState<AdNetworkEvent[]>([]);
+  const [rewardedModalOpen, setRewardedModalOpen] = useState(false);
   const [monetizationApps, setMonetizationApps] = useState<MonetizationApplication[]>([]);
   const [withdrawalRequests, setWithdrawalRequests] = useState<WithdrawalRequest[]>([]);
   const [verificationRequests, setVerificationRequests] = useState<VerificationRequest[]>([]);
@@ -1143,6 +1160,7 @@ function BondhumelaApp() {
   const viewedShortIdsRef = useRef<Set<string>>(new Set());
   const recordedAdEventsRef = useRef<Set<string>>(new Set());
   const recordedAdImpressionsRef = useRef<Set<string>>(new Set());
+  const recordedNetworkAdEventsRef = useRef<Set<string>>(new Set());
   const timeLimitAlertedRef = useRef(false);
 
   // Redirect legacy /?post=ID links cleanly to /post/ID
@@ -1358,8 +1376,8 @@ function BondhumelaApp() {
     if (!verifiedUid) return;
 
     const usersQ = isAdmin
-      ? query(collection(db, 'users'), limit(60))
-      : query(collection(db, 'users'), where('isBlocked', '==', false), limit(60));
+      ? query(collection(db, 'users'), limit(100))
+      : query(collection(db, 'users'), where('isBlocked', '==', false), limit(100));
 
     const unsubUsers = onSnapshot(
       usersQ,
@@ -1373,7 +1391,7 @@ function BondhumelaApp() {
     const postsQ = query(
       collection(db, 'posts'),
       where('visibility', '==', 'public'),
-      limit(60),
+      limit(150),
     );
     const unsubPosts = onSnapshot(
       postsQ,
@@ -1721,6 +1739,8 @@ function BondhumelaApp() {
         senderNumber: String(data.senderNumber || ''),
         transactionId: String(data.transactionId || ''),
         status: (data.status || 'pending') as AdCampaign['status'],
+        autoPublished: Boolean(data.autoPublished),
+        source: data.source ? (data.source as AdCampaign['source']) : undefined,
         adminNote: String(data.adminNote || ''),
         clicks: Number(data.clicks || 0),
         impressions: Number(data.impressions || 0),
@@ -1749,7 +1769,7 @@ function BondhumelaApp() {
       unsubAdsMain = onSnapshot(
         query(
           collection(db, 'ads'),
-          where('status', 'in', ['pending', 'approved', 'paused', 'rejected']),
+          where('status', 'in', ['pending', 'approved', 'active', 'paused', 'low_balance', 'rejected']),
           limit(60),
         ),
         (snap) => {
@@ -1763,7 +1783,7 @@ function BondhumelaApp() {
       );
     } else {
       unsubAdsMain = onSnapshot(
-        query(collection(db, 'ads'), where('status', '==', 'approved'), limit(20)),
+        query(collection(db, 'ads'), where('status', 'in', ['approved', 'active']), limit(20)),
         (snap) => {
           approvedAdDocs = snap.docs.map(mapAdDoc);
           syncAds();
@@ -2112,6 +2132,10 @@ function BondhumelaApp() {
             impressionCooldownSeconds: Number(
               d.impressionCooldownSeconds ?? DEFAULT_AD_REVENUE_CONFIG.impressionCooldownSeconds,
             ),
+            autoPublishFundedAds:
+              typeof d.autoPublishFundedAds === 'boolean'
+                ? d.autoPublishFundedAds
+                : DEFAULT_AD_REVENUE_CONFIG.autoPublishFundedAds,
             updatedAtMs: tsToMs(d.updatedAt),
           });
         } else {
@@ -2120,6 +2144,142 @@ function BondhumelaApp() {
       },
       (err) => handleFirestoreError(err, OperationType.GET, 'settings/adRevenueConfig'),
     );
+
+    const unsubAdsControl = onSnapshot(
+      doc(db, 'settings', 'adsControlConfig'),
+      (snap) => {
+        if (snap.exists()) {
+          const d = snap.data() as Partial<AdsControlConfig> & { updatedAt?: unknown };
+          const rawNets = d.networks || DEFAULT_ADS_CONTROL_CONFIG.networks;
+          const rawPlacements = d.placements || DEFAULT_ADS_CONTROL_CONFIG.placements;
+          setAdsControlConfig({
+            networks: {
+              networkA: {
+                ...DEFAULT_ADS_CONTROL_CONFIG.networks.networkA,
+                ...rawNets.networkA,
+                banner: {
+                  ...DEFAULT_ADS_CONTROL_CONFIG.networks.networkA.banner,
+                  ...rawNets.networkA?.banner,
+                },
+                video: {
+                  ...DEFAULT_ADS_CONTROL_CONFIG.networks.networkA.video,
+                  ...rawNets.networkA?.video,
+                },
+                rewarded: {
+                  ...DEFAULT_ADS_CONTROL_CONFIG.networks.networkA.rewarded,
+                  ...rawNets.networkA?.rewarded,
+                },
+              },
+              networkB: {
+                ...DEFAULT_ADS_CONTROL_CONFIG.networks.networkB,
+                ...rawNets.networkB,
+                banner: {
+                  ...DEFAULT_ADS_CONTROL_CONFIG.networks.networkB.banner,
+                  ...rawNets.networkB?.banner,
+                },
+                video: {
+                  ...DEFAULT_ADS_CONTROL_CONFIG.networks.networkB.video,
+                  ...rawNets.networkB?.video,
+                },
+                rewarded: {
+                  ...DEFAULT_ADS_CONTROL_CONFIG.networks.networkB.rewarded,
+                  ...rawNets.networkB?.rewarded,
+                },
+              },
+              networkC: {
+                ...DEFAULT_ADS_CONTROL_CONFIG.networks.networkC,
+                ...rawNets.networkC,
+                banner: {
+                  ...DEFAULT_ADS_CONTROL_CONFIG.networks.networkC.banner,
+                  ...rawNets.networkC?.banner,
+                },
+                video: {
+                  ...DEFAULT_ADS_CONTROL_CONFIG.networks.networkC.video,
+                  ...rawNets.networkC?.video,
+                },
+                rewarded: {
+                  ...DEFAULT_ADS_CONTROL_CONFIG.networks.networkC.rewarded,
+                  ...rawNets.networkC?.rewarded,
+                },
+              },
+            },
+            placements: {
+              feedBanner: {
+                ...DEFAULT_ADS_CONTROL_CONFIG.placements.feedBanner,
+                ...rawPlacements.feedBanner,
+              },
+              sidebarBanner: {
+                ...DEFAULT_ADS_CONTROL_CONFIG.placements.sidebarBanner,
+                ...rawPlacements.sidebarBanner,
+              },
+              postVideo: {
+                ...DEFAULT_ADS_CONTROL_CONFIG.placements.postVideo,
+                ...rawPlacements.postVideo,
+              },
+              shortsVideo: {
+                ...DEFAULT_ADS_CONTROL_CONFIG.placements.shortsVideo,
+                ...rawPlacements.shortsVideo,
+              },
+              rewardedModal: {
+                ...DEFAULT_ADS_CONTROL_CONFIG.placements.rewardedModal,
+                ...rawPlacements.rewardedModal,
+              },
+            },
+            monetizedPostRules: {
+              ...DEFAULT_ADS_CONTROL_CONFIG.monetizedPostRules,
+              ...d.monetizedPostRules,
+            },
+            ratesAndRewards: {
+              ...DEFAULT_ADS_CONTROL_CONFIG.ratesAndRewards,
+              ...d.ratesAndRewards,
+            },
+            updatedAtMs: tsToMs(d.updatedAt),
+          });
+        } else {
+          setAdsControlConfig({ ...DEFAULT_ADS_CONTROL_CONFIG, updatedAtMs: 0 });
+        }
+      },
+      () => {
+        // fallback cleanly to defaults if settings doc is missing or unreadable
+      },
+    );
+
+    let unsubAdNetworkEvents = () => {};
+    if (isAdmin) {
+      const adNetEvQ = query(
+        collection(db, 'adNetworkEvents'),
+        orderBy('createdAt', 'desc'),
+        limit(60),
+      );
+      unsubAdNetworkEvents = onSnapshot(
+        adNetEvQ,
+        (snap) => {
+          const list: AdNetworkEvent[] = snap.docs.map((docSnap) => {
+            const data = docSnap.data();
+            return {
+              id: docSnap.id,
+              userId: String(data.userId || ''),
+              eventType: (data.eventType || 'impression') as AdNetworkEvent['eventType'],
+              adFormat: (data.adFormat || 'banner') as AdNetworkEvent['adFormat'],
+              placement: (data.placement || 'feedBanner') as AdNetworkEvent['placement'],
+              networkKey: (data.networkKey || 'networkA') as AdNetworkEvent['networkKey'],
+              networkName: String(data.networkName || ''),
+              targetType: (data.targetType || 'platform') as AdNetworkEvent['targetType'],
+              targetId: String(data.targetId || ''),
+              contentId: String(data.contentId || ''),
+              creditAmount: Number(data.creditAmount || 0),
+              createdAtMs: tsToMs(data.createdAt),
+            };
+          });
+          setAdNetworkEvents(list);
+        },
+        () => {
+          // non-blocking ad network event sync
+        },
+      );
+    } else {
+      setAdNetworkEvents([]);
+    }
 
     const appsQ = isAdmin
       ? query(
@@ -2351,6 +2511,7 @@ function BondhumelaApp() {
               targetId: String(data.targetId || ''),
               targetName: String(data.targetName || ''),
               details: String(data.details || ''),
+              source: typeof data.source === 'string' ? data.source : undefined,
               createdAtMs: tsToMs(data.createdAt),
             };
           });
@@ -2443,6 +2604,8 @@ function BondhumelaApp() {
       unsubPrivate();
       unsubMonConfig();
       unsubAdRevConfig();
+      unsubAdsControl();
+      unsubAdNetworkEvents();
       unsubApps();
       unsubWithdrawals();
       unsubVerif();
@@ -3251,37 +3414,115 @@ function BondhumelaApp() {
   const handleCreateAd = async (payload: AdCampaignFormPayload) => {
     if (!currentUser || currentUser.isBlocked) return;
     const adId = makeSafeId('ad');
+    const cleanBudget = Number(Number(payload.budget || 0).toFixed(2));
+    const currentAdWallet = Number(currentUser.adWalletBalance || 0);
+    const shouldAutoPublish =
+      payload.paymentMethod === 'ad_wallet' &&
+      (adRevenueConfig.autoPublishFundedAds ?? DEFAULT_AD_REVENUE_CONFIG.autoPublishFundedAds);
+
+    if (payload.paymentMethod === 'ad_wallet') {
+      if (currentAdWallet <= 0 || cleanBudget <= 0 || cleanBudget > currentAdWallet) {
+        throw new Error(
+          t('adInsufficientBalanceErr', {
+            amount: formatNumber(Math.max(0, Number((cleanBudget - currentAdWallet).toFixed(2)))),
+          }),
+        );
+      }
+    }
+
     try {
-      await setDoc(doc(db, 'ads', adId), {
-        advertiserId: currentUser.uid,
-        advertiserName: currentUser.displayName.slice(0, LIMITS.DISPLAY_NAME_MAX),
-        advertiserPhoto: currentUser.photoUrl.slice(0, LIMITS.PHOTO_MAX),
-        title: payload.title.slice(0, LIMITS.AD_TITLE_MAX),
-        targetType: payload.targetType,
-        targetId: payload.targetId.slice(0, LIMITS.ID_MAX),
-        targetUrl: payload.targetUrl.slice(0, LIMITS.LINK_URL_MAX),
-        ctaLabel: payload.ctaLabel.slice(0, LIMITS.AD_CTA_MAX),
-        description: payload.description.slice(0, LIMITS.AD_DESC_MAX),
-        mediaUrl: payload.mediaUrl.slice(0, LIMITS.PHOTO_MAX),
-        mediaType: payload.mediaType,
-        packageId: payload.packageId.slice(0, LIMITS.ID_MAX),
-        packageName: payload.packageName.slice(0, LIMITS.AD_PACKAGE_NAME_MAX),
-        budget: payload.budget,
-        durationDays: payload.durationDays,
-        paymentMethod: payload.paymentMethod,
-        senderNumber: payload.senderNumber.slice(0, 40),
-        transactionId: payload.transactionId.slice(0, LIMITS.TRX_ID_MAX),
-        status: 'pending',
-        adminNote: '',
-        clicks: 0,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-      showToast(
-        isBn
-          ? 'বিজ্ঞাপনটি যাচাইয়ের জন্য অ্যাডমিনের কাছে পাঠানো হয়েছে।'
-          : 'Ad campaign submitted for admin review.',
-      );
+      if (payload.paymentMethod === 'ad_wallet') {
+        const nextAdWallet = Math.max(0, Number((currentAdWallet - cleanBudget).toFixed(2)));
+        const batch = writeBatch(db);
+        batch.update(doc(db, 'users', currentUser.uid), {
+          adWalletBalance: nextAdWallet,
+          updatedAt: serverTimestamp(),
+        });
+        batch.set(doc(db, 'ads', adId), {
+          advertiserId: currentUser.uid,
+          advertiserName: currentUser.displayName.slice(0, LIMITS.DISPLAY_NAME_MAX),
+          advertiserPhoto: currentUser.photoUrl.slice(0, LIMITS.PHOTO_MAX),
+          title: payload.title.slice(0, LIMITS.AD_TITLE_MAX),
+          targetType: payload.targetType,
+          targetId: payload.targetId.slice(0, LIMITS.ID_MAX),
+          targetUrl: payload.targetUrl.slice(0, LIMITS.LINK_URL_MAX),
+          ctaLabel: payload.ctaLabel.slice(0, LIMITS.AD_CTA_MAX),
+          description: payload.description.slice(0, LIMITS.AD_DESC_MAX),
+          mediaUrl: payload.mediaUrl.slice(0, LIMITS.PHOTO_MAX),
+          mediaType: payload.mediaType,
+          packageId: payload.packageId.slice(0, LIMITS.ID_MAX),
+          packageName: payload.packageName.slice(0, LIMITS.AD_PACKAGE_NAME_MAX),
+          budget: cleanBudget,
+          durationDays: payload.durationDays,
+          paymentMethod: 'ad_wallet',
+          senderNumber: 'AD_WALLET',
+          transactionId: payload.transactionId.slice(0, LIMITS.TRX_ID_MAX),
+          status: shouldAutoPublish ? 'active' : 'pending',
+          autoPublished: shouldAutoPublish,
+          source: shouldAutoPublish ? 'wallet_auto_publish' : 'manual_payment',
+          adminNote: '',
+          clicks: 0,
+          impressions: 0,
+          budgetUsed: 0,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        if (shouldAutoPublish) {
+          const auditId = makeSafeId('aud');
+          batch.set(doc(db, 'adminAuditLogs', auditId), {
+            adminId: currentUser.uid,
+            adminName: currentUser.displayName.trim().slice(0, LIMITS.DISPLAY_NAME_MAX) || 'Advertiser',
+            action: 'Auto-Publish Funded Ad',
+            targetType: 'ad',
+            targetId: adId,
+            targetName: payload.title.slice(0, 100),
+            source: 'wallet_auto_publish',
+            details: `Auto-published ৳${cleanBudget.toFixed(2)} campaign from Ad Wallet (remaining ৳${nextAdWallet.toFixed(2)}).`.slice(0, 500),
+            createdAt: serverTimestamp(),
+          });
+        }
+        await batch.commit();
+        showToast(
+          shouldAutoPublish
+            ? t('adWalletAutoPublishSuccess')
+            : isBn
+              ? 'বিজ্ঞাপনটি যাচাইয়ের জন্য অ্যাডমিনের কাছে পাঠানো হয়েছে।'
+              : 'Ad campaign submitted for admin review.',
+        );
+      } else {
+        await setDoc(doc(db, 'ads', adId), {
+          advertiserId: currentUser.uid,
+          advertiserName: currentUser.displayName.slice(0, LIMITS.DISPLAY_NAME_MAX),
+          advertiserPhoto: currentUser.photoUrl.slice(0, LIMITS.PHOTO_MAX),
+          title: payload.title.slice(0, LIMITS.AD_TITLE_MAX),
+          targetType: payload.targetType,
+          targetId: payload.targetId.slice(0, LIMITS.ID_MAX),
+          targetUrl: payload.targetUrl.slice(0, LIMITS.LINK_URL_MAX),
+          ctaLabel: payload.ctaLabel.slice(0, LIMITS.AD_CTA_MAX),
+          description: payload.description.slice(0, LIMITS.AD_DESC_MAX),
+          mediaUrl: payload.mediaUrl.slice(0, LIMITS.PHOTO_MAX),
+          mediaType: payload.mediaType,
+          packageId: payload.packageId.slice(0, LIMITS.ID_MAX),
+          packageName: payload.packageName.slice(0, LIMITS.AD_PACKAGE_NAME_MAX),
+          budget: cleanBudget,
+          durationDays: payload.durationDays,
+          paymentMethod: payload.paymentMethod,
+          senderNumber: payload.senderNumber.slice(0, 40),
+          transactionId: payload.transactionId.slice(0, LIMITS.TRX_ID_MAX),
+          status: 'pending',
+          autoPublished: false,
+          source: 'manual_payment',
+          adminNote: '',
+          clicks: 0,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        showToast(
+          isBn
+            ? 'বিজ্ঞাপনটি যাচাইয়ের জন্য অ্যাডমিনের কাছে পাঠানো হয়েছে।'
+            : 'Ad campaign submitted for admin review.',
+        );
+      }
     } catch (err) {
       handleFirestoreError(err, OperationType.CREATE, `ads/${adId}`);
     }
@@ -3557,7 +3798,13 @@ function BondhumelaApp() {
 
   const handleAdImpression = useCallback(
     (ad: AdCampaign) => {
-      if (!currentUser || currentUser.isBlocked || ad.status !== 'approved') return;
+      if (
+        !currentUser ||
+        currentUser.isBlocked ||
+        (ad.status !== 'approved' && ad.status !== 'active')
+      ) {
+        return;
+      }
       const cooldownMs = Math.max(
         5,
         Number(adRevenueConfig.impressionCooldownSeconds || DEFAULT_AD_REVENUE_CONFIG.impressionCooldownSeconds),
@@ -3586,7 +3833,7 @@ function BondhumelaApp() {
         ),
       );
       const nextBudgetUsed = Number(((ad.budgetUsed || 0) + rate).toFixed(4));
-      const nextStatus: AdCampaign['status'] = nextBudgetUsed >= ad.budget ? 'paused' : 'approved';
+      const nextStatus: AdCampaign['status'] = nextBudgetUsed >= ad.budget ? 'low_balance' : ad.status;
 
       updateDoc(doc(db, 'ads', ad.id), {
         impressions: increment(1),
@@ -3599,6 +3846,185 @@ function BondhumelaApp() {
       });
     },
     [currentUser, adRevenueConfig.advertiserRatePerView, adRevenueConfig.impressionCooldownSeconds],
+  );
+
+  const handleTrackNetworkAdEvent = useCallback(
+    (payload: NetworkAdEventPayload) => {
+      if (!currentUser || currentUser.isBlocked) return;
+      const now = Date.now();
+      const rates = adsControlConfig.ratesAndRewards;
+      const rules = adsControlConfig.monetizedPostRules;
+      const cooldownMs = Math.max(5, Number(rates.dedupCooldownSeconds || 60)) * 1000;
+      const dedupeKey = `${currentUser.uid}_${payload.eventType}_${payload.placement}_${payload.networkKey}_${payload.contentId || 'global'}`;
+
+      if (payload.eventType === 'impression') {
+        if (recordedNetworkAdEventsRef.current.has(dedupeKey)) return;
+        try {
+          const raw = window.localStorage.getItem('bm_net_ad_imp_ts');
+          const map: Record<string, number> = raw ? (JSON.parse(raw) as Record<string, number>) : {};
+          const lastTs = Number(map[dedupeKey] || 0);
+          if (lastTs && now - lastTs < cooldownMs) return;
+
+          const hourKey =
+            payload.adFormat === 'video' ? 'bm_net_ad_vid_hr' : 'bm_net_ad_ban_hr';
+          const maxPerHour =
+            payload.adFormat === 'video'
+              ? Math.max(1, Number(rules.maxVideoAdsPerUserPerHour || 10))
+              : Math.max(1, Number(rules.maxBannerAdsPerUserPerHour || 20));
+          const rawHr = window.localStorage.getItem(hourKey);
+          const tsList: number[] = rawHr ? (JSON.parse(rawHr) as number[]) : [];
+          const recent = tsList.filter((tMs) => now - tMs < 3600 * 1000);
+          if (recent.length >= maxPerHour) return;
+          recent.push(now);
+          window.localStorage.setItem(hourKey, JSON.stringify(recent.slice(-60)));
+
+          map[dedupeKey] = now;
+          window.localStorage.setItem('bm_net_ad_imp_ts', JSON.stringify(map));
+        } catch {
+          // ignore storage errors
+        }
+        recordedNetworkAdEventsRef.current.add(dedupeKey);
+      }
+
+      const rawCredit =
+        payload.eventType === 'impression'
+          ? payload.adFormat === 'video'
+            ? Number(rates.videoViewRate || 0)
+            : Number(rates.bannerViewRate || 0)
+          : 0;
+      const creditAmount = Math.min(10, Math.max(0, Number(rawCredit.toFixed(4))));
+
+      const eventId = makeSafeId('adnet');
+      setDoc(doc(db, 'adNetworkEvents', eventId), {
+        userId: currentUser.uid,
+        eventType: payload.eventType,
+        adFormat: payload.adFormat,
+        placement: payload.placement,
+        networkKey: payload.networkKey,
+        networkName: payload.networkName.slice(0, 60),
+        targetType: payload.targetType,
+        targetId: payload.targetId.slice(0, 128),
+        contentId: payload.contentId.slice(0, 128),
+        creditAmount,
+        createdAt: serverTimestamp(),
+      }).catch(() => {
+        // non-blocking network ad event recording
+      });
+
+      if (
+        payload.eventType === 'impression' &&
+        creditAmount > 0 &&
+        (payload.targetType === 'profile' || payload.targetType === 'page') &&
+        payload.targetId
+      ) {
+        const isTargetMonetized =
+          payload.targetType === 'page'
+            ? pages.some((pg) => pg.id === payload.targetId && pg.monetizationStatus === 'approved')
+            : usersMap[payload.targetId]?.monetizationStatus === 'approved';
+        if (isTargetMonetized) {
+          updateDoc(
+            doc(db, payload.targetType === 'page' ? 'pages' : 'users', payload.targetId),
+            {
+              walletBalance: increment(creditAmount),
+              updatedAt: serverTimestamp(),
+            },
+          ).catch(() => {
+            // non-blocking creator wallet credit
+          });
+        }
+      }
+    },
+    [
+      currentUser,
+      adsControlConfig.ratesAndRewards,
+      adsControlConfig.monetizedPostRules,
+      pages,
+      usersMap,
+    ],
+  );
+
+  const handleOpenRewardedAd = useCallback(() => {
+    if (!currentUser || currentUser.isBlocked) return;
+    const candidates = resolveEligibleNetworks(adsControlConfig, 'rewardedModal');
+    if (candidates.length === 0) return;
+
+    const now = Date.now();
+    const cooldownMs =
+      Math.max(10, Number(adsControlConfig.ratesAndRewards.rewardedCooldownSeconds || 120)) * 1000;
+    const maxPerDay = Math.max(1, Number(adsControlConfig.ratesAndRewards.maxRewardedPerDay || 5));
+
+    try {
+      const lastRewardTs = Number(window.localStorage.getItem('bm_reward_last_ts') || 0);
+      if (lastRewardTs && now - lastRewardTs < cooldownMs) {
+        showToast(t('rewardedCooldownMsg'));
+        return;
+      }
+      const todayKey = new Date().toISOString().slice(0, 10);
+      const rawDaily = window.localStorage.getItem('bm_reward_daily');
+      const dailyObj: { date: string; count: number } = rawDaily
+        ? (JSON.parse(rawDaily) as { date: string; count: number })
+        : { date: todayKey, count: 0 };
+      const countToday = dailyObj.date === todayKey ? Number(dailyObj.count || 0) : 0;
+      if (countToday >= maxPerDay) {
+        showToast(t('rewardedDailyLimitMsg'));
+        return;
+      }
+    } catch {
+      // allow opening if localStorage is unavailable
+    }
+    setRewardedModalOpen(true);
+  }, [currentUser, adsControlConfig, showToast, t]);
+
+  const handleCompleteRewardedAd = useCallback(
+    async (network: AdNetworkSlot, rawRewardCredit: number) => {
+      if (!currentUser || currentUser.isBlocked) return;
+      const creditAmount = Math.min(10, Math.max(0, Number(rawRewardCredit.toFixed(4))));
+      if (creditAmount <= 0) return;
+
+      const eventId = makeSafeId('rew');
+      try {
+        const batch = writeBatch(db);
+        batch.set(doc(db, 'adNetworkEvents', eventId), {
+          userId: currentUser.uid,
+          eventType: 'reward_completed',
+          adFormat: 'rewarded',
+          placement: 'rewardedModal',
+          networkKey: network.key,
+          networkName: network.name.slice(0, 60),
+          targetType: 'viewer',
+          targetId: currentUser.uid,
+          contentId: 'rewarded_modal',
+          creditAmount,
+          createdAt: serverTimestamp(),
+        });
+        batch.update(doc(db, 'users', currentUser.uid), {
+          walletBalance: increment(creditAmount),
+          lastRewardEventId: eventId,
+          updatedAt: serverTimestamp(),
+        });
+        await batch.commit();
+
+        try {
+          const todayKey = new Date().toISOString().slice(0, 10);
+          window.localStorage.setItem('bm_reward_last_ts', String(Date.now()));
+          const rawDaily = window.localStorage.getItem('bm_reward_daily');
+          const dailyObj: { date: string; count: number } = rawDaily
+            ? (JSON.parse(rawDaily) as { date: string; count: number })
+            : { date: todayKey, count: 0 };
+          const nextCount = dailyObj.date === todayKey ? Number(dailyObj.count || 0) + 1 : 1;
+          window.localStorage.setItem(
+            'bm_reward_daily',
+            JSON.stringify({ date: todayKey, count: nextCount }),
+          );
+        } catch {
+          // ignore storage errors
+        }
+        showToast(`${t('rewardedClaimedToast')} (+৳ ${creditAmount.toFixed(2)})`);
+      } catch (err) {
+        handleFirestoreError(err, OperationType.WRITE, 'adNetworkEvents');
+      }
+    },
+    [currentUser, showToast, t],
   );
 
   const handlePostAdEvent = useCallback(
@@ -5243,6 +5669,8 @@ function BondhumelaApp() {
         86400,
         Math.max(5, Math.round(Number(config.impressionCooldownSeconds) || 60)),
       );
+      const autoPublishFundedAds =
+        typeof config.autoPublishFundedAds === 'boolean' ? config.autoPublishFundedAds : true;
       await setDoc(doc(db, 'settings', 'adRevenueConfig'), {
         advertiserRatePerView,
         creatorRatePerView,
@@ -5250,6 +5678,7 @@ function BondhumelaApp() {
         videoViewRate,
         shortViewRate,
         impressionCooldownSeconds,
+        autoPublishFundedAds,
         updatedAt: serverTimestamp(),
       });
       await logAdminAudit(
@@ -5257,11 +5686,77 @@ function BondhumelaApp() {
         'config',
         'adRevenueConfig',
         'Ad Revenue Config',
-        `Adv/View:৳${advertiserRatePerView}, Creator/View:৳${creatorRatePerView}, Cooldown:${impressionCooldownSeconds}s`,
+        `Adv/View:৳${advertiserRatePerView}, Creator/View:৳${creatorRatePerView}, Cooldown:${impressionCooldownSeconds}s, AutoPublish:${autoPublishFundedAds}`,
       );
       showToast(t('adRevenueConfigSavedToast'));
     } catch (err) {
       handleFirestoreError(err, OperationType.WRITE, 'settings/adRevenueConfig');
+    }
+  };
+
+  const handleSaveAdsControlConfig = async (
+    next: Omit<AdsControlConfig, 'updatedAtMs'>,
+  ) => {
+    if (!isAdmin) return;
+    try {
+      const sanitizedRates = {
+        ...next.ratesAndRewards,
+        bannerViewRate: Math.min(10, Math.max(0, Number(next.ratesAndRewards.bannerViewRate) || 0)),
+        videoViewRate: Math.min(10, Math.max(0, Number(next.ratesAndRewards.videoViewRate) || 0)),
+        rewardedViewCredit: Math.min(
+          10,
+          Math.max(0, Number(next.ratesAndRewards.rewardedViewCredit) || 0),
+        ),
+        dedupCooldownSeconds: Math.min(
+          86400,
+          Math.max(5, Math.round(Number(next.ratesAndRewards.dedupCooldownSeconds) || 60)),
+        ),
+        rewardedCooldownSeconds: Math.min(
+          86400,
+          Math.max(10, Math.round(Number(next.ratesAndRewards.rewardedCooldownSeconds) || 120)),
+        ),
+        maxRewardedPerDay: Math.min(
+          50,
+          Math.max(1, Math.round(Number(next.ratesAndRewards.maxRewardedPerDay) || 5)),
+        ),
+      };
+      const sanitizedRules = {
+        ...next.monetizedPostRules,
+        videoAdEveryNPosts: Math.min(
+          50,
+          Math.max(1, Math.round(Number(next.monetizedPostRules.videoAdEveryNPosts) || 3)),
+        ),
+        maxAdsPerFeedSession: Math.min(
+          100,
+          Math.max(1, Math.round(Number(next.monetizedPostRules.maxAdsPerFeedSession) || 12)),
+        ),
+        maxBannerAdsPerUserPerHour: Math.min(
+          200,
+          Math.max(1, Math.round(Number(next.monetizedPostRules.maxBannerAdsPerUserPerHour) || 20)),
+        ),
+        maxVideoAdsPerUserPerHour: Math.min(
+          100,
+          Math.max(1, Math.round(Number(next.monetizedPostRules.maxVideoAdsPerUserPerHour) || 10)),
+        ),
+      };
+      await setDoc(doc(db, 'settings', 'adsControlConfig'), {
+        networks: next.networks,
+        placements: next.placements,
+        monetizedPostRules: sanitizedRules,
+        ratesAndRewards: sanitizedRates,
+        updatedAt: serverTimestamp(),
+      });
+      await logAdminAudit(
+        'Update Ads Control Config',
+        'config',
+        'adsControlConfig',
+        'Ads Control',
+        `VideoEveryN:${sanitizedRules.videoAdEveryNPosts}, BannerRate:৳${sanitizedRates.bannerViewRate}, VideoRate:৳${sanitizedRates.videoViewRate}, RewardCredit:৳${sanitizedRates.rewardedViewCredit}`,
+      );
+      showToast(t('adsControlSavedToast'));
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, 'settings/adsControlConfig');
+      throw err;
     }
   };
 
@@ -6007,7 +6502,9 @@ function BondhumelaApp() {
     }
   };
 
-  const approvedAds = ads.filter((a) => a.status === 'approved');
+  const approvedAds = ads.filter(
+    (a) => (a.status === 'approved' || a.status === 'active') && Number(a.budgetUsed || 0) < a.budget,
+  );
   const hideReactionCounts = Boolean(currentUser.settings?.preferences?.hideReactionCounts);
 
   const renderHomeFeed = () => {
@@ -6015,9 +6512,50 @@ function BondhumelaApp() {
     const feedNodes: React.ReactNode[] = [];
     let shortCursor = 0;
     let adCursor = 0;
+    let monetizedPostCounter = 0;
+    let sessionNetworkAdsShown = 0;
+    const postAdRules = adsControlConfig.monetizedPostRules;
+    const videoEveryN = Math.max(1, Number(postAdRules.videoAdEveryNPosts || 3));
+    const maxSessionAds = Math.max(1, Number(postAdRules.maxAdsPerFeedSession || 12));
 
     feedPosts.forEach((post, idx) => {
       const monetizedAd = approvedAds.length > 0 ? approvedAds[idx % approvedAds.length] : null;
+      const authorMonetized = usersMap[post.authorId]?.monetizationStatus === 'approved';
+      const pageMonetized =
+        Boolean(post.communityId && post.communityType === 'page') &&
+        pages.some((pg) => pg.id === post.communityId && pg.monetizationStatus === 'approved');
+      const isMonetizedPostEligible = authorMonetized || pageMonetized;
+
+      let showMonetizedBannerSlot = false;
+      let showMonetizedVideoSlot = false;
+      if (isMonetizedPostEligible) {
+        monetizedPostCounter += 1;
+        if (
+          postAdRules.bannerEnabledOnMonetizedPosts &&
+          sessionNetworkAdsShown < maxSessionAds &&
+          resolveEligibleNetworks(adsControlConfig, 'feedBanner').length > 0
+        ) {
+          showMonetizedBannerSlot = true;
+          sessionNetworkAdsShown += 1;
+        }
+        const meetsMediaRule =
+          !postAdRules.requireMediaForVideoAd ||
+          Boolean(
+            post.photoUrl ||
+              (post.linkUrl && (post.linkType === 'video' || post.linkType === 'youtube')),
+          );
+        if (
+          postAdRules.videoEnabledOnMonetizedPosts &&
+          meetsMediaRule &&
+          monetizedPostCounter % videoEveryN === 0 &&
+          sessionNetworkAdsShown < maxSessionAds &&
+          resolveEligibleNetworks(adsControlConfig, 'postVideo').length > 0
+        ) {
+          showMonetizedVideoSlot = true;
+          sessionNetworkAdsShown += 1;
+        }
+      }
+
       feedNodes.push(
         <PostCard
           key={post.id}
@@ -6063,6 +6601,11 @@ function BondhumelaApp() {
           )}
           onUpdateCommentAudience={handleUpdatePostCommentAudience}
           onReportCopyright={setCopyrightTarget}
+          adsControlConfig={adsControlConfig}
+          isMonetizedPostEligible={isMonetizedPostEligible}
+          showMonetizedBannerSlot={showMonetizedBannerSlot}
+          showMonetizedVideoSlot={showMonetizedVideoSlot}
+          onTrackNetworkAdEvent={handleTrackNetworkAdEvent}
         />,
       );
 
@@ -6089,17 +6632,34 @@ function BondhumelaApp() {
         );
       }
 
-      if ((idx + 1) % 4 === 0 && adCursor < approvedAds.length) {
-        const ad = approvedAds[adCursor++];
-        feedNodes.push(
-          <SponsoredAdCard
-            key={`feed-ad-${ad.id}`}
-            ad={ad}
-            onAdClick={handleClickAd}
-            onOpenProfile={openProfile}
-            onAdImpression={handleAdImpression}
-          />,
-        );
+      if ((idx + 1) % 4 === 0) {
+        if (adCursor < approvedAds.length) {
+          const ad = approvedAds[adCursor++];
+          feedNodes.push(
+            <SponsoredAdCard
+              key={`feed-ad-${ad.id}`}
+              ad={ad}
+              onAdClick={handleClickAd}
+              onOpenProfile={openProfile}
+              onAdImpression={handleAdImpression}
+            />,
+          );
+        } else if (
+          sessionNetworkAdsShown < maxSessionAds &&
+          resolveEligibleNetworks(adsControlConfig, 'feedBanner').length > 0
+        ) {
+          sessionNetworkAdsShown += 1;
+          feedNodes.push(
+            <NetworkAdSlot
+              key={`feed-net-ad-${idx}`}
+              config={adsControlConfig}
+              placement="feedBanner"
+              targetType="platform"
+              contentId={`feed_break_${idx}`}
+              onTrackEvent={handleTrackNetworkAdEvent}
+            />,
+          );
+        }
       }
     });
 
@@ -7019,6 +7579,7 @@ function BondhumelaApp() {
                   adPackages={adPackages}
                   adPackagesLoading={adPackagesLoading}
                   paymentConfig={paymentConfig}
+                  adRevenueConfig={adRevenueConfig}
                   loading={adsLoading}
                   onCreateAd={handleCreateAd}
                   onDeleteAd={handleDeleteAd}
@@ -7338,6 +7899,8 @@ function BondhumelaApp() {
                     paymentConfig={paymentConfig}
                     monetizationConfig={monetizationConfig}
                     adRevenueConfig={adRevenueConfig}
+                    adsControlConfig={adsControlConfig}
+                    adNetworkEvents={adNetworkEvents}
                     monetizationApps={monetizationApps}
                     withdrawalRequests={withdrawalRequests}
                     verificationRequests={verificationRequests}
@@ -7367,6 +7930,7 @@ function BondhumelaApp() {
                     onToggleAllowCustomBudget={handleAdminToggleAllowCustomBudget}
                     onSaveMonetizationConfig={handleSaveMonetizationConfig}
                     onSaveAdRevenueConfig={handleSaveAdRevenueConfig}
+                    onSaveAdsControlConfig={handleSaveAdsControlConfig}
                     onReviewMonetizationApp={handleAdminReviewMonetizationApp}
                     onReviewWithdrawal={handleAdminReviewWithdrawal}
                     onReviewVerification={handleAdminReviewVerification}
@@ -7503,6 +8067,33 @@ function BondhumelaApp() {
               onOpenAdsManager={() => navigateTab('ads')}
               onAdImpression={handleAdImpression}
             />
+
+            {!sidebarAd && resolveEligibleNetworks(adsControlConfig, 'sidebarBanner').length > 0 && (
+              <NetworkAdSlot
+                config={adsControlConfig}
+                placement="sidebarBanner"
+                targetType="platform"
+                contentId="sidebar_slot"
+                onTrackEvent={handleTrackNetworkAdEvent}
+              />
+            )}
+
+            {resolveEligibleNetworks(adsControlConfig, 'rewardedModal').length > 0 &&
+              adsControlConfig.ratesAndRewards.rewardedViewCredit > 0 && (
+                <button
+                  type="button"
+                  onClick={handleOpenRewardedAd}
+                  className="w-full min-h-[42px] px-3.5 rounded-[14px] bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white text-xs font-bold flex items-center justify-between gap-2 shadow-sm transition-colors"
+                >
+                  <span className="flex items-center gap-2">
+                    <Gift className="w-4 h-4 shrink-0" />
+                    <span>{t('rewardedWatchBtn')}</span>
+                  </span>
+                  <span className="px-2 py-0.5 rounded-md bg-white/20 tabular-nums">
+                    +৳ {formatNumber(Number(adsControlConfig.ratesAndRewards.rewardedViewCredit.toFixed(2)))}
+                  </span>
+                </button>
+              )}
 
             <div className="bg-white dark:bg-[#0e1a2b] rounded-[14px] border border-slate-200 dark:border-[#1c2c42] p-4 space-y-3">
               <div className="flex items-center justify-between gap-2">
@@ -7647,6 +8238,26 @@ function BondhumelaApp() {
         target={copyrightTarget}
         onClose={() => setCopyrightTarget(null)}
         onSubmit={handleSubmitCopyrightClaim}
+      />
+
+      {/* Rewarded Video Ad Modal */}
+      <RewardedAdModal
+        open={rewardedModalOpen}
+        config={adsControlConfig}
+        onClose={() => setRewardedModalOpen(false)}
+        onComplete={handleCompleteRewardedAd}
+        onFallbackError={(net) =>
+          handleTrackNetworkAdEvent({
+            eventType: 'fallback_error',
+            adFormat: 'rewarded',
+            placement: 'rewardedModal',
+            networkKey: net.key,
+            networkName: net.name,
+            targetType: 'platform',
+            targetId: '',
+            contentId: 'rewarded_modal',
+          })
+        }
       />
 
       {/* Toast Feedback */}

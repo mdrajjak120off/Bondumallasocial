@@ -24,6 +24,7 @@ import {
 } from 'lucide-react';
 import {
   AdCampaign,
+  AdsControlConfig,
   CommentItem,
   LIMITS,
   ModerationRuleSettings,
@@ -40,6 +41,7 @@ import {
 } from '../lib/bangla';
 import { useLanguage } from '../lib/i18n';
 import { FollowButton, isUserActive, UserAvatar, UserBadges } from './Avatar';
+import { NetworkAdEventPayload, NetworkAdSlot } from './NetworkAdSlot';
 
 interface PostCardProps {
   post: Post;
@@ -93,6 +95,11 @@ interface PostCardProps {
     targetPreview: string;
     targetMediaUrl?: string;
   }) => void;
+  adsControlConfig?: AdsControlConfig;
+  isMonetizedPostEligible?: boolean;
+  showMonetizedBannerSlot?: boolean;
+  showMonetizedVideoSlot?: boolean;
+  onTrackNetworkAdEvent?: (payload: NetworkAdEventPayload) => void;
 }
 
 export function PostCard({
@@ -131,6 +138,11 @@ export function PostCard({
   isFriendWithAuthor = false,
   onUpdateCommentAudience,
   onReportCopyright,
+  adsControlConfig,
+  isMonetizedPostEligible,
+  showMonetizedBannerSlot = false,
+  showMonetizedVideoSlot = false,
+  onTrackNetworkAdEvent,
 }: PostCardProps) {
   const { t, formatNumber, formatTime, language } = useLanguage();
   const isBn = language === 'bn';
@@ -724,29 +736,56 @@ export function PostCard({
         </div>
       )}
 
-      {/* Monetization Sponsored In-Content Ad (50/50 Revenue Share) */}
-      {isMonetizedCreator && sponsoredAd && (
-        <div className="rounded-xl border border-blue-100 dark:border-blue-900/50 bg-blue-50/50 dark:bg-blue-950/25 p-3 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-8 h-8 rounded-lg bg-blue-600 text-white flex items-center justify-center shrink-0">
-              <Megaphone className="w-4 h-4" />
+      {/* Monetized Account Ad Slots (only for approved monetized profiles/pages) */}
+      {(isMonetizedPostEligible ?? isMonetizedCreator) && (
+        <div className="space-y-2">
+          {sponsoredAd && (
+            <div className="rounded-xl border border-blue-100 dark:border-blue-900/50 bg-blue-50/50 dark:bg-blue-950/25 p-3 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-8 h-8 rounded-lg bg-blue-600 text-white flex items-center justify-center shrink-0">
+                  <Megaphone className="w-4 h-4" />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-[11px] font-semibold text-blue-700 dark:text-blue-400">
+                    {t('sponsoredLabel')} · {t('monetizationTab')}
+                  </p>
+                  <p className="text-xs font-bold text-slate-900 dark:text-slate-100 truncate">
+                    {sponsoredAd.title}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => onAdEvent?.(sponsoredAd, post)}
+                className="min-h-[36px] px-3 rounded-lg bg-blue-600 text-white text-xs font-semibold hover:bg-blue-700 shrink-0 whitespace-nowrap"
+              >
+                {sponsoredAd.ctaLabel || t('viewDetailsBtn')}
+              </button>
             </div>
-            <div className="min-w-0">
-              <p className="text-[11px] font-semibold text-blue-700 dark:text-blue-400">
-                {t('sponsoredLabel')} · {t('monetizationTab')}
-              </p>
-              <p className="text-xs font-bold text-slate-900 dark:text-slate-100 truncate">
-                {sponsoredAd.title}
-              </p>
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={() => onAdEvent?.(sponsoredAd, post)}
-            className="min-h-[36px] px-3 rounded-lg bg-blue-600 text-white text-xs font-semibold hover:bg-blue-700 shrink-0 whitespace-nowrap"
-          >
-            {sponsoredAd.ctaLabel || t('viewDetailsBtn')}
-          </button>
+          )}
+
+          {adsControlConfig && showMonetizedBannerSlot && (
+            <NetworkAdSlot
+              config={adsControlConfig}
+              placement="feedBanner"
+              targetType={post.communityId && post.communityType === 'page' ? 'page' : 'profile'}
+              targetId={post.communityId && post.communityType === 'page' ? post.communityId : post.authorId}
+              contentId={post.id}
+              compact
+              onTrackEvent={onTrackNetworkAdEvent}
+            />
+          )}
+
+          {adsControlConfig && showMonetizedVideoSlot && (
+            <NetworkAdSlot
+              config={adsControlConfig}
+              placement="postVideo"
+              targetType={post.communityId && post.communityType === 'page' ? 'page' : 'profile'}
+              targetId={post.communityId && post.communityType === 'page' ? post.communityId : post.authorId}
+              contentId={post.id}
+              onTrackEvent={onTrackNetworkAdEvent}
+            />
+          )}
         </div>
       )}
 

@@ -17,6 +17,7 @@ import {
   AdCampaign,
   AdFundRequest,
   AdPackage,
+  AdRevenueConfig,
   Community,
   LIMITS,
   MarketplaceItem,
@@ -40,6 +41,7 @@ export const PAYMENT_METHOD_LABELS: Record<PaymentMethod, string> = {
   bank: 'Bank Transfer',
   sslcommerz: 'SSLCommerz',
   card_bank: 'Card / Bank / SSLCommerz',
+  ad_wallet: 'Ad Wallet',
 };
 
 const SELECTABLE_PAYMENT_METHODS: PaymentMethod[] = [
@@ -61,6 +63,7 @@ const PAYMENT_METHOD_KEYS: Record<PaymentMethod, TranslationKey> = {
   bank: 'payMethodBankAccount',
   sslcommerz: 'payMethodCardBank',
   card_bank: 'payMethodCardBank',
+  ad_wallet: 'adPayMethodAdWallet',
 };
 
 const TARGET_TYPE_KEYS: Record<AdCampaign['targetType'], TranslationKey> = {
@@ -106,7 +109,8 @@ function useAdImpressionRef(
   callbackRef.current = onAdImpression;
 
   useEffect(() => {
-    if (!ad || ad.status !== 'approved' || !callbackRef.current) return;
+    const isLive = ad?.status === 'approved' || ad?.status === 'active';
+    if (!ad || !isLive || !callbackRef.current) return;
     if (firedForAdIdRef.current === ad.id) return;
     const el = targetRef.current;
     if (!el || typeof IntersectionObserver === 'undefined') return;
@@ -378,6 +382,7 @@ interface AdsManagerViewProps {
   adPackages: AdPackage[];
   adPackagesLoading: boolean;
   paymentConfig: PaymentConfig;
+  adRevenueConfig?: AdRevenueConfig;
   loading: boolean;
   onCreateAd: (payload: AdCampaignFormPayload) => Promise<void>;
   onDeleteAd: (ad: AdCampaign) => Promise<void>;
@@ -400,6 +405,7 @@ export function AdsManagerView({
   adPackages,
   adPackagesLoading,
   paymentConfig,
+  adRevenueConfig,
   loading,
   onCreateAd,
   onDeleteAd,
@@ -441,6 +447,8 @@ export function AdsManagerView({
 
   const mediaFileRef = useRef<HTMLInputElement>(null);
   const adWalletBalance = Number(currentUser.adWalletBalance || 0);
+  const hasFunds = adWalletBalance > 0;
+  const autoPublishEnabled = adRevenueConfig?.autoPublishFundedAds ?? true;
 
   const allowCustomBudget = paymentConfig.allowCustomAdBudget ?? true;
 
@@ -457,6 +465,13 @@ export function AdsManagerView({
     () => activePackages.find((p) => p.id === selectedPackageId) || null,
     [activePackages, selectedPackageId],
   );
+
+  const resolvedBudget = selectedPackage
+    ? selectedPackage.price
+    : Number(String(budgetStr).replace(/[^\d.]/g, '')) || 0;
+  const isBudgetOverBalance = hasFunds && resolvedBudget > adWalletBalance;
+  const balanceShortfall = Math.max(0, Number((resolvedBudget - adWalletBalance).toFixed(2)));
+  const remainingAfterLaunch = Math.max(0, Number((adWalletBalance - resolvedBudget).toFixed(2)));
 
   // Sync selection & locked budget/duration automatically when packages update in real time
   useEffect(() => {
@@ -626,14 +641,17 @@ export function AdsManagerView({
       return;
     }
 
+    if (!hasFunds) {
+      setFormError(t('adBalanceGateDesc'));
+      return;
+    }
+
     const budget = selectedPackage
       ? selectedPackage.price
-      : Math.round(Number(budgetStr.replace(/[^\d.]/g, '')));
+      : Number(Number(budgetStr.replace(/[^\d.]/g, '')).toFixed(2));
     const durationDays = selectedPackage
       ? selectedPackage.durationDays
       : Math.round(Number(durationStr.replace(/[^\d]/g, '')));
-    const cleanSender = senderNumber.trim().slice(0, 40);
-    const cleanTrx = transactionId.trim().slice(0, LIMITS.TRX_ID_MAX);
 
     if (!cleanTitle) {
       setFormError(t('errorGeneric'));
@@ -670,19 +688,27 @@ export function AdsManagerView({
         mediaKind === 'video' || /\.(mp4|webm|mov)(\?.*)?$/i.test(safe) ? 'video' : 'image';
     }
 
-    if (
-      !Number.isFinite(budget) ||
-      budget < 50 ||
-      budget > 10000000 ||
-      !Number.isFinite(durationDays) ||
-      durationDays < 1 ||
-      durationDays > 365 ||
-      cleanSender.length < 3 ||
-      cleanTrx.length < 3
-    ) {
+    if (!Number.isFinite(budget) || budget <= 0 || budget > 10000000) {
       setFormError(t('errorGeneric'));
       return;
     }
+    if (budget > adWalletBalance) {
+      setFormError(
+        t('adInsufficientBalanceErr', {
+          amount: formatNumber(Number((budget - adWalletBalance).toFixed(2))),
+        }),
+      );
+      return;
+    }
+    if (!Number.isFinite(durationDays) || durationDays < 1 || durationDays > 365) {
+      setFormError(t('errorGeneric'));
+      return;
+    }
+
+    const walletTrxId = `WLT_${Date.now().toString(36).toUpperCase()}_${Math.random()
+      .toString(36)
+      .slice(2, 6)
+      .toUpperCase()}`;
 
     setSubmitting(true);
     try {
@@ -699,9 +725,9 @@ export function AdsManagerView({
         packageName: selectedPackage ? selectedPackage.name : t('customBudgetTitle'),
         budget,
         durationDays,
-        paymentMethod,
-        senderNumber: cleanSender,
-        transactionId: cleanTrx,
+        paymentMethod: 'ad_wallet',
+        senderNumber: 'AD_WALLET',
+        transactionId: walletTrxId,
       });
       setTitle('');
       setDescription('');
@@ -711,7 +737,9 @@ export function AdsManagerView({
       setMediaUrlInput('');
       setSenderNumber('');
       setTransactionId('');
-      setSuccessMsg(t('savedToast'));
+      setSuccessMsg(
+        autoPublishEnabled ? t('adWalletAutoPublishSuccess') : t('savedToast'),
+      );
       setTab('list');
     } catch (err: unknown) {
       setFormError(err instanceof Error ? err.message : t('errorGeneric'));
@@ -1097,10 +1125,62 @@ export function AdsManagerView({
           className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-4 sm:p-6 space-y-4"
         >
           <div className="space-y-3">
-            <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
-              <Megaphone className="w-4 h-4 text-blue-600" />
-              <span>{t('adStep1Title')}</span>
-            </h2>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+                {hasFunds ? (
+                  <Megaphone className="w-4 h-4 text-blue-600" />
+                ) : (
+                  <Lock className="w-4 h-4 text-amber-600 dark:text-amber-400" />
+                )}
+                <span>{t('adStep1Title')}</span>
+              </h2>
+              {hasFunds ? (
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 text-[11px] font-bold text-emerald-700 dark:text-emerald-300 tabular-nums">
+                  <Wallet className="w-3.5 h-3.5" />
+                  <span>
+                    {t('adAvailableBalanceLabel')}: ৳ {formatNumber(Number(adWalletBalance.toFixed(2)))}
+                  </span>
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800 text-[11px] font-bold text-amber-700 dark:text-amber-300">
+                  <Lock className="w-3 h-3" />
+                  <span>{t('adBalanceGateLockedBadge')}</span>
+                </span>
+              )}
+            </div>
+
+            {!hasFunds && (
+              <div className="rounded-2xl bg-amber-50/90 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 p-4 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-start gap-3 min-w-0 flex-1">
+                  <div className="w-9 h-9 rounded-xl bg-amber-100 dark:bg-amber-900/60 text-amber-700 dark:text-amber-300 flex items-center justify-center shrink-0">
+                    <Lock className="w-4 h-4" />
+                  </div>
+                  <div className="space-y-0.5">
+                    <p className="text-sm font-bold text-amber-900 dark:text-amber-200">
+                      {t('adBalanceGateTitle')}
+                    </p>
+                    <p className="text-xs text-amber-800 dark:text-amber-300/90 leading-relaxed">
+                      {t('adBalanceGateDesc')}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setTab('funds')}
+                  className="min-h-[40px] px-4 rounded-xl bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700 flex items-center gap-1.5 shrink-0"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>{isBn ? 'ফান্ড যোগ করুন' : 'Add Fund'}</span>
+                </button>
+              </div>
+            )}
+
+            <fieldset
+              disabled={!hasFunds}
+              className={`space-y-3 transition-opacity ${
+                !hasFunds ? 'opacity-55 pointer-events-none select-none' : ''
+              }`}
+            >
 
             <div>
               <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
@@ -1272,21 +1352,31 @@ export function AdsManagerView({
                 </div>
               )}
             </div>
+            </fieldset>
           </div>
 
           {/* Section 2: Dynamic Pricing Packages */}
-          <div className="pt-4 border-t border-slate-100 dark:border-slate-800 space-y-3">
-            <div className="flex items-center justify-between gap-2">
+          <div
+            className={`pt-4 border-t border-slate-100 dark:border-slate-800 space-y-3 transition-opacity ${
+              !hasFunds ? 'opacity-55 pointer-events-none select-none' : ''
+            }`}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
                 <Tag className="w-4 h-4 text-blue-600" />
                 <span>{t('adStep2Title')}</span>
               </h2>
-              {selectedPackage && (
-                <span className="text-[11px] font-semibold text-blue-700 dark:text-blue-400 inline-flex items-center gap-1">
-                  <Lock className="w-3 h-3" />
-                  <span>{t('adPackageLockedBadge')}</span>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 px-2.5 py-0.5 rounded-lg tabular-nums">
+                  {t('adAvailableBalanceLabel')}: ৳ {formatNumber(Number(adWalletBalance.toFixed(2)))}
                 </span>
-              )}
+                {selectedPackage && (
+                  <span className="text-[11px] font-semibold text-blue-700 dark:text-blue-400 inline-flex items-center gap-1">
+                    <Lock className="w-3 h-3" />
+                    <span>{t('adPackageLockedBadge')}</span>
+                  </span>
+                )}
+              </div>
             </div>
 
             {adPackagesLoading ? (
@@ -1371,13 +1461,26 @@ export function AdsManagerView({
             {/* Locked or Custom Budget & Duration Inputs */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
               <div>
-                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                  {t('adBudgetInputLabel')}
-                </label>
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                    {t('adBudgetInputLabel')}
+                  </label>
+                  {selectedPackageId === 'custom' && hasFunds && (
+                    <button
+                      type="button"
+                      onClick={() => setBudgetStr(String(Number(adWalletBalance.toFixed(2))))}
+                      className="text-[11px] font-semibold text-blue-600 dark:text-blue-400 hover:underline"
+                    >
+                      {t('adUseMaxBalanceBtn')}
+                    </button>
+                  )}
+                </div>
                 <input
                   type="number"
-                  min={50}
+                  min={1}
                   max={10000000}
+                  step="0.01"
+                  disabled={!hasFunds}
                   readOnly={Boolean(selectedPackage)}
                   value={budgetStr}
                   onChange={(e) => setBudgetStr(e.target.value)}
@@ -1396,6 +1499,7 @@ export function AdsManagerView({
                   type="number"
                   min={1}
                   max={365}
+                  disabled={!hasFunds}
                   readOnly={Boolean(selectedPackage)}
                   value={durationStr}
                   onChange={(e) => setDurationStr(e.target.value)}
@@ -1409,15 +1513,22 @@ export function AdsManagerView({
             </div>
           </div>
 
-          {/* Bangladesh Payment Gateways */}
+          {/* Section 3: Ad Wallet Instant Launch Summary */}
           <div className="pt-4 border-t border-slate-100 dark:border-slate-800 space-y-3">
-            <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
-              <Wallet className="w-4 h-4 text-blue-600" />
-              <span>{t('adStep3Title')}</span>
-            </h2>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+                <Wallet className="w-4 h-4 text-emerald-600" />
+                <span>{t('adWalletLaunchTitle')}</span>
+              </h2>
+              {autoPublishEnabled && (
+                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 text-[11px] font-bold text-emerald-700 dark:text-emerald-300">
+                  <Check className="w-3 h-3" />
+                  <span>{t('adAutoPublishBadge')}</span>
+                </span>
+              )}
+            </div>
 
-            {/* Selected Package Summary */}
-            <div className="rounded-2xl bg-slate-50 dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700 p-3.5 grid grid-cols-2 sm:grid-cols-3 gap-2.5 text-xs tabular-nums">
+            <div className="rounded-2xl bg-slate-50 dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700 p-3.5 grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs tabular-nums">
               <div>
                 <span className="text-slate-500 dark:text-slate-400 block">{t('adSelectedPackageLabel')}</span>
                 <span className="font-bold text-slate-900 dark:text-slate-100">
@@ -1425,123 +1536,81 @@ export function AdsManagerView({
                 </span>
               </div>
               <div>
-                <span className="text-slate-500 dark:text-slate-400 block">{t('adPayableAmountLabel')}</span>
-                <span className="font-bold text-blue-700 dark:text-blue-400">
-                  ৳ {formatNumber(selectedPackage ? selectedPackage.price : Number(budgetStr) || 0)}
+                <span className="text-slate-500 dark:text-slate-400 block">{t('adAvailableBalanceLabel')}</span>
+                <span className="font-bold text-emerald-700 dark:text-emerald-400">
+                  ৳ {formatNumber(Number(adWalletBalance.toFixed(2)))}
                 </span>
               </div>
               <div>
-                <span className="text-slate-500 dark:text-slate-400 block">{t('adDurationAndReachLabel')}</span>
+                <span className="text-slate-500 dark:text-slate-400 block">{t('adDeductedAmountLabel')}</span>
+                <span className={`font-bold ${isBudgetOverBalance ? 'text-rose-600 dark:text-rose-400' : 'text-blue-700 dark:text-blue-400'}`}>
+                  ৳ {formatNumber(Number(resolvedBudget.toFixed(2)))}
+                </span>
+              </div>
+              <div>
+                <span className="text-slate-500 dark:text-slate-400 block">{t('adRemainingWalletLabel')}</span>
                 <span className="font-bold text-slate-900 dark:text-slate-100">
-                  {formatNumber(
-                    selectedPackage ? selectedPackage.durationDays : Number(durationStr) || 1,
-                  )}{' '}
-                  {t('daysUnit')}{selectedPackage ? ` · ${selectedPackage.estimatedReach}` : ''}
+                  ৳ {formatNumber(remainingAfterLaunch)}
                 </span>
               </div>
             </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-              {SELECTABLE_PAYMENT_METHODS.map((method) => (
+            <div
+              className={`rounded-xl px-3.5 py-2.5 text-xs font-medium border ${
+                autoPublishEnabled
+                  ? 'bg-emerald-50/70 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200'
+                  : 'bg-blue-50/70 dark:bg-blue-950/30 border-blue-200 dark:border-blue-800 text-blue-800 dark:text-blue-200'
+              }`}
+            >
+              {autoPublishEnabled ? t('adAutoPublishEnabledNote') : t('adAutoPublishManualNote')}
+            </div>
+
+            {isBudgetOverBalance && (
+              <div className="rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs font-semibold text-rose-700 dark:text-rose-300">
+                  {t('adInsufficientBalanceErr', { amount: formatNumber(balanceShortfall) })}
+                </p>
                 <button
-                  key={method}
                   type="button"
-                  onClick={() => setPaymentMethod(method)}
-                  className={`min-h-[44px] px-3 rounded-xl text-xs font-semibold border transition-colors text-left ${
-                    paymentMethod === method
-                      ? 'bg-blue-600 text-white border-blue-600'
-                      : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700'
-                  }`}
+                  onClick={() => setTab('funds')}
+                  className="min-h-[34px] px-3 rounded-lg bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700 flex items-center gap-1"
                 >
-                  {PAYMENT_METHOD_LABELS[method]}
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>{isBn ? 'ফান্ড যোগ করুন' : 'Add Fund'}</span>
                 </button>
-              ))}
-            </div>
-
-            {/* Selected Gateway Payment Instructions Box */}
-            <div className="rounded-2xl bg-blue-50/70 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-800 p-4 space-y-2">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <p className="text-xs font-bold text-blue-900 dark:text-blue-200">{selectedGatewayInfo.title}</p>
-                  <p className="text-[11px] text-blue-700 dark:text-blue-400">{selectedGatewayInfo.accountType}</p>
-                </div>
-                {selectedGatewayInfo.number && selectedGatewayInfo.isMobile && (
-                  <button
-                    type="button"
-                    onClick={() => handleCopyNumber(selectedGatewayInfo.number, paymentMethod)}
-                    className="min-h-[36px] px-3 rounded-xl bg-white dark:bg-slate-800 border border-blue-200 dark:border-blue-700 text-blue-700 dark:text-blue-300 text-xs font-semibold hover:bg-blue-100 dark:hover:bg-slate-700 flex items-center gap-1.5"
-                  >
-                    {copiedKey === paymentMethod ? (
-                      <>
-                        <Check className="w-3.5 h-3.5" />
-                        <span>{t('copiedLabel')}</span>
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="w-3.5 h-3.5" />
-                        <span>{t('copyNumberBtn')}</span>
-                      </>
-                    )}
-                  </button>
-                )}
               </div>
-
-              {selectedGatewayInfo.number ? (
-                <p className="text-sm sm:text-base font-bold text-slate-900 dark:text-slate-100 whitespace-pre-line select-all tabular-nums">
-                  {selectedGatewayInfo.number}
-                </p>
-              ) : (
-                <p className="text-xs text-amber-800 dark:text-amber-200 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 rounded-xl px-3 py-2">
-                  {t('gatewayNotConfigured')}
-                </p>
-              )}
-
-              {paymentConfig.instructions && (
-                <p className="text-xs text-slate-700 dark:text-slate-300 leading-relaxed whitespace-pre-line pt-1">
-                  {paymentConfig.instructions}
-                </p>
-              )}
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                  {t('senderNumberLabel')} *
-                </label>
-                <input
-                  type="text"
-                  value={senderNumber}
-                  onChange={(e) => setSenderNumber(e.target.value)}
-                  maxLength={40}
-                  placeholder="017XXXXXXXX"
-                  className="w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 text-sm text-slate-900 dark:text-slate-100"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                  {t('trxIdLabel')} *
-                </label>
-                <input
-                  type="text"
-                  value={transactionId}
-                  onChange={(e) => setTransactionId(e.target.value)}
-                  maxLength={LIMITS.TRX_ID_MAX}
-                  placeholder="9A7BC12D34"
-                  className="w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 text-sm text-slate-900 dark:text-slate-100"
-                />
-              </div>
-            </div>
+            )}
           </div>
 
           {formError && <p className="text-xs text-rose-600 dark:text-rose-400 font-medium">{formError}</p>}
 
-          <div className="flex justify-end pt-2">
+          <div className="flex flex-wrap items-center justify-end gap-2 pt-2">
+            {!hasFunds && (
+              <button
+                type="button"
+                onClick={() => setTab('funds')}
+                className="min-h-[46px] px-5 rounded-xl bg-emerald-600 text-white text-sm font-semibold hover:bg-emerald-700 flex items-center gap-1.5"
+              >
+                <Wallet className="w-4 h-4" />
+                <span>{isBn ? 'ফান্ড যোগ করুন' : 'Add Fund'}</span>
+              </button>
+            )}
             <button
               type="submit"
-              disabled={submitting || currentUser.isBlocked}
+              disabled={
+                submitting ||
+                currentUser.isBlocked ||
+                !hasFunds ||
+                resolvedBudget <= 0 ||
+                isBudgetOverBalance
+              }
               className="min-h-[46px] px-6 rounded-xl bg-blue-600 text-white text-sm font-semibold hover:bg-blue-700 disabled:opacity-50"
             >
-              {submitting ? t('submittingLabel') : t('submitAdBtn')}
+              {submitting
+                ? t('submittingLabel')
+                : autoPublishEnabled
+                  ? t('adLaunchNowBtn')
+                  : t('adSubmitForReviewBtn')}
             </button>
           </div>
         </form>
@@ -1576,23 +1645,34 @@ export function AdsManagerView({
                     <div className="flex flex-wrap items-center gap-2 text-xs font-semibold">
                       <span
                         className={
-                          ad.status === 'approved'
+                          ad.status === 'active' || ad.status === 'approved'
                             ? 'text-emerald-700 dark:text-emerald-400'
-                            : ad.status === 'paused'
-                              ? 'text-orange-600 dark:text-orange-400'
-                              : ad.status === 'rejected'
-                                ? 'text-rose-600 dark:text-rose-400'
-                                : 'text-amber-700 dark:text-amber-400'
+                            : ad.status === 'low_balance'
+                              ? 'text-rose-600 dark:text-rose-400'
+                              : ad.status === 'paused'
+                                ? 'text-orange-600 dark:text-orange-400'
+                                : ad.status === 'rejected'
+                                  ? 'text-rose-600 dark:text-rose-400'
+                                  : 'text-amber-700 dark:text-amber-400'
                         }
                       >
-                        {ad.status === 'approved'
-                          ? t('adStatusRunning')
-                          : ad.status === 'paused'
-                            ? t('statusPaused')
-                            : ad.status === 'rejected'
-                              ? t('rejected')
-                              : t('adStatusPendingVerify')}
+                        {ad.status === 'active'
+                          ? t('adStatusActive')
+                          : ad.status === 'approved'
+                            ? t('adStatusRunning')
+                            : ad.status === 'low_balance'
+                              ? t('adStatusLowBalance')
+                              : ad.status === 'paused'
+                                ? t('statusPaused')
+                                : ad.status === 'rejected'
+                                  ? t('rejected')
+                                  : t('adStatusPendingVerify')}
                       </span>
+                      {ad.autoPublished && (
+                        <span className="px-2 py-0.5 rounded-md bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
+                          {t('adAutoPublishBadge')}
+                        </span>
+                      )}
                       <span aria-hidden="true" className="text-slate-300 dark:text-slate-600">·</span>
                       <span className="text-slate-500 dark:text-slate-400">{t(TARGET_TYPE_KEYS[ad.targetType])}</span>
                       <span aria-hidden="true" className="text-slate-300 dark:text-slate-600">·</span>
@@ -1601,16 +1681,28 @@ export function AdsManagerView({
                     <h3 className="text-base font-bold text-slate-900 dark:text-slate-100 mt-1">{ad.title}</h3>
                   </div>
 
-                  {ad.status !== 'approved' && (
-                    <button
-                      type="button"
-                      onClick={() => onDeleteAd(ad)}
-                      aria-label={t('delete')}
-                      className="min-w-[40px] min-h-[40px] rounded-xl bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 hover:bg-rose-100 dark:hover:bg-rose-900/50 flex items-center justify-center shrink-0"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
-                  )}
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {ad.status === 'low_balance' && (
+                      <button
+                        type="button"
+                        onClick={() => setTab('funds')}
+                        className="min-h-[36px] px-3 rounded-xl bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700 flex items-center gap-1"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>{isBn ? 'ফান্ড যোগ করুন' : 'Add Fund'}</span>
+                      </button>
+                    )}
+                    {ad.status !== 'approved' && ad.status !== 'active' && (
+                      <button
+                        type="button"
+                        onClick={() => onDeleteAd(ad)}
+                        aria-label={t('delete')}
+                        className="min-w-[40px] min-h-[40px] rounded-xl bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 hover:bg-rose-100 dark:hover:bg-rose-900/50 flex items-center justify-center shrink-0"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    )}
+                  </div>
                 </div>
 
                 <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 text-xs bg-slate-50 dark:bg-slate-800 rounded-xl p-3 tabular-nums">
@@ -1654,9 +1746,23 @@ export function AdsManagerView({
                 </div>
 
                 <p className="text-xs text-slate-600 dark:text-slate-400">
-                  {t('paymentMethodTitle')}: <strong className="text-slate-800 dark:text-slate-200">{t(PAYMENT_METHOD_KEYS[ad.paymentMethod])}</strong> ·{' '}
-                  {t('senderNumberLabel')}: <strong className="text-slate-800 dark:text-slate-200">{ad.senderNumber}</strong> ·{' '}
-                  TrxID: <strong className="text-slate-800 dark:text-slate-200">{ad.transactionId}</strong>
+                  {t('paymentMethodTitle')}:{' '}
+                  <strong className="text-slate-800 dark:text-slate-200">
+                    {t(PAYMENT_METHOD_KEYS[ad.paymentMethod] || 'payMethodCardBank')}
+                  </strong>
+                  {ad.paymentMethod === 'ad_wallet' ? (
+                    <>
+                      {' '}· Ref: <strong className="text-slate-800 dark:text-slate-200 font-mono">{ad.transactionId}</strong>
+                      {ad.source === 'wallet_auto_publish' && (
+                        <> · <span className="text-emerald-700 dark:text-emerald-400 font-semibold">{t('adWalletSourceBadge')}</span></>
+                      )}
+                    </>
+                  ) : (
+                    <>
+                      {' '}· {t('senderNumberLabel')}: <strong className="text-slate-800 dark:text-slate-200">{ad.senderNumber}</strong> ·{' '}
+                      TrxID: <strong className="text-slate-800 dark:text-slate-200">{ad.transactionId}</strong>
+                    </>
+                  )}
                 </p>
 
                 {ad.adminNote && (

@@ -98,7 +98,7 @@ service cloud.firestore {
           'isOnline', 'lastSeen', 'followersCount', 'followingCount', 'copyrightStrikesCount',
           'monetizationStatus', 'walletBalance', 'adWalletBalance', 'emailNote',
           'isProfileLocked', 'isPictureGuardOn', 'work', 'education', 'relationshipStatus', 'settings',
-          'createdAt', 'updatedAt'
+          'lastRewardEventId', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.uid)
         && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
@@ -133,6 +133,7 @@ service cloud.firestore {
         && (!('education' in data) || (data.education is string && data.education.size() <= 120))
         && (!('relationshipStatus' in data) || (data.relationshipStatus is string && data.relationshipStatus.size() <= 60))
         && (!('settings' in data) || (data.settings is map && data.settings.keys().size() <= 20))
+        && (!('lastRewardEventId' in data) || isValidId(data.lastRewardEventId))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -351,7 +352,7 @@ service cloud.firestore {
           'advertiserId', 'advertiserName', 'advertiserPhoto', 'title',
           'targetType', 'targetId', 'targetUrl', 'ctaLabel', 'description',
           'mediaUrl', 'mediaType', 'packageId', 'packageName', 'budget', 'durationDays', 'paymentMethod',
-          'senderNumber', 'transactionId', 'status', 'adminNote', 'clicks',
+          'senderNumber', 'transactionId', 'status', 'autoPublished', 'source', 'adminNote', 'clicks',
           'impressions', 'budgetUsed', 'lastRatePerView',
           'createdAt', 'updatedAt'
         ])
@@ -368,12 +369,14 @@ service cloud.firestore {
         && data.mediaType in ['image', 'video', 'none']
         && (!('packageId' in data) || (data.packageId is string && data.packageId.size() <= 128))
         && (!('packageName' in data) || (data.packageName is string && data.packageName.size() <= 80))
-        && data.budget is number && data.budget >= 50 && data.budget <= 10000000
+        && data.budget is number && data.budget > 0 && data.budget <= 10000000
         && data.durationDays is int && data.durationDays >= 1 && data.durationDays <= 365
-        && data.paymentMethod in ['bkash', 'nagad', 'rocket', 'upay', 'card', 'bank', 'sslcommerz', 'card_bank']
+        && data.paymentMethod in ['bkash', 'nagad', 'rocket', 'upay', 'card', 'bank', 'sslcommerz', 'card_bank', 'ad_wallet']
         && data.senderNumber is string && data.senderNumber.size() >= 3 && data.senderNumber.size() <= 40
         && data.transactionId is string && data.transactionId.size() >= 3 && data.transactionId.size() <= 80
-        && data.status in ['pending', 'approved', 'paused', 'rejected']
+        && data.status in ['pending', 'approved', 'active', 'paused', 'low_balance', 'rejected']
+        && (!('autoPublished' in data) || data.autoPublished is bool)
+        && (!('source' in data) || data.source in ['wallet_auto_publish', 'manual_payment', 'admin'])
         && data.adminNote is string && data.adminNote.size() <= 300
         && data.clicks is int && data.clicks >= 0
         && (!('impressions' in data) || (data.impressions is int && data.impressions >= 0 && data.impressions <= 1000000000))
@@ -733,7 +736,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'advertiserRatePerView', 'creatorRatePerView',
           'postViewRate', 'videoViewRate', 'shortViewRate',
-          'impressionCooldownSeconds', 'updatedAt'
+          'impressionCooldownSeconds', 'autoPublishFundedAds', 'updatedAt'
         ])
         && data.advertiserRatePerView is number && data.advertiserRatePerView >= 0 && data.advertiserRatePerView <= 100
         && data.creatorRatePerView is number && data.creatorRatePerView >= 0 && data.creatorRatePerView <= 100
@@ -741,7 +744,52 @@ service cloud.firestore {
         && data.videoViewRate is number && data.videoViewRate >= 0 && data.videoViewRate <= 50
         && data.shortViewRate is number && data.shortViewRate >= 0 && data.shortViewRate <= 50
         && data.impressionCooldownSeconds is int && data.impressionCooldownSeconds >= 5 && data.impressionCooldownSeconds <= 86400
+        && (!('autoPublishFundedAds' in data) || data.autoPublishFundedAds is bool)
         && data.updatedAt is timestamp;
+    }
+
+    function isValidAdsControlConfig(data) {
+      return data.keys().hasAll([
+          'networks', 'placements', 'monetizedPostRules', 'ratesAndRewards', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'networks', 'placements', 'monetizedPostRules', 'ratesAndRewards', 'updatedAt'
+        ])
+        && data.networks is map && data.networks.keys().hasAll(['networkA', 'networkB', 'networkC'])
+        && data.networks.keys().hasOnly(['networkA', 'networkB', 'networkC'])
+        && data.placements is map && data.placements.keys().hasAll([
+          'feedBanner', 'sidebarBanner', 'postVideo', 'shortsVideo', 'rewardedModal'
+        ])
+        && data.placements.keys().hasOnly([
+          'feedBanner', 'sidebarBanner', 'postVideo', 'shortsVideo', 'rewardedModal'
+        ])
+        && data.monetizedPostRules is map
+        && data.monetizedPostRules.keys().size() <= 15
+        && data.ratesAndRewards is map
+        && data.ratesAndRewards.keys().size() <= 15
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAdNetworkEvent(data) {
+      return data.keys().hasAll([
+          'userId', 'eventType', 'adFormat', 'placement', 'networkKey', 'networkName',
+          'targetType', 'targetId', 'contentId', 'creditAmount', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'userId', 'eventType', 'adFormat', 'placement', 'networkKey', 'networkName',
+          'targetType', 'targetId', 'contentId', 'creditAmount', 'createdAt'
+        ])
+        && isValidId(data.userId)
+        && data.eventType in ['impression', 'click', 'reward_completed', 'fallback_error']
+        && data.adFormat in ['banner', 'video', 'rewarded']
+        && data.placement in ['feedBanner', 'sidebarBanner', 'postVideo', 'shortsVideo', 'rewardedModal']
+        && data.networkKey in ['networkA', 'networkB', 'networkC']
+        && data.networkName is string && data.networkName.size() <= 60
+        && data.targetType in ['profile', 'page', 'viewer', 'platform']
+        && data.targetId is string && data.targetId.size() <= 128
+        && data.contentId is string && data.contentId.size() <= 128
+        && data.creditAmount is number && data.creditAmount >= 0 && data.creditAmount <= 10
+        && data.createdAt is timestamp;
     }
 
     function isValidMonetizationApplication(data) {
@@ -911,7 +959,7 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'adminId', 'adminName', 'action', 'targetType', 'targetId',
-          'targetName', 'details', 'createdAt'
+          'targetName', 'details', 'source', 'createdAt'
         ])
         && isValidId(data.adminId)
         && data.adminName is string && data.adminName.size() >= 1 && data.adminName.size() <= 80
@@ -920,6 +968,7 @@ service cloud.firestore {
         && isValidId(data.targetId)
         && data.targetName is string && data.targetName.size() <= 100
         && data.details is string && data.details.size() <= 500
+        && (!('source' in data) || (data.source is string && data.source.size() <= 40))
         && data.createdAt is timestamp;
     }
 
@@ -1155,7 +1204,26 @@ service cloud.firestore {
                     && incoming().walletBalance > existing().walletBalance
                     && (incoming().walletBalance - existing().walletBalance) <= 10)
                 )
-                && incoming().diff(existing()).affectedKeys().hasOnly(['walletBalance', 'updatedAt']))
+                && incoming().diff(existing()).affectedKeys().hasOnly(['walletBalance', 'updatedAt'])) ||
+              (isOwner(userId)
+                && isCallerNotBlocked()
+                && 'lastRewardEventId' in incoming()
+                && isValidId(incoming().lastRewardEventId)
+                && !exists(/databases/$(database)/documents/adNetworkEvents/$(incoming().lastRewardEventId))
+                && existsAfter(/databases/$(database)/documents/adNetworkEvents/$(incoming().lastRewardEventId))
+                && getAfter(/databases/$(database)/documents/adNetworkEvents/$(incoming().lastRewardEventId)).data.userId == userId
+                && getAfter(/databases/$(database)/documents/adNetworkEvents/$(incoming().lastRewardEventId)).data.eventType == 'reward_completed'
+                && getAfter(/databases/$(database)/documents/adNetworkEvents/$(incoming().lastRewardEventId)).data.adFormat == 'rewarded'
+                && incoming().walletBalance is number
+                && (
+                  (!('walletBalance' in existing())
+                    && incoming().walletBalance >= 0
+                    && incoming().walletBalance <= getAfter(/databases/$(database)/documents/adNetworkEvents/$(incoming().lastRewardEventId)).data.creditAmount + 0.01) ||
+                  ('walletBalance' in existing() && existing().walletBalance is number
+                    && incoming().walletBalance >= existing().walletBalance
+                    && (incoming().walletBalance - existing().walletBalance) <= getAfter(/databases/$(database)/documents/adNetworkEvents/$(incoming().lastRewardEventId)).data.creditAmount + 0.01)
+                )
+                && incoming().diff(existing()).affectedKeys().hasOnly(['walletBalance', 'lastRewardEventId', 'updatedAt']))
             )
           )
         );
@@ -1211,7 +1279,7 @@ service cloud.firestore {
         resource.data.authorId == request.auth.uid || isAdmin()
       );
       allow create: if isSignedIn() && isValidId(postId) && isValidPost(incoming())
-        && incoming().createdAt == request.time
+        && (incoming().createdAt == request.time || isAdmin())
         && incoming().updatedAt == request.time
         && (
           (incoming().authorId == request.auth.uid && incoming().isSample == false && isCallerNotBlocked()
@@ -1286,12 +1354,15 @@ service cloud.firestore {
           && exists(/databases/$(database)/documents/posts/$(postId));
         allow list: if isSignedIn() && exists(/databases/$(database)/documents/posts/$(postId));
         allow create: if isSignedIn() && isValidId(postId) && isValidId(commentId)
-          && isCallerNotBlocked()
           && isValidComment(incoming(), postId)
-          && incoming().authorId == request.auth.uid
-          && incoming().createdAt == request.time
           && incoming().updatedAt == request.time
-          && exists(/databases/$(database)/documents/posts/$(postId));
+          && exists(/databases/$(database)/documents/posts/$(postId))
+          && (
+            (isCallerNotBlocked()
+              && incoming().authorId == request.auth.uid
+              && incoming().createdAt == request.time) ||
+            isAdmin()
+          );
         allow update: if isSignedIn() && isValidId(postId) && isValidId(commentId)
           && isCallerNotBlocked()
           && isValidComment(incoming(), postId)
@@ -1720,7 +1791,7 @@ service cloud.firestore {
       );
     }
 
-    // 13. Platform Settings (Payment Gateways & Monetization Config)
+    // 13. Platform Settings (Payment Gateways, Monetization Config & Ads Control)
     match /settings/{docId} {
       allow get: if isSignedIn() && isValidId(docId);
       allow list: if isAdmin() && resource.data.updatedAt is timestamp;
@@ -1729,14 +1800,16 @@ service cloud.firestore {
         && (
           (docId == 'monetizationConfig' && isValidMonetizationConfig(incoming())) ||
           (docId == 'adRevenueConfig' && isValidAdRevenueConfig(incoming())) ||
-          (docId != 'monetizationConfig' && docId != 'adRevenueConfig' && isValidPaymentConfig(incoming()))
+          (docId == 'adsControlConfig' && isValidAdsControlConfig(incoming())) ||
+          (docId != 'monetizationConfig' && docId != 'adRevenueConfig' && docId != 'adsControlConfig' && isValidPaymentConfig(incoming()))
         );
       allow update: if isAdmin() && isValidId(docId)
         && incoming().updatedAt == request.time
         && (
           (docId == 'monetizationConfig' && isValidMonetizationConfig(incoming())) ||
           (docId == 'adRevenueConfig' && isValidAdRevenueConfig(incoming())) ||
-          (docId != 'monetizationConfig' && docId != 'adRevenueConfig'
+          (docId == 'adsControlConfig' && isValidAdsControlConfig(incoming())) ||
+          (docId != 'monetizationConfig' && docId != 'adRevenueConfig' && docId != 'adsControlConfig'
             && isValidPaymentConfig(incoming())
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'bkashNumber', 'bkashType', 'nagadNumber', 'nagadType',
@@ -1744,6 +1817,23 @@ service cloud.firestore {
               'bankDetails', 'instructions', 'allowCustomAdBudget', 'packagesInitialized', 'updatedAt'
             ]))
         );
+      allow delete: if false;
+    }
+
+    // 13c. Multi-Network Ad Tracking & Rewarded Completion Events
+    match /adNetworkEvents/{eventId} {
+      allow get: if isSignedIn() && isValidId(eventId) && (
+        isAdmin() || (resource != null && resource.data.userId == request.auth.uid)
+      );
+      allow list: if isSignedIn() && (
+        isAdmin() || resource.data.userId == request.auth.uid
+      );
+      allow create: if isSignedIn() && isValidId(eventId)
+        && isCallerNotBlocked()
+        && isValidAdNetworkEvent(incoming())
+        && incoming().userId == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if false;
       allow delete: if false;
     }
 
@@ -1773,24 +1863,44 @@ service cloud.firestore {
     // 14. Ads Manager & Sponsored Campaigns
     match /ads/{adId} {
       allow get: if isSignedIn() && isValidId(adId) && (
-        resource == null || resource.data.status == 'approved' ||
+        resource == null || resource.data.status in ['approved', 'active'] ||
         resource.data.advertiserId == request.auth.uid || isAdmin()
       );
       allow list: if isSignedIn() && (
-        resource.data.status == 'approved' ||
+        resource.data.status in ['approved', 'active'] ||
         resource.data.advertiserId == request.auth.uid || isAdmin()
       );
       allow create: if isSignedIn() && isValidId(adId)
         && isCallerNotBlocked()
         && isValidAdCampaign(incoming())
         && incoming().advertiserId == request.auth.uid
-        && incoming().status == 'pending'
         && incoming().adminNote == ''
         && incoming().clicks == 0
         && (!('impressions' in incoming()) || incoming().impressions == 0)
         && (!('budgetUsed' in incoming()) || incoming().budgetUsed == 0)
         && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
+        && incoming().updatedAt == request.time
+        && (
+          (incoming().status == 'pending'
+            && (!('autoPublished' in incoming()) || incoming().autoPublished == false)) ||
+          (incoming().status == 'active'
+            && incoming().autoPublished == true
+            && incoming().source == 'wallet_auto_publish'
+            && incoming().paymentMethod == 'ad_wallet'
+            && (
+              !exists(/databases/$(database)/documents/settings/adRevenueConfig) ||
+              !('autoPublishFundedAds' in get(/databases/$(database)/documents/settings/adRevenueConfig).data) ||
+              get(/databases/$(database)/documents/settings/adRevenueConfig).data.autoPublishFundedAds == true
+            )
+            && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+            && 'adWalletBalance' in get(/databases/$(database)/documents/users/$(request.auth.uid)).data
+            && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.adWalletBalance is number
+            && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.adWalletBalance >= incoming().budget
+            && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.adWalletBalance is number
+            && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.adWalletBalance >= 0
+            && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.adWalletBalance
+              <= (get(/databases/$(database)/documents/users/$(request.auth.uid)).data.adWalletBalance - incoming().budget + 0.01))
+        );
       allow update: if isSignedIn() && isValidId(adId)
         && isValidAdCampaign(incoming())
         && incoming().advertiserId == existing().advertiserId
@@ -1801,7 +1911,7 @@ service cloud.firestore {
             && incoming().diff(existing()).affectedKeys().hasOnly(['clicks', 'updatedAt'])
             && incoming().clicks == existing().clicks + 1) ||
           (isCallerNotBlocked()
-            && existing().status == 'approved'
+            && existing().status in ['approved', 'active']
             && incoming().diff(existing()).affectedKeys().hasOnly(['impressions', 'budgetUsed', 'lastRatePerView', 'status', 'updatedAt'])
             && incoming().impressions is int
             && (
@@ -1816,15 +1926,15 @@ service cloud.firestore {
                 && (incoming().budgetUsed - existing().budgetUsed) <= 100)
             )
             && (
-              incoming().status == 'approved' ||
-              (incoming().status == 'paused' && incoming().budgetUsed >= existing().budget)
+              incoming().status == existing().status ||
+              (incoming().status in ['paused', 'low_balance'] && incoming().budgetUsed >= existing().budget)
             )) ||
           (isAdmin()
             && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminNote', 'updatedAt'])
-            && incoming().status in ['pending', 'approved', 'paused', 'rejected'])
+            && incoming().status in ['pending', 'approved', 'active', 'paused', 'low_balance', 'rejected'])
         );
       allow delete: if isSignedIn() && isValidId(adId) && (
-        (existing().advertiserId == request.auth.uid && existing().status != 'approved') ||
+        (existing().advertiserId == request.auth.uid && !(existing().status in ['approved', 'active'])) ||
         isAdmin()
       );
     }
@@ -2104,13 +2214,25 @@ service cloud.firestore {
       allow delete: if isAdmin() && isValidId(reqId);
     }
 
-    // 25. Immutable Admin Audit Logs
+    // 25. Immutable Admin & System Audit Logs
     match /adminAuditLogs/{logId} {
       allow get, list: if isAdmin();
-      allow create: if isAdmin() && isValidId(logId)
+      allow create: if isValidId(logId)
         && isValidAdminAuditLog(incoming())
-        && incoming().adminId == request.auth.uid
-        && incoming().createdAt == request.time;
+        && incoming().createdAt == request.time
+        && (
+          (isAdmin() && incoming().adminId == request.auth.uid) ||
+          (isSignedIn()
+            && isCallerNotBlocked()
+            && incoming().adminId == request.auth.uid
+            && incoming().targetType == 'ad'
+            && incoming().source == 'wallet_auto_publish'
+            && incoming().action == 'Auto-Publish Funded Ad'
+            && existsAfter(/databases/$(database)/documents/ads/$(incoming().targetId))
+            && getAfter(/databases/$(database)/documents/ads/$(incoming().targetId)).data.advertiserId == request.auth.uid
+            && getAfter(/databases/$(database)/documents/ads/$(incoming().targetId)).data.autoPublished == true
+            && getAfter(/databases/$(database)/documents/ads/$(incoming().targetId)).data.source == 'wallet_auto_publish')
+        );
       allow update: if false;
       allow delete: if false;
     }

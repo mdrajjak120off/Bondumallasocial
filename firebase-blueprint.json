@@ -835,10 +835,12 @@
         "packageName": { "type": "string", "maxLength": 80 },
         "budget": { "type": "number" },
         "durationDays": { "type": "integer" },
-        "paymentMethod": { "type": "string", "enum": ["bkash", "nagad", "rocket", "upay", "card", "bank", "sslcommerz", "card_bank"] },
+        "paymentMethod": { "type": "string", "enum": ["bkash", "nagad", "rocket", "upay", "card", "bank", "sslcommerz", "card_bank", "ad_wallet"] },
         "senderNumber": { "type": "string", "minLength": 3, "maxLength": 40 },
         "transactionId": { "type": "string", "minLength": 3, "maxLength": 80 },
-        "status": { "type": "string", "enum": ["pending", "approved", "paused", "rejected"] },
+        "status": { "type": "string", "enum": ["pending", "approved", "active", "paused", "low_balance", "rejected"] },
+        "autoPublished": { "type": "boolean" },
+        "source": { "type": "string", "enum": ["wallet_auto_publish", "manual_payment", "admin"] },
         "adminNote": { "type": "string", "maxLength": 300 },
         "clicks": { "type": "integer" },
         "impressions": { "type": "integer" },
@@ -1003,6 +1005,7 @@
         "videoViewRate": { "type": "number" },
         "shortViewRate": { "type": "number" },
         "impressionCooldownSeconds": { "type": "integer" },
+        "autoPublishFundedAds": { "type": "boolean" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": [
@@ -1014,6 +1017,38 @@
         "impressionCooldownSeconds",
         "updatedAt"
       ]
+    },
+    "AdsControlConfig": {
+      "title": "AdsControlConfig",
+      "description": "Multi-network ad control configuration for Adsterra, Start.io, and Custom Network supporting Banner, Video, and Rewarded formats.",
+      "type": "object",
+      "properties": {
+        "networks": { "type": "object" },
+        "placements": { "type": "object" },
+        "monetizedPostRules": { "type": "object" },
+        "ratesAndRewards": { "type": "object" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["networks", "placements", "monetizedPostRules", "ratesAndRewards", "updatedAt"]
+    },
+    "AdNetworkEvent": {
+      "title": "AdNetworkEvent",
+      "description": "Deduplicated banner/video impression, click, rewarded completion, and fallback error events.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "eventType": { "type": "string", "enum": ["impression", "click", "reward_completed", "fallback_error"] },
+        "adFormat": { "type": "string", "enum": ["banner", "video", "rewarded"] },
+        "placement": { "type": "string", "enum": ["feedBanner", "sidebarBanner", "postVideo", "shortsVideo", "rewardedModal"] },
+        "networkKey": { "type": "string", "enum": ["networkA", "networkB", "networkC"] },
+        "networkName": { "type": "string", "maxLength": 60 },
+        "targetType": { "type": "string", "enum": ["profile", "page", "viewer", "platform"] },
+        "targetId": { "type": "string", "maxLength": 128 },
+        "contentId": { "type": "string", "maxLength": 128 },
+        "creditAmount": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "eventType", "adFormat", "placement", "networkKey", "networkName", "targetType", "targetId", "contentId", "creditAmount", "createdAt"]
     },
     "MonetizationApplication": {
       "title": "MonetizationApplication",
@@ -1445,6 +1480,10 @@
     },
     "/adminAuditLogs/{logId}": {
       "description": "Immutable audit trail of all admin actions."
+    },
+    "/adNetworkEvents/{eventId}": {
+      "schema": { "$ref": "#/entities/AdNetworkEvent" },
+      "description": "Deduplicated multi-network ad impressions, clicks, rewarded completions, and fallback error logs."
     },
     "/events/{eventId}": {
       "schema": { "$ref": "#/entities/SocialEvent" },

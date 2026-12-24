@@ -297,6 +297,7 @@ export interface AdminAuditLog {
   targetId: string;
   targetName: string;
   details: string;
+  source?: string;
   createdAtMs: number;
 }
 
@@ -479,7 +480,8 @@ export type PaymentMethod =
   | 'card'
   | 'bank'
   | 'sslcommerz'
-  | 'card_bank';
+  | 'card_bank'
+  | 'ad_wallet';
 
 export interface PaymentConfig {
   bkashNumber: string;
@@ -568,7 +570,9 @@ export interface AdCampaign {
   paymentMethod: PaymentMethod;
   senderNumber: string;
   transactionId: string;
-  status: 'pending' | 'approved' | 'paused' | 'rejected';
+  status: 'pending' | 'approved' | 'active' | 'paused' | 'low_balance' | 'rejected';
+  autoPublished?: boolean;
+  source?: 'wallet_auto_publish' | 'manual_payment' | 'admin';
   adminNote: string;
   clicks: number;
   impressions?: number;
@@ -779,6 +783,7 @@ export interface AdRevenueConfig {
   videoViewRate: number;
   shortViewRate: number;
   impressionCooldownSeconds: number;
+  autoPublishFundedAds: boolean;
   updatedAtMs: number;
 }
 
@@ -789,6 +794,249 @@ export const DEFAULT_AD_REVENUE_CONFIG: Omit<AdRevenueConfig, 'updatedAtMs'> = {
   videoViewRate: 0.15,
   shortViewRate: 0.1,
   impressionCooldownSeconds: 60,
+  autoPublishFundedAds: true,
+};
+
+export type AdNetworkKey = 'networkA' | 'networkB' | 'networkC';
+export type AdFormatType = 'banner' | 'video' | 'rewarded';
+export type AdRenderType = 'iframe' | 'script' | 'video_url' | 'direct_url';
+export type AdPlacementKey =
+  | 'feedBanner'
+  | 'sidebarBanner'
+  | 'postVideo'
+  | 'shortsVideo'
+  | 'rewardedModal';
+
+export interface AdFormatConfig {
+  enabled: boolean;
+  renderType: AdRenderType;
+  codeOrUrl: string;
+  clickUrl: string;
+  title: string;
+  ctaLabel: string;
+  skipAfterSeconds: number;
+  completionSeconds: number;
+}
+
+export interface AdNetworkSlot {
+  key: AdNetworkKey;
+  name: string;
+  enabled: boolean;
+  priority: number; // 1, 2, 3
+  banner: AdFormatConfig;
+  video: AdFormatConfig;
+  rewarded: AdFormatConfig;
+}
+
+export interface AdPlacementRule {
+  enabled: boolean;
+  format: AdFormatType;
+  fallbackChain: AdNetworkKey[];
+  fallbackToNextOnError: boolean;
+}
+
+export interface MonetizedPostAdRules {
+  bannerEnabledOnMonetizedPosts: boolean;
+  videoEnabledOnMonetizedPosts: boolean;
+  videoAdEveryNPosts: number;
+  maxAdsPerFeedSession: number;
+  maxBannerAdsPerUserPerHour: number;
+  maxVideoAdsPerUserPerHour: number;
+  requireMediaForVideoAd: boolean;
+}
+
+export interface AdRatesAndRewards {
+  bannerViewRate: number;
+  videoViewRate: number;
+  rewardedViewCredit: number;
+  dedupCooldownSeconds: number;
+  rewardedCooldownSeconds: number;
+  maxRewardedPerDay: number;
+}
+
+export interface AdsControlConfig {
+  networks: Record<AdNetworkKey, AdNetworkSlot>;
+  placements: Record<AdPlacementKey, AdPlacementRule>;
+  monetizedPostRules: MonetizedPostAdRules;
+  ratesAndRewards: AdRatesAndRewards;
+  updatedAtMs: number;
+}
+
+export interface AdNetworkEvent {
+  id: string;
+  userId: string;
+  eventType: 'impression' | 'click' | 'reward_completed' | 'fallback_error';
+  adFormat: AdFormatType;
+  placement: AdPlacementKey;
+  networkKey: AdNetworkKey;
+  networkName: string;
+  targetType: 'profile' | 'page' | 'viewer' | 'platform';
+  targetId: string;
+  contentId: string;
+  creditAmount: number;
+  createdAtMs: number;
+}
+
+export const DEFAULT_ADS_CONTROL_CONFIG: Omit<AdsControlConfig, 'updatedAtMs'> = {
+  networks: {
+    networkA: {
+      key: 'networkA',
+      name: 'Adsterra',
+      enabled: true,
+      priority: 1,
+      banner: {
+        enabled: true,
+        renderType: 'iframe',
+        codeOrUrl: '',
+        clickUrl: '',
+        title: 'Sponsored by Adsterra',
+        ctaLabel: 'Learn More',
+        skipAfterSeconds: 0,
+        completionSeconds: 0,
+      },
+      video: {
+        enabled: true,
+        renderType: 'video_url',
+        codeOrUrl: '',
+        clickUrl: '',
+        title: 'Sponsored Video',
+        ctaLabel: 'Visit',
+        skipAfterSeconds: 5,
+        completionSeconds: 15,
+      },
+      rewarded: {
+        enabled: true,
+        renderType: 'video_url',
+        codeOrUrl: '',
+        clickUrl: '',
+        title: 'Watch & Earn Reward',
+        ctaLabel: 'Claim Reward',
+        skipAfterSeconds: 5,
+        completionSeconds: 15,
+      },
+    },
+    networkB: {
+      key: 'networkB',
+      name: 'Start.io',
+      enabled: true,
+      priority: 2,
+      banner: {
+        enabled: true,
+        renderType: 'script',
+        codeOrUrl: '',
+        clickUrl: '',
+        title: 'Sponsored by Start.io',
+        ctaLabel: 'Open',
+        skipAfterSeconds: 0,
+        completionSeconds: 0,
+      },
+      video: {
+        enabled: true,
+        renderType: 'video_url',
+        codeOrUrl: '',
+        clickUrl: '',
+        title: 'Featured Video Ad',
+        ctaLabel: 'Learn More',
+        skipAfterSeconds: 5,
+        completionSeconds: 15,
+      },
+      rewarded: {
+        enabled: true,
+        renderType: 'video_url',
+        codeOrUrl: '',
+        clickUrl: '',
+        title: 'Rewarded Video Sponsor',
+        ctaLabel: 'Collect Reward',
+        skipAfterSeconds: 5,
+        completionSeconds: 15,
+      },
+    },
+    networkC: {
+      key: 'networkC',
+      name: 'Custom Network',
+      enabled: false,
+      priority: 3,
+      banner: {
+        enabled: true,
+        renderType: 'direct_url',
+        codeOrUrl: '',
+        clickUrl: '',
+        title: 'Partner Promotion',
+        ctaLabel: 'View Offer',
+        skipAfterSeconds: 0,
+        completionSeconds: 0,
+      },
+      video: {
+        enabled: false,
+        renderType: 'video_url',
+        codeOrUrl: '',
+        clickUrl: '',
+        title: 'Partner Video',
+        ctaLabel: 'Watch Now',
+        skipAfterSeconds: 5,
+        completionSeconds: 15,
+      },
+      rewarded: {
+        enabled: false,
+        renderType: 'direct_url',
+        codeOrUrl: '',
+        clickUrl: '',
+        title: 'Partner Reward',
+        ctaLabel: 'Claim Bonus',
+        skipAfterSeconds: 5,
+        completionSeconds: 15,
+      },
+    },
+  },
+  placements: {
+    feedBanner: {
+      enabled: true,
+      format: 'banner',
+      fallbackChain: ['networkA', 'networkB', 'networkC'],
+      fallbackToNextOnError: true,
+    },
+    sidebarBanner: {
+      enabled: true,
+      format: 'banner',
+      fallbackChain: ['networkA', 'networkB', 'networkC'],
+      fallbackToNextOnError: true,
+    },
+    postVideo: {
+      enabled: true,
+      format: 'video',
+      fallbackChain: ['networkA', 'networkB', 'networkC'],
+      fallbackToNextOnError: true,
+    },
+    shortsVideo: {
+      enabled: true,
+      format: 'video',
+      fallbackChain: ['networkB', 'networkA', 'networkC'],
+      fallbackToNextOnError: true,
+    },
+    rewardedModal: {
+      enabled: true,
+      format: 'rewarded',
+      fallbackChain: ['networkA', 'networkB', 'networkC'],
+      fallbackToNextOnError: true,
+    },
+  },
+  monetizedPostRules: {
+    bannerEnabledOnMonetizedPosts: true,
+    videoEnabledOnMonetizedPosts: true,
+    videoAdEveryNPosts: 3,
+    maxAdsPerFeedSession: 12,
+    maxBannerAdsPerUserPerHour: 20,
+    maxVideoAdsPerUserPerHour: 10,
+    requireMediaForVideoAd: false,
+  },
+  ratesAndRewards: {
+    bannerViewRate: 0.08,
+    videoViewRate: 0.2,
+    rewardedViewCredit: 0.5,
+    dedupCooldownSeconds: 60,
+    rewardedCooldownSeconds: 120,
+    maxRewardedPerDay: 5,
+  },
 };
 
 export interface MonetizationApplication {

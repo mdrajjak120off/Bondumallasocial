@@ -2321,7 +2321,7 @@ export function CreatorDashboardView({
                       {isBn ? 'সক্রিয় ক্যাম্পেইন' : 'Active Campaigns'}
                     </span>
                     <span className="text-lg font-bold text-emerald-700 dark:text-emerald-400">
-                      {formatNumber(myAds.filter((a) => a.status === 'approved').length)}
+                      {formatNumber(myAds.filter((a) => a.status === 'approved' || a.status === 'active').length)}
                     </span>
                   </div>
                   <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200/80 dark:border-slate-700 p-3 col-span-2 sm:col-span-1">

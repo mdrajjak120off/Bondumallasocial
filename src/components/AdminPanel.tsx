@@ -9,6 +9,7 @@ import {
   Calendar,
   Check,
   CheckCircle2,
+  Database,
   DollarSign,
   Download,
   ExternalLink,
@@ -28,6 +29,7 @@ import {
   Pause,
   Pencil,
   Plus,
+  Radio,
   Search,
   ShieldAlert,
   ShieldCheck,
@@ -46,12 +48,15 @@ import {
   AdCampaign,
   AdFundRequest,
   AdPackage,
+  AdNetworkEvent,
   AdRevenueConfig,
+  AdsControlConfig,
   AdminAuditLog,
   AdminRevenueEntry,
   Announcement,
   Community,
   CreatorSettings,
+  DEFAULT_ADS_CONTROL_CONFIG,
   DEFAULT_AD_REVENUE_CONFIG,
   DEFAULT_MONETIZATION_CONFIG,
   FundraiserItem,
@@ -91,10 +96,17 @@ import {
   getCascadeCounts,
   scanUserCascadeData,
 } from '../lib/cascadeDelete';
+import {
+  COMMUNITY_SEED_ACCOUNTS,
+  COMMUNITY_SEED_STATS,
+  importCommunitySeedAccounts,
+} from '../lib/communitySeedData';
 import { formatPresenceText, isUserActive, UserAvatar, UserBadges, VerifiedBadge } from './Avatar';
 import { PAYMENT_METHOD_LABELS } from './AdsManagerView';
 import { createDefaultCreatorSettings } from './CreatorDashboardView';
 import { FeatureManagerTab } from './admin/FeatureManagerTab';
+import { AdsControlTab } from './admin/AdsControlTab';
+import { SupabaseAdminTab } from './admin/SupabaseAdminTab';
 import {
   AccountsCenterAdminTab,
   CopyrightStrikesAdminTab,
@@ -164,6 +176,8 @@ interface AdminPanelProps {
   paymentConfig: PaymentConfig;
   monetizationConfig: MonetizationConfig;
   adRevenueConfig?: AdRevenueConfig;
+  adsControlConfig?: AdsControlConfig;
+  adNetworkEvents?: AdNetworkEvent[];
   monetizationApps: MonetizationApplication[];
   withdrawalRequests: WithdrawalRequest[];
   verificationRequests: VerificationRequest[];
@@ -201,6 +215,7 @@ interface AdminPanelProps {
   onToggleAllowCustomBudget: (allow: boolean) => Promise<void>;
   onSaveMonetizationConfig: (config: Omit<MonetizationConfig, 'updatedAtMs'>) => Promise<void>;
   onSaveAdRevenueConfig?: (config: Omit<AdRevenueConfig, 'updatedAtMs'>) => Promise<void>;
+  onSaveAdsControlConfig?: (config: Omit<AdsControlConfig, 'updatedAtMs'>) => Promise<void>;
   onReviewMonetizationApp: (
     app: MonetizationApplication,
     status: 'approved' | 'rejected',
@@ -280,6 +295,7 @@ type AdminTab =
   | 'messenger'
   | 'marketplace'
   | 'ads'
+  | 'ads-control'
   | 'ad-pricing'
   | 'payment-settings'
   | 'broadcast'
@@ -287,6 +303,7 @@ type AdminTab =
   | 'site-settings'
   | 'languages'
   | 'storage'
+  | 'supabase'
   | 'security'
   | 'support'
   | 'audit-log'
@@ -311,6 +328,8 @@ export function AdminPanel({
   paymentConfig,
   monetizationConfig,
   adRevenueConfig,
+  adsControlConfig,
+  adNetworkEvents = [],
   monetizationApps,
   withdrawalRequests,
   verificationRequests,
@@ -340,6 +359,7 @@ export function AdminPanel({
   onToggleAllowCustomBudget,
   onSaveMonetizationConfig,
   onSaveAdRevenueConfig,
+  onSaveAdsControlConfig,
   onReviewMonetizationApp,
   onReviewWithdrawal,
   onReviewVerification,
@@ -395,8 +415,36 @@ export function AdminPanel({
   const [annTitle, setAnnTitle] = useState('');
   const [annBody, setAnnBody] = useState('');
   const [busy, setBusy] = useState(false);
+  const [importingSeed, setImportingSeed] = useState(false);
   const [statusMsg, setStatusMsg] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
+
+  const existingSeedCount = COMMUNITY_SEED_ACCOUNTS.filter((acc) =>
+    users.some((u) => u.uid === acc.id),
+  ).length;
+  const allSeedUsersPresent = existingSeedCount === COMMUNITY_SEED_STATS.users;
+
+  const handleImportCommunityAccounts = async () => {
+    setImportingSeed(true);
+    setStatusMsg('');
+    setErrorMsg('');
+    try {
+      const res = await importCommunitySeedAccounts();
+      setStatusMsg(
+        t('adminSeedImportSuccess', {
+          users: String(res.usersCreated),
+          posts: String(res.postsCreated),
+          comments: String(res.commentsCreated),
+        }),
+      );
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : t('adminSeedImportError'),
+      );
+    } finally {
+      setImportingSeed(false);
+    }
+  };
 
   // Cascade Delete modal state
   const [cascadeTarget, setCascadeTarget] = useState<UserProfile | null>(null);
@@ -604,6 +652,9 @@ export function AdminPanel({
   const [revCooldownSec, setRevCooldownSec] = useState(
     String(adRevenueConfig?.impressionCooldownSeconds ?? DEFAULT_AD_REVENUE_CONFIG.impressionCooldownSeconds),
   );
+  const [revAutoPublish, setRevAutoPublish] = useState<boolean>(
+    adRevenueConfig?.autoPublishFundedAds ?? DEFAULT_AD_REVENUE_CONFIG.autoPublishFundedAds,
+  );
 
   useEffect(() => {
     if (!adRevenueConfig) return;
@@ -613,6 +664,7 @@ export function AdminPanel({
     setRevVideoViewRate(String(adRevenueConfig.videoViewRate));
     setRevShortViewRate(String(adRevenueConfig.shortViewRate));
     setRevCooldownSec(String(adRevenueConfig.impressionCooldownSeconds));
+    setRevAutoPublish(adRevenueConfig.autoPublishFundedAds ?? true);
   }, [adRevenueConfig]);
 
   const handleSaveAdRevenueConfigForm = async (e: React.FormEvent) => {
@@ -635,6 +687,7 @@ export function AdminPanel({
         videoViewRate,
         shortViewRate,
         impressionCooldownSeconds,
+        autoPublishFundedAds: revAutoPublish,
       });
       setStatusMsg(t('adRevenueConfigSavedToast'));
     } catch {
@@ -691,7 +744,7 @@ export function AdminPanel({
   const openReports = reports.filter((r) => r.status === 'open');
   const openTickets = supportTickets.filter((ticket) => ticket.status !== 'resolved');
   const pendingAds = ads.filter((a) => a.status === 'pending');
-  const activeAds = ads.filter((a) => a.status === 'approved');
+  const activeAds = ads.filter((a) => a.status === 'approved' || a.status === 'active');
   const pendingMonetizationApps = monetizationApps.filter((a) => a.status === 'pending');
   const pendingWithdrawals = withdrawalRequests.filter((w) => w.status === 'pending');
   const pendingVerifications = verificationRequests.filter((v) => v.status === 'pending');
@@ -1018,6 +1071,12 @@ export function AdminPanel({
           icon: Banknote,
         },
         {
+          key: 'ads-control',
+          tab: 'ads-control',
+          label: t('adsControlNav'),
+          icon: Radio,
+        },
+        {
           key: 'ad-pricing',
           tab: 'ad-pricing',
           label: t('adminAdNetworksRates'),
@@ -1069,6 +1128,12 @@ export function AdminPanel({
           tab: 'storage',
           label: t('adminStorageBackups'),
           icon: HardDrive,
+        },
+        {
+          key: 'supabase',
+          tab: 'supabase',
+          label: t('adminSupabaseTab'),
+          icon: Database,
         },
         {
           key: 'audit-log',
@@ -2293,10 +2358,15 @@ export function AdminPanel({
                           <span className="font-normal text-slate-500 dark:text-slate-400">
                             · {log.targetType}: {log.targetName || log.targetId}
                           </span>
+                          {log.source && (
+                            <span className="ml-2 inline-block px-2 py-0.5 rounded-md bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 text-[10px] font-bold text-emerald-700 dark:text-emerald-300 font-mono">
+                              {log.source}
+                            </span>
+                          )}
                         </p>
                         <p className="text-slate-600 dark:text-slate-300 break-words">{log.details}</p>
                         <p className="text-[11px] text-slate-400">
-                          {isBn ? 'অ্যাডমিন:' : 'By:'} {log.adminName}
+                          {isBn ? 'অ্যাডমিন / উৎস:' : 'By:'} {log.adminName}
                         </p>
                       </div>
                       <span className="text-[11px] text-slate-400 whitespace-nowrap">
@@ -2314,6 +2384,22 @@ export function AdminPanel({
             <FeatureManagerTab
               features={siteFeatures}
               isSeeded={featuresSeeded}
+              onStatusMessage={(m) => {
+                setErrorMsg('');
+                setStatusMsg(m);
+              }}
+              onErrorMessage={(m) => {
+                setStatusMsg('');
+                setErrorMsg(m);
+              }}
+            />
+          )}
+
+          {tab === 'ads-control' && onSaveAdsControlConfig && (
+            <AdsControlTab
+              config={adsControlConfig || { ...DEFAULT_ADS_CONTROL_CONFIG, updatedAtMs: 0 }}
+              recentEvents={adNetworkEvents}
+              onSaveConfig={onSaveAdsControlConfig}
               onStatusMessage={(m) => {
                 setErrorMsg('');
                 setStatusMsg(m);
@@ -2443,6 +2529,27 @@ export function AdminPanel({
             />
           )}
 
+          {tab === 'supabase' && (
+            <SupabaseAdminTab
+              users={users}
+              posts={posts}
+              pages={pages}
+              groups={groups}
+              ads={ads}
+              siteFeatures={siteFeatures}
+              adsControlConfig={adsControlConfig}
+              adNetworkEvents={adNetworkEvents}
+              onStatusMessage={(m) => {
+                setErrorMsg('');
+                setStatusMsg(m);
+              }}
+              onErrorMessage={(m) => {
+                setStatusMsg('');
+                setErrorMsg(m);
+              }}
+            />
+          )}
+
           {tab === 'security' && (
             <SecurityCenterTab
               features={siteFeatures}
@@ -2464,6 +2571,43 @@ export function AdminPanel({
       {/* TAB 2: Users Management */}
       {tab === 'users' && (
         <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-4 space-y-3">
+          {/* One-click Community Accounts Importer */}
+          <div className="rounded-xl border border-blue-200/80 dark:border-blue-900/60 bg-blue-50/70 dark:bg-blue-950/30 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="min-w-0 space-y-0.5">
+              <p className="text-xs font-bold text-blue-900 dark:text-blue-200 flex items-center gap-1.5">
+                <Users className="w-4 h-4 shrink-0" />
+                <span>{t('adminSeedImportTitle')}</span>
+              </p>
+              <p className="text-[11px] text-blue-800/80 dark:text-blue-300/80 tabular-nums">
+                {t('adminSeedImportDesc', {
+                  users: formatNumber(COMMUNITY_SEED_STATS.users),
+                  posts: formatNumber(COMMUNITY_SEED_STATS.posts),
+                  comments: formatNumber(COMMUNITY_SEED_STATS.comments),
+                  existing: formatNumber(existingSeedCount),
+                })}
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={importingSeed}
+              onClick={handleImportCommunityAccounts}
+              className="min-h-[38px] px-4 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white text-xs font-semibold flex items-center justify-center gap-1.5 shrink-0 whitespace-nowrap"
+            >
+              {importingSeed ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Plus className="w-3.5 h-3.5" />
+              )}
+              <span>
+                {importingSeed
+                  ? t('adminSeedImportingBtn')
+                  : allSeedUsersPresent
+                    ? t('adminSeedSyncBtn')
+                    : t('adminSeedImportBtn')}
+              </span>
+            </button>
+          </div>
+
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
               {t('adminAllUsers')} ({formatNumber(filteredUsers.length)})
@@ -3083,25 +3227,38 @@ export function AdminPanel({
                         {ad.title}
                       </h4>
                     </div>
-                    <span
-                      className={`text-xs font-bold shrink-0 ${
-                        ad.status === 'approved'
-                          ? 'text-emerald-700 dark:text-emerald-400'
-                          : ad.status === 'paused'
-                            ? 'text-orange-600 dark:text-orange-400'
-                            : ad.status === 'rejected'
+                    <div className="flex flex-col items-end gap-1 shrink-0">
+                      <span
+                        className={`text-xs font-bold shrink-0 ${
+                          ad.status === 'active' || ad.status === 'approved'
+                            ? 'text-emerald-700 dark:text-emerald-400'
+                            : ad.status === 'low_balance'
                               ? 'text-rose-600 dark:text-rose-400'
-                              : 'text-amber-700 dark:text-amber-400'
-                      }`}
-                    >
-                      {ad.status === 'approved'
-                        ? t('statusApproved')
-                        : ad.status === 'paused'
-                          ? t('statusPaused')
-                          : ad.status === 'rejected'
-                            ? t('statusRejected')
-                            : t('statusPending')}
-                    </span>
+                              : ad.status === 'paused'
+                                ? 'text-orange-600 dark:text-orange-400'
+                                : ad.status === 'rejected'
+                                  ? 'text-rose-600 dark:text-rose-400'
+                                  : 'text-amber-700 dark:text-amber-400'
+                        }`}
+                      >
+                        {ad.status === 'active'
+                          ? t('adStatusActive')
+                          : ad.status === 'approved'
+                            ? t('statusApproved')
+                            : ad.status === 'low_balance'
+                              ? t('adStatusLowBalance')
+                              : ad.status === 'paused'
+                                ? t('statusPaused')
+                                : ad.status === 'rejected'
+                                  ? t('statusRejected')
+                                  : t('statusPending')}
+                      </span>
+                      {ad.autoPublished && (
+                        <span className="px-2 py-0.5 rounded-md bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
+                          {t('adAutoPublishBadge')}
+                        </span>
+                      )}
+                    </div>
                   </div>
 
                   {/* Impression & Budget Analytics Grid */}
@@ -3158,9 +3315,20 @@ export function AdminPanel({
                       </strong>
                     </p>
                     <p>
-                      {t('senderNumberLabel')}:{' '}
-                      <strong className="text-slate-900 dark:text-slate-100">{ad.senderNumber}</strong> ·{' '}
-                      TrxID: <strong className="text-blue-700 dark:text-blue-400">{ad.transactionId}</strong>
+                      {ad.paymentMethod === 'ad_wallet' ? (
+                        <>
+                          Ref: <strong className="text-blue-700 dark:text-blue-400 font-mono">{ad.transactionId}</strong>
+                          {ad.source === 'wallet_auto_publish' && (
+                            <> · <strong className="text-emerald-700 dark:text-emerald-400">{t('adWalletSourceBadge')}</strong></>
+                          )}
+                        </>
+                      ) : (
+                        <>
+                          {t('senderNumberLabel')}:{' '}
+                          <strong className="text-slate-900 dark:text-slate-100">{ad.senderNumber}</strong> ·{' '}
+                          TrxID: <strong className="text-blue-700 dark:text-blue-400">{ad.transactionId}</strong>
+                        </>
+                      )}
                     </p>
                   </div>
 
@@ -3180,7 +3348,7 @@ export function AdminPanel({
                       className="flex-1 min-h-[38px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-xs text-slate-900 dark:text-slate-100"
                     />
                     <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-                      {ad.status !== 'approved' && (
+                      {ad.status !== 'approved' && ad.status !== 'active' && (
                         <button
                           type="button"
                           onClick={() =>
@@ -3193,10 +3361,14 @@ export function AdminPanel({
                           className="min-h-[38px] px-3 rounded-xl bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700 flex items-center gap-1"
                         >
                           <Check className="w-3.5 h-3.5" />
-                          <span>{ad.status === 'paused' ? t('adminResumeAdBtn') : t('adminApproveBtn')}</span>
+                          <span>
+                            {ad.status === 'paused' || ad.status === 'low_balance'
+                              ? t('adminResumeAdBtn')
+                              : t('adminApproveBtn')}
+                          </span>
                         </button>
                       )}
-                      {ad.status === 'approved' && (
+                      {(ad.status === 'approved' || ad.status === 'active') && (
                         <button
                           type="button"
                           onClick={() =>
@@ -3427,6 +3599,23 @@ export function AdminPanel({
                   />
                 </div>
               </div>
+
+              <label className="flex items-start justify-between gap-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/80 dark:bg-slate-800/70 p-3.5 cursor-pointer">
+                <div className="space-y-0.5 min-w-0">
+                  <span className="block text-xs font-bold text-slate-900 dark:text-slate-100">
+                    {t('adAutoPublishToggleLabel')}
+                  </span>
+                  <span className="block text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+                    {t('adAutoPublishToggleDesc')}
+                  </span>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={revAutoPublish}
+                  onChange={(e) => setRevAutoPublish(e.target.checked)}
+                  className="mt-0.5 w-4 h-4 accent-emerald-600 shrink-0"
+                />
+              </label>
 
               <div className="flex justify-end">
                 <button
