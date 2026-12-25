@@ -25,13 +25,20 @@ import {
   compressImageToDataUrl,
   detectLinkInfo,
   extractMentionIds,
-  makeSafeId,
   toSafeHttpUrl,
 } from '../lib/bangla';
+import {
+  compressImageToFile,
+  extractVideoMetadata,
+  TELEGRAM_MAX_FILE_BYTES,
+  TelegramBackupStatus,
+  uploadMediaToTelegram,
+  validateTelegramFileSize,
+} from '../lib/telegramMedia';
 import { useLanguage } from '../lib/i18n';
 import { UserAvatar, VerifiedBadge } from './Avatar';
 
-const MAX_VIDEO_BYTES = 25 * 1024 * 1024;
+const MAX_VIDEO_BYTES = TELEGRAM_MAX_FILE_BYTES;
 
 const FEELING_OPTIONS = [
   { id: '', labelBn: 'অনুভূতি', labelEn: 'Feeling', emoji: '' },
@@ -81,6 +88,13 @@ export interface ComposePostPayload {
   brandPartnerName?: string;
   mentions?: string[];
   checkIn?: string;
+  telegramFileId?: string;
+  telegramFileUniqueId?: string;
+  telegramMessageId?: number;
+  telegramMessageUrl?: string;
+  telegramFileSize?: number;
+  telegramBackupStatus?: TelegramBackupStatus;
+  telegramMediaType?: 'image' | 'video' | 'short' | 'document' | 'text';
 }
 
 interface ComposeViewProps {
@@ -93,6 +107,12 @@ interface ComposeViewProps {
     videoUrl: string;
     sourceType: 'upload' | 'youtube' | 'direct';
     mentions?: string[];
+    telegramFileId?: string;
+    telegramFileUniqueId?: string;
+    telegramMessageId?: number;
+    telegramMessageUrl?: string;
+    telegramFileSize?: number;
+    telegramBackupStatus?: TelegramBackupStatus;
   }) => Promise<void>;
   onDone?: () => void;
   compact?: boolean;
@@ -112,6 +132,15 @@ export function ComposeView({
   const [composerMode, setComposerMode] = useState<'post' | 'short'>('post');
   const [text, setText] = useState('');
   const [photoUrl, setPhotoUrl] = useState('');
+  const [photoTelegramMeta, setPhotoTelegramMeta] = useState<{
+    telegramFileId?: string;
+    telegramFileUniqueId?: string;
+    telegramMessageId?: number;
+    telegramMessageUrl?: string;
+    telegramFileSize?: number;
+    telegramBackupStatus?: TelegramBackupStatus;
+  } | null>(null);
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [showLinkInput, setShowLinkInput] = useState(false);
   const [rawLink, setRawLink] = useState('');
   const [isBranded, setIsBranded] = useState(false);
@@ -211,13 +240,44 @@ export function ComposeView({
     const file = e.target.files?.[0];
     if (!file) return;
     setErrorMsg('');
+    const sizeErr = validateTelegramFileSize(file);
+    if (sizeErr) {
+      setErrorMsg(sizeErr);
+      if (fileRef.current) fileRef.current.value = '';
+      return;
+    }
+
+    setUploadingPhoto(true);
     try {
-      const compressed = await compressImageToDataUrl(file);
-      setPhotoUrl(compressed);
-      setBgColor('none');
+      const compressedFile = await compressImageToFile(file, 1280, 0.82);
+      try {
+        const tgRes = await uploadMediaToTelegram({
+          file: compressedFile,
+          mediaType: 'image',
+          username: currentUser.displayName,
+          postId: 'pending',
+        });
+        setPhotoUrl(tgRes.proxyUrl);
+        setPhotoTelegramMeta({
+          telegramFileId: tgRes.fileId,
+          telegramFileUniqueId: tgRes.fileUniqueId,
+          telegramMessageId: tgRes.messageId,
+          telegramMessageUrl: tgRes.messageUrl,
+          telegramFileSize: tgRes.fileSize,
+          telegramBackupStatus: 'synced',
+        });
+        setBgColor('none');
+      } catch {
+        // Fallback: keep compressed data URL so user never loses their post, and mark backup_pending.
+        const compressedDataUrl = await compressImageToDataUrl(file);
+        setPhotoUrl(compressedDataUrl);
+        setPhotoTelegramMeta({ telegramBackupStatus: 'backup_pending' });
+        setBgColor('none');
+      }
     } catch (err: unknown) {
       setErrorMsg(err instanceof Error ? err.message : t('errorGeneric'));
     } finally {
+      setUploadingPhoto(false);
       if (fileRef.current) fileRef.current.value = '';
     }
   };
@@ -226,11 +286,19 @@ export function ComposeView({
     const file = e.target.files?.[0];
     if (!file) return;
     setErrorMsg('');
-    if (!file.type.startsWith('video/') || file.size > MAX_VIDEO_BYTES) {
+    if (!file.type.startsWith('video/')) {
       setErrorMsg(
         isBn
-          ? 'ভিডিও ফাইলটি অবশ্যই ২৫ মেগাবাইটের নিচে হতে হবে।'
-          : 'Video file must be under 25 MB.',
+          ? 'অনুগ্রহ করে একটি বৈধ ভিডিও ফাইল নির্বাচন করুন।'
+          : 'Please select a valid video file.',
+      );
+      return;
+    }
+    if (file.size > MAX_VIDEO_BYTES) {
+      setErrorMsg(
+        isBn
+          ? 'ভিডিও ফাইলটি অবশ্যই ৫০ মেগাবাইটের নিচে হতে হবে।'
+          : 'Video file must be under 50 MB.',
       );
       return;
     }
@@ -299,9 +367,12 @@ export function ComposeView({
         brandPartnerName: cleanPartner,
         mentions,
         checkIn: showLocation ? locationText.trim().slice(0, 120) : '',
+        ...(photoTelegramMeta || {}),
+        telegramMediaType: photoUrl ? 'image' : cleanLinkType === 'video' ? 'video' : 'text',
       });
       setText('');
       setPhotoUrl('');
+      setPhotoTelegramMeta(null);
       setRawLink('');
       setShowLinkInput(false);
       setIsBranded(false);
@@ -367,36 +438,28 @@ export function ComposeView({
     setSubmitting('short');
     setUploadProgress(5);
     try {
-      const fileExt = shortFile.name.split('.').pop()?.replace(/[^a-zA-Z0-9]/g, '') || 'mp4';
-      const fileRefPath = storageRef(
-        storage,
-        `shorts/${currentUser.uid}/${makeSafeId('short')}.${fileExt}`,
-      );
-      const task = uploadBytesResumable(fileRefPath, shortFile);
-      const downloadUrl = await new Promise<string>((resolve, reject) => {
-        task.on(
-          'state_changed',
-          (snap) => {
-            const pct = Math.round((snap.bytesTransferred / Math.max(snap.totalBytes, 1)) * 100);
-            setUploadProgress(pct);
-          },
-          (err) => reject(err),
-          async () => {
-            try {
-              const url = await getDownloadURL(task.snapshot.ref);
-              resolve(url);
-            } catch (e) {
-              reject(e);
-            }
-          },
-        );
+      const { duration, thumbnailFile } = await extractVideoMetadata(shortFile);
+      const tgRes = await uploadMediaToTelegram({
+        file: shortFile,
+        mediaType: 'short',
+        username: currentUser.displayName,
+        postId: 'pending',
+        duration,
+        thumbnailFile,
+        onProgress: (pct) => setUploadProgress(pct),
       });
 
       await onCreateShort({
         title: cleanTitle,
-        videoUrl: downloadUrl.slice(0, LIMITS.SHORT_VIDEO_URL_MAX),
+        videoUrl: tgRes.proxyUrl.slice(0, LIMITS.SHORT_VIDEO_URL_MAX),
         sourceType: 'upload',
         mentions,
+        telegramFileId: tgRes.fileId,
+        telegramFileUniqueId: tgRes.fileUniqueId,
+        telegramMessageId: tgRes.messageId,
+        telegramMessageUrl: tgRes.messageUrl,
+        telegramFileSize: tgRes.fileSize,
+        telegramBackupStatus: 'synced',
       });
       setShortTitle('');
       setShortFile(null);
@@ -404,7 +467,11 @@ export function ComposeView({
       setComposerMode('post');
       onDone?.();
     } catch (err: unknown) {
-      setErrorMsg(err instanceof Error ? err.message : t('errorGeneric'));
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : 'Could not upload video to Telegram. Please check server configuration.',
+      );
     } finally {
       setSubmitting(null);
     }

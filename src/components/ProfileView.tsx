@@ -43,6 +43,11 @@ import {
   UserProfile,
 } from '../types/social';
 import { compressImageToDataUrl, toSafeHttpUrl } from '../lib/bangla';
+import {
+  compressImageToFile,
+  uploadMediaToTelegram,
+  validateTelegramFileSize,
+} from '../lib/telegramMedia';
 import { useLanguage } from '../lib/i18n';
 import {
   CoverBanner,
@@ -77,6 +82,8 @@ interface ProfileViewProps {
     relationshipStatus?: string;
     photoUrl: string;
     coverUrl: string;
+    photoTelegramFileId?: string;
+    coverTelegramFileId?: string;
   }) => Promise<void>;
   onSendRequest: (target: UserProfile) => Promise<void>;
   onAcceptRequest: (friendship: Friendship) => Promise<void>;
@@ -228,6 +235,9 @@ export function ProfileView({
   const avatarInputRef = useRef<HTMLInputElement>(null);
   const coverInputRef = useRef<HTMLInputElement>(null);
 
+  const [photoTelegramFileId, setPhotoTelegramFileId] = useState(profile.photoTelegramFileId || '');
+  const [coverTelegramFileId, setCoverTelegramFileId] = useState(profile.coverTelegramFileId || '');
+
   const startEdit = () => {
     setDisplayName(profile.displayName);
     setBio(profile.bio);
@@ -237,6 +247,8 @@ export function ProfileView({
     setRelationshipStatus(profile.relationshipStatus || '');
     setPhotoUrl(profile.photoUrl);
     setCoverUrl(profile.coverUrl);
+    setPhotoTelegramFileId(profile.photoTelegramFileId || '');
+    setCoverTelegramFileId(profile.coverTelegramFileId || '');
     setErr('');
     setEditing(true);
   };
@@ -248,14 +260,41 @@ export function ProfileView({
     const file = e.target.files?.[0];
     if (!file) return;
     setErr('');
+    const sizeErr = validateTelegramFileSize(file);
+    if (sizeErr) {
+      setErr(sizeErr);
+      return;
+    }
     try {
-      const compressed = await compressImageToDataUrl(
+      const compressedFile = await compressImageToFile(
         file,
-        target === 'cover' ? 900 : 480,
-        0.65,
+        target === 'cover' ? 1280 : 640,
+        0.8,
       );
-      if (target === 'cover') setCoverUrl(compressed);
-      else setPhotoUrl(compressed);
+      try {
+        const tgRes = await uploadMediaToTelegram({
+          file: compressedFile,
+          mediaType: 'image',
+          username: currentUser.displayName,
+          postId: `profile_${currentUser.uid}_${target}`,
+        });
+        if (target === 'cover') {
+          setCoverUrl(tgRes.proxyUrl);
+          setCoverTelegramFileId(tgRes.fileId);
+        } else {
+          setPhotoUrl(tgRes.proxyUrl);
+          setPhotoTelegramFileId(tgRes.fileId);
+        }
+      } catch {
+        // Fallback so profile editing keeps working when Telegram env vars are unavailable.
+        const compressed = await compressImageToDataUrl(
+          file,
+          target === 'cover' ? 900 : 480,
+          0.65,
+        );
+        if (target === 'cover') setCoverUrl(compressed);
+        else setPhotoUrl(compressed);
+      }
     } catch (error: unknown) {
       setErr(error instanceof Error ? error.message : t('errorGeneric'));
     }
@@ -280,6 +319,8 @@ export function ProfileView({
         relationshipStatus: relationshipStatus.trim().slice(0, LIMITS.RELATIONSHIP_MAX),
         photoUrl,
         coverUrl,
+        ...(photoTelegramFileId ? { photoTelegramFileId } : {}),
+        ...(coverTelegramFileId ? { coverTelegramFileId } : {}),
       });
       setEditing(false);
     } catch (error: unknown) {

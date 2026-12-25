@@ -252,6 +252,8 @@ export interface UserProfile {
   education?: string;
   relationshipStatus?: string;
   settings?: UserSettings;
+  photoTelegramFileId?: string;
+  coverTelegramFileId?: string;
   createdAtMs: number;
   updatedAtMs: number;
 }
@@ -367,6 +369,13 @@ export interface Post {
   brandPartnerName?: string;
   commentAudience?: 'public' | 'friends' | 'mentioned';
   checkIn?: string;
+  telegramFileId?: string;
+  telegramFileUniqueId?: string;
+  telegramMessageId?: number;
+  telegramMessageUrl?: string;
+  telegramFileSize?: number;
+  telegramBackupStatus?: 'synced' | 'backup_pending' | 'failed' | 'none';
+  telegramMediaType?: 'image' | 'video' | 'short' | 'document' | 'text';
   isSample: boolean;
   createdAtMs: number;
   updatedAtMs: number;
@@ -415,6 +424,12 @@ export interface ShortVideo {
   shareCount: number;
   viewCount?: number;
   mentions?: string[];
+  telegramFileId?: string;
+  telegramFileUniqueId?: string;
+  telegramMessageId?: number;
+  telegramMessageUrl?: string;
+  telegramFileSize?: number;
+  telegramBackupStatus?: 'synced' | 'backup_pending' | 'failed' | 'none';
   createdAtMs: number;
   updatedAtMs: number;
 }

@@ -98,6 +98,7 @@ service cloud.firestore {
           'isOnline', 'lastSeen', 'followersCount', 'followingCount', 'copyrightStrikesCount',
           'monetizationStatus', 'walletBalance', 'adWalletBalance', 'emailNote',
           'isProfileLocked', 'isPictureGuardOn', 'work', 'education', 'relationshipStatus', 'settings',
+          'photoTelegramFileId', 'coverTelegramFileId',
           'lastRewardEventId', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.uid)
@@ -133,6 +134,8 @@ service cloud.firestore {
         && (!('education' in data) || (data.education is string && data.education.size() <= 120))
         && (!('relationshipStatus' in data) || (data.relationshipStatus is string && data.relationshipStatus.size() <= 60))
         && (!('settings' in data) || (data.settings is map && data.settings.keys().size() <= 20))
+        && (!('photoTelegramFileId' in data) || (data.photoTelegramFileId is string && data.photoTelegramFileId.size() <= 256))
+        && (!('coverTelegramFileId' in data) || (data.coverTelegramFileId is string && data.coverTelegramFileId.size() <= 256))
         && (!('lastRewardEventId' in data) || isValidId(data.lastRewardEventId))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -192,6 +195,8 @@ service cloud.firestore {
           'likeCount', 'loveCount', 'hahaCount', 'wowCount', 'sadCount', 'commentCount',
           'shareCount', 'sharedPost', 'communityId', 'communityName', 'communityType', 'linkUrl', 'linkType',
           'isBranded', 'brandPartnerName', 'commentAudience', 'viewCount', 'mentions', 'checkIn',
+          'telegramFileId', 'telegramFileUniqueId', 'telegramMessageId', 'telegramMessageUrl',
+          'telegramFileSize', 'telegramBackupStatus', 'telegramMediaType',
           'isSample', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.authorId)
@@ -212,6 +217,13 @@ service cloud.firestore {
         && (!('brandPartnerName' in data) || (data.brandPartnerName is string && data.brandPartnerName.size() <= 80))
         && (!('commentAudience' in data) || data.commentAudience in ['public', 'friends', 'mentioned'])
         && (!('checkIn' in data) || (data.checkIn is string && data.checkIn.size() <= 120))
+        && (!('telegramFileId' in data) || (data.telegramFileId is string && data.telegramFileId.size() <= 256))
+        && (!('telegramFileUniqueId' in data) || (data.telegramFileUniqueId is string && data.telegramFileUniqueId.size() <= 128))
+        && (!('telegramMessageId' in data) || (data.telegramMessageId is int && data.telegramMessageId >= 0))
+        && (!('telegramMessageUrl' in data) || (data.telegramMessageUrl is string && data.telegramMessageUrl.size() <= 300))
+        && (!('telegramFileSize' in data) || (data.telegramFileSize is int && data.telegramFileSize >= 0 && data.telegramFileSize <= 60000000))
+        && (!('telegramBackupStatus' in data) || data.telegramBackupStatus in ['synced', 'backup_pending', 'failed', 'none'])
+        && (!('telegramMediaType' in data) || data.telegramMediaType in ['image', 'video', 'short', 'document', 'text'])
         && (
           data.text.size() >= 1 ||
           data.photoUrl.size() >= 1 ||
@@ -396,7 +408,10 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'authorId', 'authorName', 'authorPhoto', 'title',
           'videoUrl', 'sourceType', 'likeCount', 'commentCount', 'shareCount',
-          'viewCount', 'mentions', 'createdAt', 'updatedAt'
+          'viewCount', 'mentions',
+          'telegramFileId', 'telegramFileUniqueId', 'telegramMessageId', 'telegramMessageUrl',
+          'telegramFileSize', 'telegramBackupStatus',
+          'createdAt', 'updatedAt'
         ])
         && isValidId(data.authorId)
         && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80
@@ -409,6 +424,12 @@ service cloud.firestore {
         && data.shareCount is int && data.shareCount >= 0
         && (!('viewCount' in data) || (data.viewCount is int && data.viewCount >= 0))
         && (!('mentions' in data) || (data.mentions is list && data.mentions.size() <= 20 && (data.mentions.size() == 0 || isValidId(data.mentions[0]))))
+        && (!('telegramFileId' in data) || (data.telegramFileId is string && data.telegramFileId.size() <= 256))
+        && (!('telegramFileUniqueId' in data) || (data.telegramFileUniqueId is string && data.telegramFileUniqueId.size() <= 128))
+        && (!('telegramMessageId' in data) || (data.telegramMessageId is int && data.telegramMessageId >= 0))
+        && (!('telegramMessageUrl' in data) || (data.telegramMessageUrl is string && data.telegramMessageUrl.size() <= 300))
+        && (!('telegramFileSize' in data) || (data.telegramFileSize is int && data.telegramFileSize >= 0 && data.telegramFileSize <= 60000000))
+        && (!('telegramBackupStatus' in data) || data.telegramBackupStatus in ['synced', 'backup_pending', 'failed', 'none'])
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -1157,6 +1178,7 @@ service cloud.firestore {
             && (
               (isOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly([
                 'displayName', 'nameLower', 'bio', 'city', 'photoUrl', 'coverUrl',
+                'photoTelegramFileId', 'coverTelegramFileId',
                 'isProfileLocked', 'isPictureGuardOn', 'work', 'education', 'relationshipStatus', 'settings',
                 'isOnline', 'lastSeen', 'updatedAt'
               ])) ||
@@ -1298,7 +1320,10 @@ service cloud.firestore {
         && (
           (existing().authorId == request.auth.uid && isCallerNotBlocked()
             && incoming().diff(existing()).affectedKeys().hasOnly([
-              'text', 'photoUrl', 'visibility', 'isBranded', 'brandPartnerName', 'commentAudience', 'mentions', 'checkIn', 'updatedAt'
+              'text', 'photoUrl', 'visibility', 'isBranded', 'brandPartnerName', 'commentAudience', 'mentions', 'checkIn',
+              'telegramFileId', 'telegramFileUniqueId', 'telegramMessageId', 'telegramMessageUrl',
+              'telegramFileSize', 'telegramBackupStatus', 'telegramMediaType',
+              'updatedAt'
             ])) ||
           (isCallerNotBlocked()
             && incoming().diff(existing()).affectedKeys().hasOnly([
@@ -1707,7 +1732,11 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (
           (existing().authorId == request.auth.uid
-            && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'mentions', 'updatedAt'])) ||
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'mentions', 'videoUrl',
+              'telegramFileId', 'telegramFileUniqueId', 'telegramMessageId', 'telegramMessageUrl',
+              'telegramFileSize', 'telegramBackupStatus', 'updatedAt'
+            ])) ||
           (incoming().diff(existing()).affectedKeys().hasOnly(['likeCount', 'updatedAt'])
             && (incoming().likeCount - existing().likeCount == 1 || incoming().likeCount - existing().likeCount == -1)) ||
           (incoming().diff(existing()).affectedKeys().hasOnly(['commentCount', 'updatedAt'])

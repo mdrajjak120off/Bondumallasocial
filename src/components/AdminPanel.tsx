@@ -106,6 +106,7 @@ import { createDefaultCreatorSettings } from './CreatorDashboardView';
 import { FeatureManagerTab } from './admin/FeatureManagerTab';
 import { AdsControlTab } from './admin/AdsControlTab';
 import { YandexAdsManagementTab } from './admin/YandexAdsManagementTab';
+import { TelegramStorageTab } from './admin/TelegramStorageTab';
 import {
   AccountsCenterAdminTab,
   CopyrightStrikesAdminTab,
@@ -215,6 +216,8 @@ interface AdminPanelProps {
   onSaveMonetizationConfig: (config: Omit<MonetizationConfig, 'updatedAtMs'>) => Promise<void>;
   onSaveAdRevenueConfig?: (config: Omit<AdRevenueConfig, 'updatedAtMs'>) => Promise<void>;
   onSaveAdsControlConfig?: (config: Omit<AdsControlConfig, 'updatedAtMs'>) => Promise<void>;
+  onRebackupPost?: (post: Post) => Promise<void>;
+  onRebackupShort?: (short: ShortVideo) => Promise<void>;
   onReviewMonetizationApp: (
     app: MonetizationApplication,
     status: 'approved' | 'rejected',
@@ -296,6 +299,7 @@ type AdminTab =
   | 'ads'
   | 'ads-control'
   | 'yandex-ads'
+  | 'telegram-storage'
   | 'ad-pricing'
   | 'payment-settings'
   | 'broadcast'
@@ -359,6 +363,8 @@ export function AdminPanel({
   onSaveMonetizationConfig,
   onSaveAdRevenueConfig,
   onSaveAdsControlConfig,
+  onRebackupPost,
+  onRebackupShort,
   onReviewMonetizationApp,
   onReviewWithdrawal,
   onReviewVerification,
@@ -1080,6 +1086,12 @@ export function AdminPanel({
           tab: 'yandex-ads',
           label: 'Ads Management',
           icon: Sliders,
+        },
+        {
+          key: 'telegram-storage',
+          tab: 'telegram-storage',
+          label: 'Telegram Storage',
+          icon: HardDrive,
         },
         {
           key: 'ad-pricing',
@@ -2412,6 +2424,23 @@ export function AdminPanel({
 
           {tab === 'yandex-ads' && (
             <YandexAdsManagementTab
+              onStatusMessage={(m) => {
+                setErrorMsg('');
+                setStatusMsg(m);
+              }}
+              onErrorMessage={(m) => {
+                setStatusMsg('');
+                setErrorMsg(m);
+              }}
+            />
+          )}
+
+          {tab === 'telegram-storage' && onRebackupPost && onRebackupShort && (
+            <TelegramStorageTab
+              posts={posts}
+              shorts={shorts}
+              onRebackupPost={onRebackupPost}
+              onRebackupShort={onRebackupShort}
               onStatusMessage={(m) => {
                 setErrorMsg('');
                 setStatusMsg(m);

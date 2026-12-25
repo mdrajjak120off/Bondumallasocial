@@ -122,6 +122,14 @@
         "settings": {
           "type": "object"
         },
+        "photoTelegramFileId": {
+          "type": "string",
+          "maxLength": 256
+        },
+        "coverTelegramFileId": {
+          "type": "string",
+          "maxLength": 256
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -286,6 +294,13 @@
         "viewCount": { "type": "integer" },
         "mentions": { "type": "array" },
         "checkIn": { "type": "string", "maxLength": 120 },
+        "telegramFileId": { "type": "string", "maxLength": 256 },
+        "telegramFileUniqueId": { "type": "string", "maxLength": 128 },
+        "telegramMessageId": { "type": "integer" },
+        "telegramMessageUrl": { "type": "string", "maxLength": 300 },
+        "telegramFileSize": { "type": "integer" },
+        "telegramBackupStatus": { "type": "string", "enum": ["synced", "backup_pending", "failed", "none"] },
+        "telegramMediaType": { "type": "string", "enum": ["image", "video", "short", "document", "text"] },
         "isSample": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -672,6 +687,12 @@
         "shareCount": { "type": "integer" },
         "viewCount": { "type": "integer" },
         "mentions": { "type": "array" },
+        "telegramFileId": { "type": "string", "maxLength": 256 },
+        "telegramFileUniqueId": { "type": "string", "maxLength": 128 },
+        "telegramMessageId": { "type": "integer" },
+        "telegramMessageUrl": { "type": "string", "maxLength": 300 },
+        "telegramFileSize": { "type": "integer" },
+        "telegramBackupStatus": { "type": "string", "enum": ["synced", "backup_pending", "failed", "none"] },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },

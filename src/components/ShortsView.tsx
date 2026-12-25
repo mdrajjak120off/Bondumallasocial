@@ -22,15 +22,20 @@ import { storage } from '../lib/firebase';
 import {
   detectLinkInfo,
   extractYouTubeId,
-  makeSafeId,
   parseMentionSegments,
   toSafeHttpUrl,
 } from '../lib/bangla';
+import {
+  extractVideoMetadata,
+  TELEGRAM_MAX_FILE_BYTES,
+  TelegramBackupStatus,
+  uploadMediaToTelegram,
+} from '../lib/telegramMedia';
 import { useLanguage } from '../lib/i18n';
 import { AdCampaign, LIMITS, ShortComment, ShortVideo, UserProfile } from '../types/social';
 import { UserAvatar, VerifiedBadge } from './Avatar';
 
-const MAX_VIDEO_BYTES = 25 * 1024 * 1024; // 25 MB
+const MAX_VIDEO_BYTES = TELEGRAM_MAX_FILE_BYTES; // 50 MB
 
 interface ShortsViewProps {
   shorts: ShortVideo[];
@@ -45,6 +50,12 @@ interface ShortsViewProps {
     videoUrl: string;
     sourceType: 'upload' | 'youtube' | 'direct';
     mentions?: string[];
+    telegramFileId?: string;
+    telegramFileUniqueId?: string;
+    telegramMessageId?: number;
+    telegramMessageUrl?: string;
+    telegramFileSize?: number;
+    telegramBackupStatus?: TelegramBackupStatus;
   }) => Promise<void>;
   onToggleLike: (short: ShortVideo) => Promise<void>;
   onLoadComments: (shortId: string) => Promise<void>;
@@ -763,8 +774,8 @@ export function ShortsView({
     if (file.size > MAX_VIDEO_BYTES) {
       setUploadError(
         isBn
-          ? 'ভিডিও ফাইলের আকার সর্বোচ্চ ২৫ মেগাবাইটের মধ্যে হতে হবে।'
-          : 'Video file size must be within 25 MB.',
+          ? 'ভিডিও ফাইলের আকার সর্বোচ্চ ৫০ মেগাবাইটের মধ্যে হতে হবে।'
+          : 'Video file size must be within 50 MB.',
       );
       return;
     }
@@ -791,53 +802,42 @@ export function ShortsView({
         return;
       }
       setSubmitting(true);
-      setUploadProgress(0);
+      setUploadProgress(5);
       try {
-        const safeFileName = selectedFile.name.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 60);
-        const fileRefStorage = storageRef(
-          storage,
-          `shorts/${currentUser.uid}/${makeSafeId('vid')}_${safeFileName}`,
-        );
-        const task = uploadBytesResumable(fileRefStorage, selectedFile, {
-          contentType: selectedFile.type || 'video/mp4',
-        });
-
-        const downloadUrl = await new Promise<string>((resolve, reject) => {
-          task.on(
-            'state_changed',
-            (snap) => {
-              const pct = snap.totalBytes
-                ? Math.round((snap.bytesTransferred / snap.totalBytes) * 100)
-                : 0;
-              setUploadProgress(pct);
-            },
-            (err) => reject(err),
-            async () => {
-              try {
-                const url = await getDownloadURL(task.snapshot.ref);
-                resolve(url);
-              } catch (err) {
-                reject(err);
-              }
-            },
-          );
+        const { duration, thumbnailFile } = await extractVideoMetadata(selectedFile);
+        const tgRes = await uploadMediaToTelegram({
+          file: selectedFile,
+          mediaType: 'short',
+          username: currentUser.displayName,
+          postId: 'pending',
+          duration,
+          thumbnailFile,
+          onProgress: (pct) => setUploadProgress(pct),
         });
 
         await onCreateShort({
           title: cleanTitle,
-          videoUrl: downloadUrl.slice(0, LIMITS.SHORT_VIDEO_URL_MAX),
+          videoUrl: tgRes.proxyUrl.slice(0, LIMITS.SHORT_VIDEO_URL_MAX),
           sourceType: 'upload',
+          telegramFileId: tgRes.fileId,
+          telegramFileUniqueId: tgRes.fileUniqueId,
+          telegramMessageId: tgRes.messageId,
+          telegramMessageUrl: tgRes.messageUrl,
+          telegramFileSize: tgRes.fileSize,
+          telegramBackupStatus: 'synced',
         });
 
         setTitle('');
         setSelectedFile(null);
         setUploadProgress(0);
         setUploadOpen(false);
-      } catch {
+      } catch (err: unknown) {
         setUploadError(
-          isBn
-            ? 'Firebase Storage-এ ভিডিও আপলোড করা যায়নি। অনুগ্রহ করে Storage চালু আছে কিনা দেখুন অথবা সরাসরি ভিডিও/YouTube লিঙ্ক ব্যবহার করুন।'
-            : 'Could not upload video to Firebase Storage. Please check Storage setup or use a direct video/YouTube link.',
+          err instanceof Error
+            ? err.message
+            : isBn
+              ? 'Telegram-এ ভিডিও আপলোড করা যায়নি। অনুগ্রহ করে সার্ভার কনফিগারেশন যাচাই করুন অথবা সরাসরি ভিডিও/YouTube লিঙ্ক ব্যবহার করুন।'
+              : 'Could not upload video to Telegram. Please verify server configuration or use a direct video/YouTube link.',
         );
       } finally {
         setSubmitting(false);

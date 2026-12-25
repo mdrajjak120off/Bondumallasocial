@@ -189,6 +189,15 @@ import {
 } from './components/NetworkAdSlot';
 import { addYandexCoins, loadYandexCoins, useYandexAds } from './config/yandexAdsConfig';
 import {
+  backupTextPostToTelegram,
+  dataUrlToFile,
+  enqueueTelegramRetry,
+  loadTelegramRetryQueue,
+  removeTelegramRetry,
+  TelegramBackupStatus,
+  uploadMediaToTelegram,
+} from './lib/telegramMedia';
+import {
   YandexAppOpenAd,
   YandexBannerAd,
   YandexFeedAd,
@@ -280,6 +289,8 @@ function mapUserDoc(uid: string, data: Record<string, unknown>): UserProfile {
     education: String(data.education || ''),
     relationshipStatus: String(data.relationshipStatus || ''),
     settings: (data.settings as UserSettings) || undefined,
+    photoTelegramFileId: String(data.photoTelegramFileId || ''),
+    coverTelegramFileId: String(data.coverTelegramFileId || ''),
     createdAtMs: tsToMs(data.createdAt),
     updatedAtMs: tsToMs(data.updatedAt),
   };
@@ -318,6 +329,24 @@ function mapPostDoc(id: string, data: Record<string, unknown>): Post {
         ? data.commentAudience
         : 'public',
     checkIn: String(data.checkIn || ''),
+    telegramFileId: String(data.telegramFileId || ''),
+    telegramFileUniqueId: String(data.telegramFileUniqueId || ''),
+    telegramMessageId: Number(data.telegramMessageId || 0),
+    telegramMessageUrl: String(data.telegramMessageUrl || ''),
+    telegramFileSize: Number(data.telegramFileSize || 0),
+    telegramBackupStatus: (data.telegramBackupStatus === 'synced' ||
+    data.telegramBackupStatus === 'backup_pending' ||
+    data.telegramBackupStatus === 'failed' ||
+    data.telegramBackupStatus === 'none'
+      ? data.telegramBackupStatus
+      : undefined) as Post['telegramBackupStatus'],
+    telegramMediaType: (data.telegramMediaType === 'image' ||
+    data.telegramMediaType === 'video' ||
+    data.telegramMediaType === 'short' ||
+    data.telegramMediaType === 'document' ||
+    data.telegramMediaType === 'text'
+      ? data.telegramMediaType
+      : undefined) as Post['telegramMediaType'],
     isSample: Boolean(data.isSample),
     createdAtMs: tsToMs(data.createdAt),
     updatedAtMs: tsToMs(data.updatedAt),
@@ -1652,6 +1681,17 @@ function BondhumelaApp() {
               shareCount: Number(data.shareCount || 0),
               viewCount: Number(data.viewCount || 0),
               mentions: Array.isArray(data.mentions) ? (data.mentions as string[]) : [],
+              telegramFileId: String(data.telegramFileId || ''),
+              telegramFileUniqueId: String(data.telegramFileUniqueId || ''),
+              telegramMessageId: Number(data.telegramMessageId || 0),
+              telegramMessageUrl: String(data.telegramMessageUrl || ''),
+              telegramFileSize: Number(data.telegramFileSize || 0),
+              telegramBackupStatus: (data.telegramBackupStatus === 'synced' ||
+              data.telegramBackupStatus === 'backup_pending' ||
+              data.telegramBackupStatus === 'failed' ||
+              data.telegramBackupStatus === 'none'
+                ? data.telegramBackupStatus
+                : undefined) as ShortVideo['telegramBackupStatus'],
               createdAtMs: tsToMs(data.createdAt),
               updatedAtMs: tsToMs(data.updatedAt),
             };
@@ -3059,8 +3099,89 @@ function BondhumelaApp() {
           docBody.communityType = community.type;
         }
       }
+      if (payload.telegramFileId) docBody.telegramFileId = payload.telegramFileId.slice(0, 256);
+      if (payload.telegramFileUniqueId) {
+        docBody.telegramFileUniqueId = payload.telegramFileUniqueId.slice(0, 128);
+      }
+      if (payload.telegramMessageId && payload.telegramMessageId > 0) {
+        docBody.telegramMessageId = Math.round(payload.telegramMessageId);
+      }
+      if (payload.telegramMessageUrl) {
+        docBody.telegramMessageUrl = payload.telegramMessageUrl.slice(0, 300);
+      }
+      if (payload.telegramFileSize && payload.telegramFileSize > 0) {
+        docBody.telegramFileSize = Math.round(payload.telegramFileSize);
+      }
+      const initialBackupStatus: TelegramBackupStatus =
+        payload.telegramBackupStatus ||
+        (payload.telegramFileId ? 'synced' : payload.text.trim() ? 'backup_pending' : 'none');
+      docBody.telegramBackupStatus = initialBackupStatus;
+      if (payload.telegramMediaType) {
+        docBody.telegramMediaType = payload.telegramMediaType;
+      }
 
       await setDoc(doc(db, 'posts', postId), docBody);
+
+      // Background backup to Telegram for text posts or pending fallback images (never loses user post).
+      if (initialBackupStatus === 'backup_pending') {
+        void (async () => {
+          try {
+            if (payload.photoUrl && payload.photoUrl.startsWith('data:image/')) {
+              const file = await dataUrlToFile(payload.photoUrl, `${postId}.jpg`);
+              const tgRes = await uploadMediaToTelegram({
+                file,
+                mediaType: 'image',
+                username: currentUser.displayName,
+                postId,
+              });
+              await updateDoc(doc(db, 'posts', postId), {
+                photoUrl: tgRes.proxyUrl,
+                telegramFileId: tgRes.fileId,
+                telegramFileUniqueId: tgRes.fileUniqueId,
+                telegramMessageId: tgRes.messageId,
+                telegramMessageUrl: tgRes.messageUrl,
+                telegramFileSize: tgRes.fileSize,
+                telegramBackupStatus: 'synced',
+                telegramMediaType: 'image',
+                updatedAt: serverTimestamp(),
+              });
+              removeTelegramRetry(postId);
+            } else if (payload.text.trim()) {
+              const tgRes = await backupTextPostToTelegram({
+                text: payload.text,
+                username: currentUser.displayName,
+                postId,
+              });
+              await updateDoc(doc(db, 'posts', postId), {
+                telegramMessageId: tgRes.messageId,
+                telegramMessageUrl: tgRes.messageUrl,
+                telegramBackupStatus: 'synced',
+                telegramMediaType: 'text',
+                updatedAt: serverTimestamp(),
+              });
+              removeTelegramRetry(postId);
+            }
+          } catch {
+            if (payload.photoUrl && payload.photoUrl.startsWith('data:image/')) {
+              enqueueTelegramRetry({
+                id: postId,
+                kind: 'post_image',
+                postId,
+                username: currentUser.displayName,
+                imageDataUrl: payload.photoUrl,
+              });
+            } else if (payload.text.trim()) {
+              enqueueTelegramRetry({
+                id: postId,
+                kind: 'post_text',
+                postId,
+                username: currentUser.displayName,
+                text: payload.text,
+              });
+            }
+          }
+        })();
+      }
       if (visibility === 'public' && cleanMentions.length > 0) {
         await Promise.all(
           cleanMentions.map((uid) =>
@@ -3646,6 +3767,12 @@ function BondhumelaApp() {
     videoUrl: string;
     sourceType: 'upload' | 'youtube' | 'direct';
     mentions?: string[];
+    telegramFileId?: string;
+    telegramFileUniqueId?: string;
+    telegramMessageId?: number;
+    telegramMessageUrl?: string;
+    telegramFileSize?: number;
+    telegramBackupStatus?: TelegramBackupStatus;
   }) => {
     if (!currentUser || currentUser.isBlocked) return;
     const shortId = makeSafeId('short');
@@ -3653,7 +3780,7 @@ function BondhumelaApp() {
       new Set((payload.mentions || []).filter((id) => typeof id === 'string' && id.trim().length > 0)),
     ).slice(0, 20);
     try {
-      await setDoc(doc(db, 'shorts', shortId), {
+      const shortBody: Record<string, unknown> = {
         authorId: currentUser.uid,
         authorName: currentUser.displayName,
         authorPhoto: currentUser.photoUrl,
@@ -3665,9 +3792,26 @@ function BondhumelaApp() {
         shareCount: 0,
         viewCount: 0,
         mentions: cleanMentions,
+        telegramBackupStatus:
+          payload.telegramBackupStatus || (payload.telegramFileId ? 'synced' : 'backup_pending'),
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
-      });
+      };
+      if (payload.telegramFileId) shortBody.telegramFileId = payload.telegramFileId.slice(0, 256);
+      if (payload.telegramFileUniqueId) {
+        shortBody.telegramFileUniqueId = payload.telegramFileUniqueId.slice(0, 128);
+      }
+      if (payload.telegramMessageId && payload.telegramMessageId > 0) {
+        shortBody.telegramMessageId = Math.round(payload.telegramMessageId);
+      }
+      if (payload.telegramMessageUrl) {
+        shortBody.telegramMessageUrl = payload.telegramMessageUrl.slice(0, 300);
+      }
+      if (payload.telegramFileSize && payload.telegramFileSize > 0) {
+        shortBody.telegramFileSize = Math.round(payload.telegramFileSize);
+      }
+
+      await setDoc(doc(db, 'shorts', shortId), shortBody);
       if (cleanMentions.length > 0) {
         await Promise.all(
           cleanMentions.map((uid) =>
@@ -4511,6 +4655,8 @@ function BondhumelaApp() {
     relationshipStatus?: string;
     photoUrl: string;
     coverUrl: string;
+    photoTelegramFileId?: string;
+    coverTelegramFileId?: string;
   }) => {
     if (!currentUser) return;
     try {
@@ -4533,11 +4679,139 @@ function BondhumelaApp() {
       if (updates.relationshipStatus !== undefined) {
         patch.relationshipStatus = updates.relationshipStatus.slice(0, LIMITS.RELATIONSHIP_MAX);
       }
+      if (updates.photoTelegramFileId) {
+        patch.photoTelegramFileId = updates.photoTelegramFileId.slice(0, 256);
+      }
+      if (updates.coverTelegramFileId) {
+        patch.coverTelegramFileId = updates.coverTelegramFileId.slice(0, 256);
+      }
       await updateDoc(doc(db, 'users', currentUser.uid), patch);
       showToast(isBn ? 'আপনার প্রোফাইল আপডেট হয়েছে।' : 'Your profile has been updated.');
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, `users/${currentUser.uid}`);
     }
+  };
+
+  // Automatic background retry for any backup_pending Telegram posts saved locally.
+  useEffect(() => {
+    if (!currentUser) return;
+    let running = false;
+
+    const flushPending = async () => {
+      if (running || !navigator.onLine) return;
+      const queue = loadTelegramRetryQueue();
+      if (queue.length === 0) return;
+      running = true;
+      try {
+        for (const item of queue) {
+          try {
+            if (item.kind === 'post_image' && item.imageDataUrl) {
+              const file = await dataUrlToFile(item.imageDataUrl, `${item.postId}.jpg`);
+              const tgRes = await uploadMediaToTelegram({
+                file,
+                mediaType: 'image',
+                username: item.username || currentUser.displayName,
+                postId: item.postId,
+              });
+              await updateDoc(doc(db, 'posts', item.postId), {
+                photoUrl: tgRes.proxyUrl,
+                telegramFileId: tgRes.fileId,
+                telegramFileUniqueId: tgRes.fileUniqueId,
+                telegramMessageId: tgRes.messageId,
+                telegramMessageUrl: tgRes.messageUrl,
+                telegramFileSize: tgRes.fileSize,
+                telegramBackupStatus: 'synced',
+                telegramMediaType: 'image',
+                updatedAt: serverTimestamp(),
+              });
+              removeTelegramRetry(item.postId);
+            } else if (item.kind === 'post_text' && item.text) {
+              const tgRes = await backupTextPostToTelegram({
+                text: item.text,
+                username: item.username || currentUser.displayName,
+                postId: item.postId,
+              });
+              await updateDoc(doc(db, 'posts', item.postId), {
+                telegramMessageId: tgRes.messageId,
+                telegramMessageUrl: tgRes.messageUrl,
+                telegramBackupStatus: 'synced',
+                telegramMediaType: 'text',
+                updatedAt: serverTimestamp(),
+              });
+              removeTelegramRetry(item.postId);
+            }
+          } catch {
+            // Leave in queue to retry when online/configured.
+          }
+        }
+      } finally {
+        running = false;
+      }
+    };
+
+    void flushPending();
+    window.addEventListener('online', flushPending);
+    return () => window.removeEventListener('online', flushPending);
+  }, [currentUser]);
+
+  // Admin Panel manual re-backup handlers
+  const handleAdminRebackupPost = async (post: Post) => {
+    if (!isAdmin) return;
+    if (post.photoUrl && post.photoUrl.startsWith('data:image/')) {
+      const file = await dataUrlToFile(post.photoUrl, `${post.id}.jpg`);
+      const tgRes = await uploadMediaToTelegram({
+        file,
+        mediaType: 'image',
+        username: post.authorName || 'Member',
+        postId: post.id,
+      });
+      await updateDoc(doc(db, 'posts', post.id), {
+        photoUrl: tgRes.proxyUrl,
+        telegramFileId: tgRes.fileId,
+        telegramFileUniqueId: tgRes.fileUniqueId,
+        telegramMessageId: tgRes.messageId,
+        telegramMessageUrl: tgRes.messageUrl,
+        telegramFileSize: tgRes.fileSize,
+        telegramBackupStatus: 'synced',
+        telegramMediaType: 'image',
+        updatedAt: serverTimestamp(),
+      });
+      removeTelegramRetry(post.id);
+      return;
+    }
+
+    const bodyText =
+      post.text.trim() ||
+      (post.photoUrl ? `Media post backup: ${post.photoUrl}` : post.linkUrl || `Post ${post.id}`);
+    const tgRes = await backupTextPostToTelegram({
+      text: bodyText,
+      username: post.authorName || 'Member',
+      postId: post.id,
+    });
+    await updateDoc(doc(db, 'posts', post.id), {
+      telegramMessageId: tgRes.messageId,
+      telegramMessageUrl: tgRes.messageUrl,
+      telegramBackupStatus: 'synced',
+      telegramMediaType: post.photoUrl ? 'image' : 'text',
+      updatedAt: serverTimestamp(),
+    });
+    removeTelegramRetry(post.id);
+  };
+
+  const handleAdminRebackupShort = async (short: ShortVideo) => {
+    if (!isAdmin) return;
+    const summaryText = `Short video backup\nTitle: ${short.title || 'Untitled'}\nSource: ${short.sourceType}\nURL: ${short.videoUrl}`;
+    const tgRes = await backupTextPostToTelegram({
+      text: summaryText,
+      username: short.authorName || 'Member',
+      postId: short.id,
+    });
+    await updateDoc(doc(db, 'shorts', short.id), {
+      telegramMessageId: tgRes.messageId,
+      telegramMessageUrl: tgRes.messageUrl,
+      telegramBackupStatus: 'synced',
+      updatedAt: serverTimestamp(),
+    });
   };
 
   const handleBlockUser = async (targetUid: string, targetName: string) => {
@@ -8032,6 +8306,8 @@ function BondhumelaApp() {
                     onSaveMonetizationConfig={handleSaveMonetizationConfig}
                     onSaveAdRevenueConfig={handleSaveAdRevenueConfig}
                     onSaveAdsControlConfig={handleSaveAdsControlConfig}
+                    onRebackupPost={handleAdminRebackupPost}
+                    onRebackupShort={handleAdminRebackupShort}
                     onReviewMonetizationApp={handleAdminReviewMonetizationApp}
                     onReviewWithdrawal={handleAdminReviewWithdrawal}
                     onReviewVerification={handleAdminReviewVerification}

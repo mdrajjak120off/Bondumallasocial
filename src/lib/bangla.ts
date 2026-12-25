@@ -226,6 +226,9 @@ export function mapAuthErrorBangla(code: string): string {
 export function toSafeHttpUrl(raw: string): string {
   const trimmed = raw.trim();
   if (!trimmed) return '';
+  if (/^\/api\/telegram\/file\/[A-Za-z0-9_-]{8,256}$/.test(trimmed)) {
+    return trimmed;
+  }
   const withProto = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
   try {
     const parsed = new URL(withProto);
