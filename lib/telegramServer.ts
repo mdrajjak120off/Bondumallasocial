@@ -443,3 +443,354 @@ export async function fetchTelegramFileStream(
 
   return { response, contentType, filePath };
 }
+
+/* -------------------------------------------------------------------------- */
+/* User Account Auto-Backup & Daily Full JSON Backup Helpers                  */
+/* -------------------------------------------------------------------------- */
+
+const SENSITIVE_KEY_PATTERN = /^(password|passwordhash|otp|otpcode|secret|token|idtoken|accesstoken|refreshtoken|credential|pin|cvv)$/i;
+
+/**
+ * Recursively strip any sensitive credential keys before sending data to Telegram.
+ */
+export function stripSensitiveKeys(value: unknown, depth = 0): unknown {
+  if (depth > 8 || value === null || value === undefined) return value;
+  if (Array.isArray(value)) {
+    return value.map((item) => stripSensitiveKeys(item, depth + 1));
+  }
+  if (typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [key, val] of Object.entries(value as Record<string, unknown>)) {
+      if (SENSITIVE_KEY_PATTERN.test(key)) continue;
+      out[key] = stripSensitiveKeys(val, depth + 1);
+    }
+    return out;
+  }
+  return value;
+}
+
+export interface UserBackupPayload {
+  eventType: 'signup' | 'profile_update';
+  uid: string;
+  name: string;
+  username?: string;
+  email?: string;
+  phone?: string;
+  bio?: string;
+  photoUrl?: string;
+  loginMethod?: string;
+  deviceInfo?: string;
+  timestamp?: string;
+}
+
+/**
+ * Automatically send a formatted New User or Profile Updated notification to Telegram.
+ * Sends profile photo via sendPhoto when available (falling back to sendMessage).
+ * NEVER accepts or forwards passwords, OTPs, or tokens.
+ */
+export async function backupUserToTelegram(payload: UserBackupPayload): Promise<TelegramBackupResult> {
+  const config = getTelegramConfig();
+  if (!config) {
+    throw new Error('Telegram server credentials (TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID) are not configured.');
+  }
+
+  const uid = sanitizeField(payload.uid, 128);
+  if (!uid) {
+    throw new Error('User ID (uid) is required.');
+  }
+
+  const name = sanitizeField(payload.name || 'Member', 80);
+  const username = sanitizeField(payload.username || name.toLowerCase().replace(/\s+/g, ''), 80);
+  const email = sanitizeField(payload.email || '', 160);
+  const phone = sanitizeField(payload.phone || '', 40);
+  const bio = sanitizeField(payload.bio || '', 300);
+  const loginMethod = sanitizeField(payload.loginMethod || 'unknown', 40);
+  const deviceInfo = sanitizeField(payload.deviceInfo || 'unknown', 200);
+  const dateStr = payload.timestamp || new Date().toISOString();
+
+  const header = payload.eventType === 'profile_update' ? '🔄 Profile Updated' : '🆕 New User';
+  const lines: string[] = [
+    header,
+    `Name: ${name}`,
+    `Username: ${username || 'N/A'}`,
+  ];
+  if (email) lines.push(`Email: ${email}`);
+  if (phone) lines.push(`Phone: ${phone}`);
+  lines.push(`User ID (uid): ${uid}`);
+  if (bio) lines.push(`Bio: ${bio}`);
+  lines.push(`Date & time: ${dateStr}`);
+  if (payload.eventType === 'signup') {
+    lines.push(`Login method: ${loginMethod}`);
+  }
+  lines.push(`Device/browser: ${deviceInfo}`);
+
+  const formattedText = lines.join('\n').slice(0, 1020);
+  const fullMessageText = lines.join('\n').slice(0, 4090);
+
+  // Try sendPhoto if a valid remote URL or data:image is supplied
+  const rawPhoto = String(payload.photoUrl || '').trim();
+  let photoBuffer: Buffer | null = null;
+  let remotePhotoUrl = '';
+
+  if (rawPhoto.startsWith('data:image/')) {
+    const match = rawPhoto.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
+    if (match) {
+      try {
+        photoBuffer = Buffer.from(match[2], 'base64');
+      } catch {
+        photoBuffer = null;
+      }
+    }
+  } else if (/^\/api\/telegram\/file\/([A-Za-z0-9_-]{8,256})$/.test(rawPhoto)) {
+    const existingFileId = rawPhoto.split('/').pop() || '';
+    if (isValidTelegramFileId(existingFileId)) {
+      try {
+        const sendRes = await fetch(`${getTelegramApiBase(config.botToken)}/sendPhoto`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            chat_id: config.chatId,
+            photo: existingFileId,
+            caption: formattedText,
+          }),
+        });
+        const sendData = (await sendRes.json().catch(() => ({}))) as {
+          ok?: boolean;
+          result?: { message_id?: number };
+        };
+        if (sendRes.ok && sendData.ok && sendData.result?.message_id) {
+          const messageId = Number(sendData.result.message_id);
+          return {
+            messageId,
+            messageUrl: buildTelegramMessageUrl(config.chatId, messageId),
+            chatId: config.chatId,
+            date: dateStr,
+          };
+        }
+      } catch {
+        // Fall through to sendMessage fallback
+      }
+    }
+  } else if (/^https?:\/\//i.test(rawPhoto) && rawPhoto.length <= 600) {
+    remotePhotoUrl = rawPhoto;
+  }
+
+  if (photoBuffer && photoBuffer.length > 0 && photoBuffer.length <= TELEGRAM_MAX_FILE_BYTES) {
+    try {
+      const formData = new FormData();
+      formData.append('chat_id', config.chatId);
+      formData.append('caption', formattedText);
+      formData.append(
+        'photo',
+        new Blob([new Uint8Array(photoBuffer)], { type: 'image/jpeg' }),
+        `profile_${uid}.jpg`,
+      );
+      const sendRes = await fetch(`${getTelegramApiBase(config.botToken)}/sendPhoto`, {
+        method: 'POST',
+        body: formData,
+      });
+      const sendData = (await sendRes.json().catch(() => ({}))) as {
+        ok?: boolean;
+        result?: { message_id?: number };
+      };
+      if (sendRes.ok && sendData.ok && sendData.result?.message_id) {
+        const messageId = Number(sendData.result.message_id);
+        return {
+          messageId,
+          messageUrl: buildTelegramMessageUrl(config.chatId, messageId),
+          chatId: config.chatId,
+          date: dateStr,
+        };
+      }
+    } catch {
+      // Fall through to sendMessage fallback
+    }
+  } else if (remotePhotoUrl) {
+    try {
+      const sendRes = await fetch(`${getTelegramApiBase(config.botToken)}/sendPhoto`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          chat_id: config.chatId,
+          photo: remotePhotoUrl,
+          caption: formattedText,
+        }),
+      });
+      const sendData = (await sendRes.json().catch(() => ({}))) as {
+        ok?: boolean;
+        result?: { message_id?: number };
+      };
+      if (sendRes.ok && sendData.ok && sendData.result?.message_id) {
+        const messageId = Number(sendData.result.message_id);
+        return {
+          messageId,
+          messageUrl: buildTelegramMessageUrl(config.chatId, messageId),
+          chatId: config.chatId,
+          date: dateStr,
+        };
+      }
+    } catch {
+      // Fall through to sendMessage fallback
+    }
+  }
+
+  // Fallback / text-only user backup message
+  const response = await fetch(`${getTelegramApiBase(config.botToken)}/sendMessage`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      chat_id: config.chatId,
+      text: fullMessageText,
+    }),
+  });
+
+  const data = (await response.json().catch(() => ({}))) as {
+    ok?: boolean;
+    description?: string;
+    result?: { message_id?: number };
+  };
+
+  if (!response.ok || !data.ok || !data.result?.message_id) {
+    throw new Error(data.description || `Telegram user backup failed (HTTP ${response.status}).`);
+  }
+
+  const messageId = Number(data.result.message_id);
+  return {
+    messageId,
+    messageUrl: buildTelegramMessageUrl(config.chatId, messageId),
+    chatId: config.chatId,
+    date: dateStr,
+  };
+}
+
+/**
+ * Constant-time check for CRON_SECRET header verification.
+ */
+export async function verifyCronSecret(provided: string | undefined): Promise<boolean> {
+  const expected = (process.env.CRON_SECRET || '').trim();
+  if (!expected || !provided) return false;
+  const clean = provided.replace(/^Bearer\s+/i, '').trim();
+  if (!clean) return false;
+  const { timingSafeEqual } = await import('crypto');
+  const a = Buffer.from(clean);
+  const b = Buffer.from(expected);
+  if (a.length !== b.length) return false;
+  return timingSafeEqual(a, b);
+}
+
+/**
+ * Verify a Firebase Auth ID token for the project admin via Firebase Auth REST lookup
+ * (requires no IAM / service account credentials).
+ */
+export async function verifyFirebaseAdminIdToken(authHeader: string | undefined): Promise<boolean> {
+  if (!authHeader) return false;
+  const idToken = authHeader.replace(/^Bearer\s+/i, '').trim();
+  if (!idToken || idToken.length < 40) return false;
+
+  try {
+    const { readFileSync } = await import('fs');
+    const pathMod = await import('path');
+    const cfgPath = pathMod.resolve(process.cwd(), 'firebase-applet-config.json');
+    const cfg = JSON.parse(readFileSync(cfgPath, 'utf8')) as { apiKey?: string };
+    const apiKey = (process.env.FIREBASE_WEB_API_KEY || cfg.apiKey || '').trim();
+    if (!apiKey) return false;
+
+    const res = await fetch(
+      `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(apiKey)}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ idToken }),
+      },
+    );
+    if (!res.ok) return false;
+    const data = (await res.json().catch(() => ({}))) as {
+      users?: Array<{ email?: string; emailVerified?: boolean }>;
+    };
+    const user = data.users?.[0];
+    if (!user?.email) return false;
+    const adminEmail = (process.env.ADMIN_EMAIL || 'rahimspvlogs@gmail.com').trim().toLowerCase();
+    return user.email.toLowerCase() === adminEmail && Boolean(user.emailVerified);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Send a full daily JSON backup file (backup-YYYY-MM-DD.json) via sendDocument.
+ */
+export async function sendDailyBackupDocument(params: {
+  snapshot: Record<string, unknown>;
+  dateKey?: string;
+  trigger?: string;
+}): Promise<TelegramBackupResult & { filename: string; fileSize: number }> {
+  const config = getTelegramConfig();
+  if (!config) {
+    throw new Error('Telegram server credentials (TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID) are not configured.');
+  }
+
+  const now = new Date();
+  const dateKey =
+    params.dateKey && /^\d{4}-\d{2}-\d{2}$/.test(params.dateKey)
+      ? params.dateKey
+      : now.toISOString().slice(0, 10);
+  const filename = `backup-${dateKey}.json`;
+
+  const sanitized = stripSensitiveKeys({
+    exportedAt: now.toISOString(),
+    date: dateKey,
+    trigger: params.trigger || 'automatic',
+    ...params.snapshot,
+  }) as Record<string, unknown>;
+
+  const jsonBuffer = Buffer.from(JSON.stringify(sanitized, null, 2), 'utf8');
+  if (jsonBuffer.length > TELEGRAM_MAX_FILE_BYTES) {
+    throw new Error('Daily backup JSON exceeds Telegram 50 MB document limit.');
+  }
+
+  const arrCount = (key: string) =>
+    Array.isArray(sanitized[key]) ? (sanitized[key] as unknown[]).length : 0;
+
+  const caption = [
+    `📦 Daily Full Backup (${dateKey})`,
+    `Users: ${arrCount('users')} | Posts: ${arrCount('posts')} | Shorts: ${arrCount('shorts')}`,
+    `Comments: ${arrCount('comments')} | Likes: ${arrCount('likes')} | Followers: ${arrCount('followers')}`,
+    `Size: ${(jsonBuffer.length / 1024).toFixed(1)} KB | Trigger: ${sanitizeField(params.trigger || 'auto', 40)}`,
+  ]
+    .join('\n')
+    .slice(0, 1000);
+
+  const formData = new FormData();
+  formData.append('chat_id', config.chatId);
+  formData.append('caption', caption);
+  formData.append(
+    'document',
+    new Blob([new Uint8Array(jsonBuffer)], { type: 'application/json' }),
+    filename,
+  );
+
+  const response = await fetch(`${getTelegramApiBase(config.botToken)}/sendDocument`, {
+    method: 'POST',
+    body: formData,
+  });
+
+  const data = (await response.json().catch(() => ({}))) as {
+    ok?: boolean;
+    description?: string;
+    result?: { message_id?: number };
+  };
+
+  if (!response.ok || !data.ok || !data.result?.message_id) {
+    throw new Error(data.description || `Telegram sendDocument failed (HTTP ${response.status}).`);
+  }
+
+  const messageId = Number(data.result.message_id);
+  return {
+    messageId,
+    messageUrl: buildTelegramMessageUrl(config.chatId, messageId),
+    chatId: config.chatId,
+    date: now.toISOString(),
+    filename,
+    fileSize: jsonBuffer.length,
+  };
+}

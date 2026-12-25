@@ -99,6 +99,8 @@ service cloud.firestore {
           'monetizationStatus', 'walletBalance', 'adWalletBalance', 'emailNote',
           'isProfileLocked', 'isPictureGuardOn', 'work', 'education', 'relationshipStatus', 'settings',
           'photoTelegramFileId', 'coverTelegramFileId',
+          'telegramMessageId', 'telegramMessageUrl', 'telegramBackupStatus',
+          'telegramBackupError', 'telegramLastBackupAtMs',
           'lastRewardEventId', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.uid)
@@ -136,6 +138,11 @@ service cloud.firestore {
         && (!('settings' in data) || (data.settings is map && data.settings.keys().size() <= 20))
         && (!('photoTelegramFileId' in data) || (data.photoTelegramFileId is string && data.photoTelegramFileId.size() <= 256))
         && (!('coverTelegramFileId' in data) || (data.coverTelegramFileId is string && data.coverTelegramFileId.size() <= 256))
+        && (!('telegramMessageId' in data) || (data.telegramMessageId is int && data.telegramMessageId >= 0))
+        && (!('telegramMessageUrl' in data) || (data.telegramMessageUrl is string && data.telegramMessageUrl.size() <= 300))
+        && (!('telegramBackupStatus' in data) || data.telegramBackupStatus in ['synced', 'backup_pending', 'failed', 'none'])
+        && (!('telegramBackupError' in data) || (data.telegramBackupError is string && data.telegramBackupError.size() <= 300))
+        && (!('telegramLastBackupAtMs' in data) || (data.telegramLastBackupAtMs is int && data.telegramLastBackupAtMs >= 0))
         && (!('lastRewardEventId' in data) || isValidId(data.lastRewardEventId))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -196,7 +203,8 @@ service cloud.firestore {
           'shareCount', 'sharedPost', 'communityId', 'communityName', 'communityType', 'linkUrl', 'linkType',
           'isBranded', 'brandPartnerName', 'commentAudience', 'viewCount', 'mentions', 'checkIn',
           'telegramFileId', 'telegramFileUniqueId', 'telegramMessageId', 'telegramMessageUrl',
-          'telegramFileSize', 'telegramBackupStatus', 'telegramMediaType',
+          'telegramFileSize', 'telegramBackupStatus', 'telegramBackupError', 'telegramLastBackupAtMs',
+          'telegramMediaType',
           'isSample', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.authorId)
@@ -223,6 +231,8 @@ service cloud.firestore {
         && (!('telegramMessageUrl' in data) || (data.telegramMessageUrl is string && data.telegramMessageUrl.size() <= 300))
         && (!('telegramFileSize' in data) || (data.telegramFileSize is int && data.telegramFileSize >= 0 && data.telegramFileSize <= 60000000))
         && (!('telegramBackupStatus' in data) || data.telegramBackupStatus in ['synced', 'backup_pending', 'failed', 'none'])
+        && (!('telegramBackupError' in data) || (data.telegramBackupError is string && data.telegramBackupError.size() <= 300))
+        && (!('telegramLastBackupAtMs' in data) || (data.telegramLastBackupAtMs is int && data.telegramLastBackupAtMs >= 0))
         && (!('telegramMediaType' in data) || data.telegramMediaType in ['image', 'video', 'short', 'document', 'text'])
         && (
           data.text.size() >= 1 ||
@@ -410,7 +420,7 @@ service cloud.firestore {
           'videoUrl', 'sourceType', 'likeCount', 'commentCount', 'shareCount',
           'viewCount', 'mentions',
           'telegramFileId', 'telegramFileUniqueId', 'telegramMessageId', 'telegramMessageUrl',
-          'telegramFileSize', 'telegramBackupStatus',
+          'telegramFileSize', 'telegramBackupStatus', 'telegramBackupError', 'telegramLastBackupAtMs',
           'createdAt', 'updatedAt'
         ])
         && isValidId(data.authorId)
@@ -430,6 +440,8 @@ service cloud.firestore {
         && (!('telegramMessageUrl' in data) || (data.telegramMessageUrl is string && data.telegramMessageUrl.size() <= 300))
         && (!('telegramFileSize' in data) || (data.telegramFileSize is int && data.telegramFileSize >= 0 && data.telegramFileSize <= 60000000))
         && (!('telegramBackupStatus' in data) || data.telegramBackupStatus in ['synced', 'backup_pending', 'failed', 'none'])
+        && (!('telegramBackupError' in data) || (data.telegramBackupError is string && data.telegramBackupError.size() <= 300))
+        && (!('telegramLastBackupAtMs' in data) || (data.telegramLastBackupAtMs is int && data.telegramLastBackupAtMs >= 0))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -1147,7 +1159,10 @@ service cloud.firestore {
             'isVerified', 'badgeType', 'verificationStatus', 'isModerator', 'isPopular',
             'copyrightStrikesCount',
             'monetizationStatus', 'walletBalance', 'adWalletBalance', 'emailNote',
-            'displayName', 'nameLower', 'bio', 'city', 'photoUrl', 'coverUrl', 'updatedAt'
+            'displayName', 'nameLower', 'bio', 'city', 'photoUrl', 'coverUrl',
+            'telegramMessageId', 'telegramMessageUrl', 'telegramBackupStatus',
+            'telegramBackupError', 'telegramLastBackupAtMs',
+            'updatedAt'
           ])
             && (!('isBlocked' in incoming()) || incoming().isBlocked is bool)
             && (!('isBanned' in incoming()) || incoming().isBanned is bool)
@@ -1170,6 +1185,11 @@ service cloud.firestore {
             && (!('city' in incoming()) || (incoming().city is string && incoming().city.size() <= 60))
             && (!('photoUrl' in incoming()) || (incoming().photoUrl is string && incoming().photoUrl.size() <= 220000))
             && (!('coverUrl' in incoming()) || (incoming().coverUrl is string && incoming().coverUrl.size() <= 220000))
+            && (!('telegramMessageId' in incoming()) || (incoming().telegramMessageId is int && incoming().telegramMessageId >= 0))
+            && (!('telegramMessageUrl' in incoming()) || (incoming().telegramMessageUrl is string && incoming().telegramMessageUrl.size() <= 300))
+            && (!('telegramBackupStatus' in incoming()) || incoming().telegramBackupStatus in ['synced', 'backup_pending', 'failed', 'none'])
+            && (!('telegramBackupError' in incoming()) || (incoming().telegramBackupError is string && incoming().telegramBackupError.size() <= 300))
+            && (!('telegramLastBackupAtMs' in incoming()) || (incoming().telegramLastBackupAtMs is int && incoming().telegramLastBackupAtMs >= 0))
           ) ||
           (isValidUserProfile(incoming())
             && incoming().uid == existing().uid
@@ -1179,6 +1199,8 @@ service cloud.firestore {
               (isOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly([
                 'displayName', 'nameLower', 'bio', 'city', 'photoUrl', 'coverUrl',
                 'photoTelegramFileId', 'coverTelegramFileId',
+                'telegramMessageId', 'telegramMessageUrl', 'telegramBackupStatus',
+                'telegramBackupError', 'telegramLastBackupAtMs',
                 'isProfileLocked', 'isPictureGuardOn', 'work', 'education', 'relationshipStatus', 'settings',
                 'isOnline', 'lastSeen', 'updatedAt'
               ])) ||
@@ -1322,7 +1344,8 @@ service cloud.firestore {
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'text', 'photoUrl', 'visibility', 'isBranded', 'brandPartnerName', 'commentAudience', 'mentions', 'checkIn',
               'telegramFileId', 'telegramFileUniqueId', 'telegramMessageId', 'telegramMessageUrl',
-              'telegramFileSize', 'telegramBackupStatus', 'telegramMediaType',
+              'telegramFileSize', 'telegramBackupStatus', 'telegramBackupError', 'telegramLastBackupAtMs',
+              'telegramMediaType',
               'updatedAt'
             ])) ||
           (isCallerNotBlocked()
@@ -1735,7 +1758,8 @@ service cloud.firestore {
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'title', 'mentions', 'videoUrl',
               'telegramFileId', 'telegramFileUniqueId', 'telegramMessageId', 'telegramMessageUrl',
-              'telegramFileSize', 'telegramBackupStatus', 'updatedAt'
+              'telegramFileSize', 'telegramBackupStatus', 'telegramBackupError', 'telegramLastBackupAtMs',
+              'updatedAt'
             ])) ||
           (incoming().diff(existing()).affectedKeys().hasOnly(['likeCount', 'updatedAt'])
             && (incoming().likeCount - existing().likeCount == 1 || incoming().likeCount - existing().likeCount == -1)) ||

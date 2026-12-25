@@ -1090,7 +1090,7 @@ export function AdminPanel({
         {
           key: 'telegram-storage',
           tab: 'telegram-storage',
-          label: 'Telegram Storage',
+          label: 'Telegram Backup',
           icon: HardDrive,
         },
         {
@@ -2435,12 +2435,11 @@ export function AdminPanel({
             />
           )}
 
-          {tab === 'telegram-storage' && onRebackupPost && onRebackupShort && (
+          {tab === 'telegram-storage' && (
             <TelegramStorageTab
+              users={users}
               posts={posts}
               shorts={shorts}
-              onRebackupPost={onRebackupPost}
-              onRebackupShort={onRebackupShort}
               onStatusMessage={(m) => {
                 setErrorMsg('');
                 setStatusMsg(m);

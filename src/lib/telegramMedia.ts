@@ -302,22 +302,200 @@ export async function testTelegramConnection(): Promise<TelegramTestResponse> {
 }
 
 /* -------------------------------------------------------------------------- */
-/* Background retry queue for failed/pending Telegram backups                 */
+/* User account auto-backup & daily full JSON backup helpers                  */
 /* -------------------------------------------------------------------------- */
+
+export interface TelegramUserBackupPayload {
+  eventType: 'signup' | 'profile_update';
+  uid: string;
+  name: string;
+  username?: string;
+  email?: string;
+  phone?: string;
+  bio?: string;
+  photoUrl?: string;
+  loginMethod?: 'email' | 'google' | string;
+  deviceInfo?: string;
+  timestamp?: string;
+}
+
+export interface TelegramDailyBackupResult {
+  ok: boolean;
+  messageId: number;
+  messageUrl: string;
+  filename: string;
+  fileSize: number;
+  date: string;
+  dateKey: string;
+  error?: string;
+}
+
+export interface LastDailyBackupInfo {
+  dateKey: string;
+  timestamp: number;
+  messageId: number;
+  messageUrl: string;
+  filename: string;
+  fileSize: number;
+  counts?: {
+    users: number;
+    posts: number;
+    shorts: number;
+    comments: number;
+    likes: number;
+    followers: number;
+  };
+}
+
+const LAST_DAILY_BACKUP_KEY = 'bm_tg_last_daily_backup_v1';
+
+/**
+ * Returns a safe, concise description of the browser/device (no PII or tokens).
+ */
+export function getClientDeviceInfo(): string {
+  if (typeof navigator === 'undefined') return 'Unknown device';
+  const nav = navigator as Navigator & { userAgentData?: { platform?: string } };
+  const platform = nav.userAgentData?.platform || navigator.platform || '';
+  const ua = navigator.userAgent || '';
+  const summary = [platform, ua].filter(Boolean).join(' | ');
+  return summary.slice(0, 180) || 'Browser';
+}
+
+/**
+ * Automatically send a New User or Profile Updated notification to /api/telegram/backup-user.
+ * Explicitly omits any sensitive credential fields before transmission.
+ */
+export async function backupUserToTelegram(
+  payload: TelegramUserBackupPayload,
+): Promise<TelegramBackupResponse> {
+  const safePayload: TelegramUserBackupPayload = {
+    eventType: payload.eventType === 'profile_update' ? 'profile_update' : 'signup',
+    uid: String(payload.uid || '').slice(0, 128),
+    name: String(payload.name || 'Member').slice(0, 80),
+    username: payload.username ? String(payload.username).slice(0, 80) : undefined,
+    email: payload.email ? String(payload.email).slice(0, 160) : undefined,
+    phone: payload.phone ? String(payload.phone).slice(0, 40) : undefined,
+    bio: payload.bio ? String(payload.bio).slice(0, 300) : undefined,
+    photoUrl:
+      payload.photoUrl && payload.photoUrl.length <= 220000
+        ? String(payload.photoUrl)
+        : undefined,
+    loginMethod: payload.loginMethod ? String(payload.loginMethod).slice(0, 40) : undefined,
+    deviceInfo: (payload.deviceInfo || getClientDeviceInfo()).slice(0, 180),
+    timestamp: payload.timestamp || new Date().toISOString(),
+  };
+
+  const res = await fetch('/api/telegram/backup-user', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(safePayload),
+  });
+  const data = (await res.json().catch(() => ({}))) as TelegramBackupResponse;
+  if (!res.ok || !data.ok) {
+    throw new Error(data.error || `Telegram user backup failed (HTTP ${res.status}).`);
+  }
+  return data;
+}
+
+/**
+ * Upload a full daily Firestore JSON snapshot to /api/telegram/daily-backup using admin ID token.
+ */
+export async function sendDailyBackupSnapshot(params: {
+  snapshot: Record<string, unknown>;
+  idToken: string;
+  dateKey?: string;
+}): Promise<TelegramDailyBackupResult> {
+  const dateKey =
+    params.dateKey && /^\d{4}-\d{2}-\d{2}$/.test(params.dateKey)
+      ? params.dateKey
+      : new Date().toISOString().slice(0, 10);
+
+  const res = await fetch('/api/telegram/daily-backup', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${params.idToken}`,
+    },
+    body: JSON.stringify({
+      snapshot: params.snapshot,
+      dateKey,
+    }),
+  });
+  const data = (await res.json().catch(() => ({}))) as Partial<TelegramDailyBackupResult>;
+  if (!res.ok || !data.ok) {
+    throw new Error(data.error || `Daily backup failed (HTTP ${res.status}).`);
+  }
+  return {
+    ok: true,
+    messageId: Number(data.messageId || 0),
+    messageUrl: String(data.messageUrl || ''),
+    filename: String(data.filename || `backup-${dateKey}.json`),
+    fileSize: Number(data.fileSize || 0),
+    date: String(data.date || new Date().toISOString()),
+    dateKey,
+  };
+}
+
+export function loadLastDailyBackup(): LastDailyBackupInfo | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(LAST_DAILY_BACKUP_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<LastDailyBackupInfo>;
+    if (!parsed || typeof parsed.dateKey !== 'string') return null;
+    return {
+      dateKey: parsed.dateKey,
+      timestamp: Number(parsed.timestamp || 0),
+      messageId: Number(parsed.messageId || 0),
+      messageUrl: String(parsed.messageUrl || ''),
+      filename: String(parsed.filename || `backup-${parsed.dateKey}.json`),
+      fileSize: Number(parsed.fileSize || 0),
+      counts: parsed.counts,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function saveLastDailyBackup(info: LastDailyBackupInfo): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(LAST_DAILY_BACKUP_KEY, JSON.stringify(info));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+/* -------------------------------------------------------------------------- */
+/* Background retry queue with exponential backoff for Telegram backups       */
+/* -------------------------------------------------------------------------- */
+
+export type TelegramRetryKind = 'post_text' | 'post_image' | 'user_signup' | 'user_update';
 
 export interface TelegramRetryItem {
   id: string;
-  kind: 'post_text' | 'post_image';
-  postId: string;
+  kind: TelegramRetryKind;
+  postId?: string;
+  uid?: string;
   username: string;
   text?: string;
   imageDataUrl?: string;
+  userPayload?: TelegramUserBackupPayload;
+  lastError?: string;
   attempts: number;
+  nextRetryAtMs: number;
   createdAtMs: number;
 }
 
 const RETRY_QUEUE_KEY = 'bm_telegram_retry_queue_v1';
-const MAX_RETRY_ITEMS = 25;
+const MAX_RETRY_ITEMS = 40;
+const BASE_BACKOFF_MS = 5 * 1000; // 5 seconds initial backoff
+const MAX_BACKOFF_MS = 30 * 60 * 1000; // 30 minutes max backoff
+
+export function computeBackoffMs(attempts: number): number {
+  const safeAttempts = Math.max(0, Math.min(attempts, 12));
+  return Math.min(MAX_BACKOFF_MS, BASE_BACKOFF_MS * Math.pow(2, safeAttempts));
+}
 
 export function loadTelegramRetryQueue(): TelegramRetryItem[] {
   if (typeof window === 'undefined') return [];
@@ -325,10 +503,28 @@ export function loadTelegramRetryQueue(): TelegramRetryItem[] {
     const raw = window.localStorage.getItem(RETRY_QUEUE_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
+    if (!Array.isArray(parsed)) return [];
+    return parsed.map((entry: Partial<TelegramRetryItem>) => ({
+      id: String(entry.id || entry.postId || entry.uid || ''),
+      kind: (entry.kind || 'post_text') as TelegramRetryKind,
+      postId: entry.postId,
+      uid: entry.uid,
+      username: String(entry.username || 'Member'),
+      text: entry.text,
+      imageDataUrl: entry.imageDataUrl,
+      userPayload: entry.userPayload,
+      lastError: entry.lastError ? String(entry.lastError).slice(0, 300) : undefined,
+      attempts: Number(entry.attempts || 0),
+      nextRetryAtMs: Number(entry.nextRetryAtMs || 0),
+      createdAtMs: Number(entry.createdAtMs || Date.now()),
+    })).filter((entry) => Boolean(entry.id));
   } catch {
     return [];
   }
+}
+
+export function loadDueTelegramRetries(nowMs = Date.now()): TelegramRetryItem[] {
+  return loadTelegramRetryQueue().filter((entry) => (entry.nextRetryAtMs || 0) <= nowMs);
 }
 
 function saveTelegramRetryQueue(items: TelegramRetryItem[]): void {
@@ -340,17 +536,39 @@ function saveTelegramRetryQueue(items: TelegramRetryItem[]): void {
   }
 }
 
-export function enqueueTelegramRetry(item: Omit<TelegramRetryItem, 'attempts' | 'createdAtMs'>): void {
-  const queue = loadTelegramRetryQueue().filter((entry) => entry.postId !== item.postId);
+export function enqueueTelegramRetry(
+  item: Omit<TelegramRetryItem, 'attempts' | 'createdAtMs' | 'nextRetryAtMs'>,
+): void {
+  const queue = loadTelegramRetryQueue().filter((entry) => entry.id !== item.id);
+  const attempts = 1;
   queue.push({
     ...item,
-    attempts: 0,
+    lastError: item.lastError ? String(item.lastError).slice(0, 300) : undefined,
+    attempts,
+    nextRetryAtMs: Date.now() + computeBackoffMs(attempts),
     createdAtMs: Date.now(),
   });
   saveTelegramRetryQueue(queue);
 }
 
-export function removeTelegramRetry(postId: string): void {
-  const queue = loadTelegramRetryQueue().filter((entry) => entry.postId !== postId);
+export function updateTelegramRetryFailure(id: string, errorMessage: string): void {
+  const queue = loadTelegramRetryQueue();
+  const next = queue.map((entry) => {
+    if (entry.id !== id) return entry;
+    const attempts = (entry.attempts || 0) + 1;
+    return {
+      ...entry,
+      attempts,
+      lastError: String(errorMessage || 'Unknown backup error').slice(0, 300),
+      nextRetryAtMs: Date.now() + computeBackoffMs(attempts),
+    };
+  });
+  saveTelegramRetryQueue(next);
+}
+
+export function removeTelegramRetry(idOrPostId: string): void {
+  const queue = loadTelegramRetryQueue().filter(
+    (entry) => entry.id !== idOrPostId && entry.postId !== idOrPostId,
+  );
   saveTelegramRetryQueue(queue);
 }

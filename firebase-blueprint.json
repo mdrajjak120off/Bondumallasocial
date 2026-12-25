@@ -130,6 +130,24 @@
           "type": "string",
           "maxLength": 256
         },
+        "telegramMessageId": {
+          "type": "integer"
+        },
+        "telegramMessageUrl": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "telegramBackupStatus": {
+          "type": "string",
+          "enum": ["synced", "backup_pending", "failed", "none"]
+        },
+        "telegramBackupError": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "telegramLastBackupAtMs": {
+          "type": "integer"
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -300,6 +318,8 @@
         "telegramMessageUrl": { "type": "string", "maxLength": 300 },
         "telegramFileSize": { "type": "integer" },
         "telegramBackupStatus": { "type": "string", "enum": ["synced", "backup_pending", "failed", "none"] },
+        "telegramBackupError": { "type": "string", "maxLength": 300 },
+        "telegramLastBackupAtMs": { "type": "integer" },
         "telegramMediaType": { "type": "string", "enum": ["image", "video", "short", "document", "text"] },
         "isSample": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" },
@@ -693,6 +713,8 @@
         "telegramMessageUrl": { "type": "string", "maxLength": 300 },
         "telegramFileSize": { "type": "integer" },
         "telegramBackupStatus": { "type": "string", "enum": ["synced", "backup_pending", "failed", "none"] },
+        "telegramBackupError": { "type": "string", "maxLength": 300 },
+        "telegramLastBackupAtMs": { "type": "integer" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },

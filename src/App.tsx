@@ -190,11 +190,17 @@ import {
 import { addYandexCoins, loadYandexCoins, useYandexAds } from './config/yandexAdsConfig';
 import {
   backupTextPostToTelegram,
+  backupUserToTelegram,
   dataUrlToFile,
   enqueueTelegramRetry,
-  loadTelegramRetryQueue,
+  getClientDeviceInfo,
+  loadDueTelegramRetries,
+  loadLastDailyBackup,
   removeTelegramRetry,
+  saveLastDailyBackup,
+  sendDailyBackupSnapshot,
   TelegramBackupStatus,
+  updateTelegramRetryFailure,
   uploadMediaToTelegram,
 } from './lib/telegramMedia';
 import {
@@ -291,6 +297,16 @@ function mapUserDoc(uid: string, data: Record<string, unknown>): UserProfile {
     settings: (data.settings as UserSettings) || undefined,
     photoTelegramFileId: String(data.photoTelegramFileId || ''),
     coverTelegramFileId: String(data.coverTelegramFileId || ''),
+    telegramMessageId: Number(data.telegramMessageId || 0),
+    telegramMessageUrl: String(data.telegramMessageUrl || ''),
+    telegramBackupStatus: (data.telegramBackupStatus === 'synced' ||
+    data.telegramBackupStatus === 'backup_pending' ||
+    data.telegramBackupStatus === 'failed' ||
+    data.telegramBackupStatus === 'none'
+      ? data.telegramBackupStatus
+      : undefined) as UserProfile['telegramBackupStatus'],
+    telegramBackupError: String(data.telegramBackupError || ''),
+    telegramLastBackupAtMs: Number(data.telegramLastBackupAtMs || 0),
     createdAtMs: tsToMs(data.createdAt),
     updatedAtMs: tsToMs(data.updatedAt),
   };
@@ -340,6 +356,8 @@ function mapPostDoc(id: string, data: Record<string, unknown>): Post {
     data.telegramBackupStatus === 'none'
       ? data.telegramBackupStatus
       : undefined) as Post['telegramBackupStatus'],
+    telegramBackupError: String(data.telegramBackupError || ''),
+    telegramLastBackupAtMs: Number(data.telegramLastBackupAtMs || 0),
     telegramMediaType: (data.telegramMediaType === 'image' ||
     data.telegramMediaType === 'video' ||
     data.telegramMediaType === 'short' ||
@@ -1692,6 +1710,8 @@ function BondhumelaApp() {
               data.telegramBackupStatus === 'none'
                 ? data.telegramBackupStatus
                 : undefined) as ShortVideo['telegramBackupStatus'],
+              telegramBackupError: String(data.telegramBackupError || ''),
+              telegramLastBackupAtMs: Number(data.telegramLastBackupAtMs || 0),
               createdAtMs: tsToMs(data.createdAt),
               updatedAtMs: tsToMs(data.updatedAt),
             };
@@ -3142,6 +3162,8 @@ function BondhumelaApp() {
                 telegramMessageUrl: tgRes.messageUrl,
                 telegramFileSize: tgRes.fileSize,
                 telegramBackupStatus: 'synced',
+                telegramBackupError: '',
+                telegramLastBackupAtMs: Date.now(),
                 telegramMediaType: 'image',
                 updatedAt: serverTimestamp(),
               });
@@ -3156,12 +3178,15 @@ function BondhumelaApp() {
                 telegramMessageId: tgRes.messageId,
                 telegramMessageUrl: tgRes.messageUrl,
                 telegramBackupStatus: 'synced',
+                telegramBackupError: '',
+                telegramLastBackupAtMs: Date.now(),
                 telegramMediaType: 'text',
                 updatedAt: serverTimestamp(),
               });
               removeTelegramRetry(postId);
             }
-          } catch {
+          } catch (tgErr: unknown) {
+            const errMsg = (tgErr instanceof Error ? tgErr.message : 'Telegram backup failed.').slice(0, 300);
             if (payload.photoUrl && payload.photoUrl.startsWith('data:image/')) {
               enqueueTelegramRetry({
                 id: postId,
@@ -3169,6 +3194,7 @@ function BondhumelaApp() {
                 postId,
                 username: currentUser.displayName,
                 imageDataUrl: payload.photoUrl,
+                lastError: errMsg,
               });
             } else if (payload.text.trim()) {
               enqueueTelegramRetry({
@@ -3177,8 +3203,16 @@ function BondhumelaApp() {
                 postId,
                 username: currentUser.displayName,
                 text: payload.text,
+                lastError: errMsg,
               });
             }
+            await updateDoc(doc(db, 'posts', postId), {
+              telegramBackupStatus: 'backup_pending',
+              telegramBackupError: errMsg,
+              updatedAt: serverTimestamp(),
+            }).catch(() => {
+              // Non-fatal: retry queue will update Firestore once online/configured.
+            });
           }
         })();
       }
@@ -4687,25 +4721,75 @@ function BondhumelaApp() {
       }
       await updateDoc(doc(db, 'users', currentUser.uid), patch);
       showToast(isBn ? 'আপনার প্রোফাইল আপডেট হয়েছে।' : 'Your profile has been updated.');
+
+      // Automatic non-blocking Telegram backup on profile update (never sends passwords/OTPs).
+      const updatePayload = {
+        eventType: 'profile_update' as const,
+        uid: currentUser.uid,
+        name: cleanName,
+        username: (
+          firebaseUser?.email?.split('@')[0] ||
+          cleanName.toLowerCase().replace(/\s+/g, '') ||
+          'member'
+        ).slice(0, 80),
+        email: (firebaseUser?.email || '').slice(0, 160),
+        bio: updates.bio.slice(0, LIMITS.BIO_MAX),
+        photoUrl: updates.photoUrl.slice(0, LIMITS.PHOTO_MAX),
+        deviceInfo: getClientDeviceInfo(),
+        timestamp: new Date().toISOString(),
+      };
+      void (async () => {
+        try {
+          const tgRes = await backupUserToTelegram(updatePayload);
+          await updateDoc(doc(db, 'users', currentUser.uid), {
+            telegramMessageId: tgRes.messageId,
+            telegramMessageUrl: tgRes.messageUrl,
+            telegramBackupStatus: 'synced',
+            telegramBackupError: '',
+            telegramLastBackupAtMs: Date.now(),
+            updatedAt: serverTimestamp(),
+          });
+          removeTelegramRetry(`user_update_${currentUser.uid}`);
+        } catch (tgErr: unknown) {
+          const errMsg = (
+            tgErr instanceof Error ? tgErr.message : 'Telegram profile backup failed.'
+          ).slice(0, 300);
+          enqueueTelegramRetry({
+            id: `user_update_${currentUser.uid}`,
+            kind: 'user_update',
+            uid: currentUser.uid,
+            username: cleanName,
+            userPayload: updatePayload,
+            lastError: errMsg,
+          });
+          await updateDoc(doc(db, 'users', currentUser.uid), {
+            telegramBackupStatus: 'backup_pending',
+            telegramBackupError: errMsg,
+            updatedAt: serverTimestamp(),
+          }).catch(() => {
+            // Non-fatal: retry loop will sync once online/configured.
+          });
+        }
+      })();
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, `users/${currentUser.uid}`);
     }
   };
 
-  // Automatic background retry for any backup_pending Telegram posts saved locally.
+  // Automatic background retry with exponential backoff for pending Telegram backups (posts & users).
   useEffect(() => {
     if (!currentUser) return;
     let running = false;
 
     const flushPending = async () => {
       if (running || !navigator.onLine) return;
-      const queue = loadTelegramRetryQueue();
-      if (queue.length === 0) return;
+      const dueItems = loadDueTelegramRetries();
+      if (dueItems.length === 0) return;
       running = true;
       try {
-        for (const item of queue) {
+        for (const item of dueItems) {
           try {
-            if (item.kind === 'post_image' && item.imageDataUrl) {
+            if (item.kind === 'post_image' && item.postId && item.imageDataUrl) {
               const file = await dataUrlToFile(item.imageDataUrl, `${item.postId}.jpg`);
               const tgRes = await uploadMediaToTelegram({
                 file,
@@ -4721,11 +4805,13 @@ function BondhumelaApp() {
                 telegramMessageUrl: tgRes.messageUrl,
                 telegramFileSize: tgRes.fileSize,
                 telegramBackupStatus: 'synced',
+                telegramBackupError: '',
+                telegramLastBackupAtMs: Date.now(),
                 telegramMediaType: 'image',
                 updatedAt: serverTimestamp(),
               });
-              removeTelegramRetry(item.postId);
-            } else if (item.kind === 'post_text' && item.text) {
+              removeTelegramRetry(item.id);
+            } else if (item.kind === 'post_text' && item.postId && item.text) {
               const tgRes = await backupTextPostToTelegram({
                 text: item.text,
                 username: item.username || currentUser.displayName,
@@ -4735,13 +4821,46 @@ function BondhumelaApp() {
                 telegramMessageId: tgRes.messageId,
                 telegramMessageUrl: tgRes.messageUrl,
                 telegramBackupStatus: 'synced',
+                telegramBackupError: '',
+                telegramLastBackupAtMs: Date.now(),
                 telegramMediaType: 'text',
                 updatedAt: serverTimestamp(),
               });
-              removeTelegramRetry(item.postId);
+              removeTelegramRetry(item.id);
+            } else if (
+              (item.kind === 'user_signup' || item.kind === 'user_update') &&
+              item.uid &&
+              item.userPayload
+            ) {
+              const tgRes = await backupUserToTelegram(item.userPayload);
+              await updateDoc(doc(db, 'users', item.uid), {
+                telegramMessageId: tgRes.messageId,
+                telegramMessageUrl: tgRes.messageUrl,
+                telegramBackupStatus: 'synced',
+                telegramBackupError: '',
+                telegramLastBackupAtMs: Date.now(),
+                updatedAt: serverTimestamp(),
+              });
+              removeTelegramRetry(item.id);
             }
-          } catch {
-            // Leave in queue to retry when online/configured.
+          } catch (err: unknown) {
+            const errMsg = (
+              err instanceof Error ? err.message : 'Telegram backup retry failed.'
+            ).slice(0, 300);
+            updateTelegramRetryFailure(item.id, errMsg);
+            if (item.postId) {
+              await updateDoc(doc(db, 'posts', item.postId), {
+                telegramBackupStatus: 'backup_pending',
+                telegramBackupError: errMsg,
+                updatedAt: serverTimestamp(),
+              }).catch(() => {});
+            } else if (item.uid && item.uid === currentUser.uid) {
+              await updateDoc(doc(db, 'users', item.uid), {
+                telegramBackupStatus: 'backup_pending',
+                telegramBackupError: errMsg,
+                updatedAt: serverTimestamp(),
+              }).catch(() => {});
+            }
           }
         }
       } finally {
@@ -4750,9 +4869,146 @@ function BondhumelaApp() {
     };
 
     void flushPending();
+    const interval = window.setInterval(() => {
+      void flushPending();
+    }, 15000);
     window.addEventListener('online', flushPending);
-    return () => window.removeEventListener('online', flushPending);
+    return () => {
+      window.clearInterval(interval);
+      window.removeEventListener('online', flushPending);
+    };
   }, [currentUser]);
+
+  // Automatic once-per-day full Firestore JSON backup to Telegram (backup-YYYY-MM-DD.json).
+  // Runs seamlessly in the background when an admin session is active — zero manual clicks needed.
+  useEffect(() => {
+    if (!isAdmin || !firebaseUser) return;
+    let cancelled = false;
+
+    const serializeDocData = (raw: Record<string, unknown>): Record<string, unknown> => {
+      const out: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(raw)) {
+        if (v && typeof v === 'object' && 'toDate' in (v as Record<string, unknown>)) {
+          try {
+            out[k] = (v as { toDate: () => Date }).toDate().toISOString();
+          } catch {
+            out[k] = null;
+          }
+        } else {
+          out[k] = v;
+        }
+      }
+      return out;
+    };
+
+    const runAutoDailyBackup = async () => {
+      if (!navigator.onLine) return;
+      const todayKey = new Date().toISOString().slice(0, 10);
+      const last = loadLastDailyBackup();
+      if (last && last.dateKey === todayKey) return;
+
+      try {
+        const [usersSnap, postsSnap, shortsSnap, followsSnap] = await Promise.all([
+          getDocs(query(collection(db, 'users'), limit(500))),
+          getDocs(query(collection(db, 'posts'), orderBy('createdAt', 'desc'), limit(200))),
+          getDocs(query(collection(db, 'shorts'), orderBy('createdAt', 'desc'), limit(200))),
+          getDocs(query(collection(db, 'follows'), limit(500))),
+        ]);
+        if (cancelled) return;
+
+        const exportedUsers = usersSnap.docs.map((d) => ({ id: d.id, ...serializeDocData(d.data()) }));
+        const exportedPosts = postsSnap.docs.map((d) => ({ id: d.id, ...serializeDocData(d.data()) }));
+        const exportedShorts = shortsSnap.docs.map((d) => ({ id: d.id, ...serializeDocData(d.data()) }));
+        const exportedFollowers = followsSnap.docs.map((d) => ({ id: d.id, ...serializeDocData(d.data()) }));
+
+        const exportedComments: Record<string, unknown>[] = [];
+        const exportedLikes: Record<string, unknown>[] = [];
+
+        const samplePostIds = postsSnap.docs.slice(0, 60).map((d) => d.id);
+        await Promise.all(
+          samplePostIds.map(async (pid) => {
+            try {
+              const [cSnap, rSnap] = await Promise.all([
+                getDocs(query(collection(db, 'posts', pid, 'comments'), limit(50))),
+                getDocs(query(collection(db, 'posts', pid, 'reactions'), limit(100))),
+              ]);
+              cSnap.docs.forEach((d) =>
+                exportedComments.push({ id: d.id, postId: pid, scope: 'post', ...serializeDocData(d.data()) }),
+              );
+              rSnap.docs.forEach((d) =>
+                exportedLikes.push({ id: d.id, postId: pid, scope: 'post', ...serializeDocData(d.data()) }),
+              );
+            } catch {
+              // Skip unreadable subcollection without failing full backup
+            }
+          }),
+        );
+
+        const sampleShortIds = shortsSnap.docs.slice(0, 40).map((d) => d.id);
+        await Promise.all(
+          sampleShortIds.map(async (sid) => {
+            try {
+              const [scSnap, slSnap] = await Promise.all([
+                getDocs(query(collection(db, 'shorts', sid, 'comments'), limit(50))),
+                getDocs(query(collection(db, 'shorts', sid, 'likes'), limit(100))),
+              ]);
+              scSnap.docs.forEach((d) =>
+                exportedComments.push({ id: d.id, shortId: sid, scope: 'short', ...serializeDocData(d.data()) }),
+              );
+              slSnap.docs.forEach((d) =>
+                exportedLikes.push({ id: d.id, shortId: sid, scope: 'short', ...serializeDocData(d.data()) }),
+              );
+            } catch {
+              // Skip unreadable subcollection without failing full backup
+            }
+          }),
+        );
+
+        if (cancelled) return;
+        const idToken = await firebaseUser.getIdToken();
+        const result = await sendDailyBackupSnapshot({
+          idToken,
+          dateKey: todayKey,
+          snapshot: {
+            users: exportedUsers,
+            posts: exportedPosts,
+            shorts: exportedShorts,
+            comments: exportedComments,
+            likes: exportedLikes,
+            followers: exportedFollowers,
+          },
+        });
+
+        saveLastDailyBackup({
+          dateKey: result.dateKey,
+          timestamp: Date.now(),
+          messageId: result.messageId,
+          messageUrl: result.messageUrl,
+          filename: result.filename,
+          fileSize: result.fileSize,
+          counts: {
+            users: exportedUsers.length,
+            posts: exportedPosts.length,
+            shorts: exportedShorts.length,
+            comments: exportedComments.length,
+            likes: exportedLikes.length,
+            followers: exportedFollowers.length,
+          },
+        });
+      } catch {
+        // Non-fatal: will retry on next admin session load or online event.
+      }
+    };
+
+    const timer = window.setTimeout(() => {
+      void runAutoDailyBackup();
+    }, 3500);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [isAdmin, firebaseUser]);
 
   // Admin Panel manual re-backup handlers
   const handleAdminRebackupPost = async (post: Post) => {

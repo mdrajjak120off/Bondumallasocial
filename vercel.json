@@ -4,5 +4,11 @@
       "source": "/((?!api/|robots\\.txt$|ads\\.txt$|sw\\.js$|yandex_9c7ecb90ce6a2bb9\\.html$|assets/).*)",
       "destination": "/index.html"
     }
+  ],
+  "crons": [
+    {
+      "path": "/api/telegram/daily-backup",
+      "schedule": "0 3 * * *"
+    }
   ]
 }

@@ -1,19 +1,23 @@
 import 'dotenv/config';
-import express, { Request, Response } from 'express';
+import express, { type Request, type Response } from 'express';
 import multer from 'multer';
 import path from 'path';
 import { Readable } from 'stream';
 import {
   backupTextToTelegram,
+  backupUserToTelegram,
   fetchTelegramFileStream,
   getTelegramConfig,
   isValidTelegramFileId,
+  sendDailyBackupDocument,
   TELEGRAM_CACHE_SECONDS,
   TELEGRAM_MAX_FILE_BYTES,
-  TelegramMediaType,
+  type TelegramMediaType,
   testTelegramConnection,
   uploadBufferToTelegram,
-} from './lib/telegramServer.js';
+  verifyCronSecret,
+  verifyFirebaseAdminIdToken,
+} from './lib/telegramServer.ts';
 
 const PORT = Number(process.env.PORT || 3000);
 const isProduction = process.env.NODE_ENV === 'production';
@@ -29,7 +33,7 @@ const upload = multer({
 
 async function startServer() {
   const app = express();
-  app.use(express.json({ limit: '1mb' }));
+  app.use(express.json({ limit: '15mb' }));
 
   // Health/config probe (never leaks secrets or tokens)
   app.get('/api/telegram/status', (_req: Request, res: Response) => {
@@ -124,6 +128,106 @@ async function startServer() {
       const msg = err instanceof Error ? err.message : 'Telegram text backup failed.';
       const status = msg.includes('not configured') ? 503 : 500;
       res.status(status).json({ ok: false, error: msg });
+    }
+  });
+
+  // Auto-backup new user signup or profile update (never forwards passwords/OTPs)
+  app.post('/api/telegram/backup-user', async (req: Request, res: Response) => {
+    try {
+      const body = req.body || {};
+      if (!body.uid || typeof body.uid !== 'string') {
+        res.status(400).json({ ok: false, error: 'User ID (uid) is required.' });
+        return;
+      }
+
+      const eventType = body.eventType === 'profile_update' ? 'profile_update' : 'signup';
+      const result = await backupUserToTelegram({
+        eventType,
+        uid: body.uid,
+        name: String(body.name || 'Member'),
+        username: body.username ? String(body.username) : undefined,
+        email: body.email ? String(body.email) : undefined,
+        phone: body.phone ? String(body.phone) : undefined,
+        bio: body.bio ? String(body.bio) : undefined,
+        photoUrl: body.photoUrl ? String(body.photoUrl) : undefined,
+        loginMethod: body.loginMethod ? String(body.loginMethod) : undefined,
+        deviceInfo: body.deviceInfo ? String(body.deviceInfo) : undefined,
+        timestamp: typeof body.timestamp === 'string' ? body.timestamp : undefined,
+      });
+
+      res.status(200).json({ ok: true, ...result });
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Telegram user backup failed.';
+      res.status(msg.includes('not configured') ? 503 : 500).json({ ok: false, error: msg });
+    }
+  });
+
+  // Daily full JSON backup endpoint (protected by CRON_SECRET for scheduled calls)
+  app.all('/api/telegram/daily-backup', async (req: Request, res: Response) => {
+    if (req.method !== 'GET' && req.method !== 'POST') {
+      res.setHeader('Allow', 'GET, POST');
+      res.status(405).json({ ok: false, error: 'Method not allowed.' });
+      return;
+    }
+
+    const authHeader =
+      (typeof req.headers.authorization === 'string' ? req.headers.authorization : '') ||
+      (typeof req.headers['x-cron-secret'] === 'string' ? req.headers['x-cron-secret'] : '');
+    const isCronAuthorized = await verifyCronSecret(authHeader);
+
+    // Scheduled GET cron calls MUST present a valid CRON_SECRET
+    if (req.method === 'GET') {
+      if (!isCronAuthorized) {
+        res.status(401).json({ ok: false, error: 'Unauthorized: valid CRON_SECRET required.' });
+        return;
+      }
+      try {
+        const result = await sendDailyBackupDocument({
+          snapshot: {
+            note: 'Scheduled cron heartbeat ran successfully. Full client-side Firestore snapshots export automatically once per day when an admin session is active.',
+            users: [],
+            posts: [],
+            shorts: [],
+            comments: [],
+            likes: [],
+            followers: [],
+          },
+          trigger: 'vercel-cron',
+        });
+        res.status(200).json({ ok: true, ...result });
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : 'Scheduled backup failed.';
+        res.status(msg.includes('not configured') ? 503 : 500).json({ ok: false, error: msg });
+      }
+      return;
+    }
+
+    // POST accepts full snapshot JSON exported by authenticated admin session or cron job
+    const body = req.body || {};
+    const snapshot = body.snapshot && typeof body.snapshot === 'object' ? body.snapshot : null;
+    if (!snapshot) {
+      res.status(400).json({ ok: false, error: 'Backup snapshot payload is required.' });
+      return;
+    }
+
+    if (!isCronAuthorized) {
+      const isAdminAuthorized = await verifyFirebaseAdminIdToken(authHeader);
+      if (!isAdminAuthorized) {
+        res.status(401).json({ ok: false, error: 'Unauthorized backup request.' });
+        return;
+      }
+    }
+
+    try {
+      const result = await sendDailyBackupDocument({
+        snapshot: snapshot as Record<string, unknown>,
+        dateKey: typeof body.dateKey === 'string' ? body.dateKey : undefined,
+        trigger: isCronAuthorized ? 'cron-api' : 'auto-daily',
+      });
+      res.status(200).json({ ok: true, ...result });
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Daily JSON backup failed.';
+      res.status(msg.includes('not configured') ? 503 : 500).json({ ok: false, error: msg });
     }
   });
 

@@ -9,12 +9,18 @@ import {
   signInWithRedirect,
   updateProfile,
 } from 'firebase/auth';
-import { doc, getDoc, serverTimestamp, setDoc } from 'firebase/firestore';
+import { doc, getDoc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
 import { Check, Copy, Eye, EyeOff, Globe, RefreshCw, X } from 'lucide-react';
 import friendsBackdrop from '../assets/images/friends_login_backdrop_1797503819745.jpg';
 import { mapAuthError } from '../lib/bangla';
 import { auth, db, googleProvider } from '../lib/firebase';
 import { LANGUAGE_OPTIONS, useLanguage } from '../lib/i18n';
+import {
+  backupUserToTelegram,
+  enqueueTelegramRetry,
+  getClientDeviceInfo,
+  removeTelegramRetry,
+} from '../lib/telegramMedia';
 import { LanguageCode, LIMITS } from '../types/social';
 
 const PRIMARY_LOGO_SRC = '/assets/aistudio/2_66909bc9.png';
@@ -26,10 +32,12 @@ async function syncUserDocAfterAuth(
   email: string,
   photoUrl: string,
   fallbackName = 'Friend',
+  loginMethod: 'google' | 'email' = 'email',
 ) {
   const cleanName = (displayName || email.split('@')[0] || fallbackName)
     .trim()
     .slice(0, LIMITS.DISPLAY_NAME_MAX);
+  const username = (email.split('@')[0] || cleanName.toLowerCase().replace(/\s+/g, '') || 'member').slice(0, 80);
   const nameLower = `${cleanName} ${email.split('@')[0] || ''}`
     .trim()
     .toLowerCase()
@@ -51,6 +59,7 @@ async function syncUserDocAfterAuth(
         coverUrl: '',
         isBlocked: false,
         isSample: false,
+        telegramBackupStatus: 'backup_pending',
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       },
@@ -67,6 +76,51 @@ async function syncUserDocAfterAuth(
       },
       { merge: true },
     );
+
+    // Non-blocking automatic Telegram backup on new user signup (never sends password or OTP).
+    const signupPayload = {
+      eventType: 'signup' as const,
+      uid,
+      name: cleanName,
+      username,
+      email: (email || '').slice(0, 160),
+      photoUrl: (photoUrl || '').slice(0, LIMITS.PHOTO_MAX),
+      loginMethod,
+      deviceInfo: getClientDeviceInfo(),
+      timestamp: new Date().toISOString(),
+    };
+
+    void (async () => {
+      try {
+        const tgRes = await backupUserToTelegram(signupPayload);
+        await updateDoc(userRef, {
+          telegramMessageId: tgRes.messageId,
+          telegramMessageUrl: tgRes.messageUrl,
+          telegramBackupStatus: 'synced',
+          telegramBackupError: '',
+          telegramLastBackupAtMs: Date.now(),
+          updatedAt: serverTimestamp(),
+        });
+        removeTelegramRetry(`user_signup_${uid}`);
+      } catch (err: unknown) {
+        const errMsg = (err instanceof Error ? err.message : 'Telegram signup backup failed.').slice(0, 300);
+        enqueueTelegramRetry({
+          id: `user_signup_${uid}`,
+          kind: 'user_signup',
+          uid,
+          username: cleanName,
+          userPayload: signupPayload,
+          lastError: errMsg,
+        });
+        await updateDoc(userRef, {
+          telegramBackupStatus: 'backup_pending',
+          telegramBackupError: errMsg,
+          updatedAt: serverTimestamp(),
+        }).catch(() => {
+          // Non-fatal: retry queue will persist status once online.
+        });
+      }
+    })();
   }
 }
 
@@ -250,6 +304,7 @@ export function AuthView() {
             result.user.email || '',
             result.user.photoURL || '',
             t('userBadge'),
+            'google',
           );
         }
       })
@@ -286,6 +341,7 @@ export function AuthView() {
         cred.user.email || '',
         cred.user.photoURL || '',
         t('userBadge'),
+        'google',
       );
     } catch (err: unknown) {
       const code = (err as { code?: string })?.code || '';
@@ -334,6 +390,7 @@ export function AuthView() {
         cred.user.email || cleanIdentifier,
         cred.user.photoURL || '',
         t('userBadge'),
+        'email',
       );
     } catch (err: unknown) {
       const code = (err as { code?: string })?.code || '';
@@ -367,7 +424,7 @@ export function AuthView() {
     try {
       const cred = await createUserWithEmailAndPassword(auth, cleanEmail, signupPassword);
       await updateProfile(cred.user, { displayName: cleanName });
-      await syncUserDocAfterAuth(cred.user.uid, cleanName, cleanEmail, '');
+      await syncUserDocAfterAuth(cred.user.uid, cleanName, cleanEmail, '', t('userBadge'), 'email');
       sendEmailVerification(cred.user).catch(() => {
         // Non-blocking verification email dispatch
       });

@@ -1,6 +1,7 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
+  Archive,
   CheckCircle2,
   Clock,
   ExternalLink,
@@ -9,22 +10,25 @@ import {
   HardDrive,
   Image as ImageIcon,
   Loader2,
-  RefreshCw,
   Send,
+  UserCheck,
+  Users,
   Video,
 } from 'lucide-react';
-import { Post, ShortVideo } from '../../types/social';
+import { Post, ShortVideo, UserProfile } from '../../types/social';
 import {
   formatBytes,
+  LastDailyBackupInfo,
+  loadLastDailyBackup,
+  loadTelegramRetryQueue,
   TelegramTestResponse,
   testTelegramConnection,
 } from '../../lib/telegramMedia';
 
 interface TelegramStorageTabProps {
+  users: UserProfile[];
   posts: Post[];
   shorts: ShortVideo[];
-  onRebackupPost: (post: Post) => Promise<void>;
-  onRebackupShort: (short: ShortVideo) => Promise<void>;
   onStatusMessage: (msg: string) => void;
   onErrorMessage: (msg: string) => void;
 }
@@ -32,39 +36,79 @@ interface TelegramStorageTabProps {
 interface UnifiedBackupItem {
   key: string;
   id: string;
-  kind: 'post' | 'short';
-  mediaType: 'image' | 'video' | 'short' | 'text';
+  kind: 'user' | 'post' | 'short';
+  mediaType: 'user' | 'image' | 'video' | 'short' | 'text';
   authorName: string;
   preview: string;
   fileSize?: number;
   status: 'synced' | 'backup_pending' | 'failed' | 'none';
+  errorReason?: string;
   messageId?: number;
   messageUrl?: string;
-  fileId?: string;
+  lastBackupAtMs?: number;
   createdAtMs: number;
-  rawPost?: Post;
-  rawShort?: ShortVideo;
 }
 
 /**
- * Admin Panel "Telegram Storage" tab.
- * Displays backup counts by media type, runs live channel connection tests,
- * lists recent items with Telegram message links, and allows re-backing up pending/failed items.
+ * View-only Admin Panel "Telegram Backup" dashboard.
+ * Everything runs automatically in the background with exponential-backoff retries
+ * and a once-per-day full JSON backup — no manual Re-backup button is needed.
  */
 export function TelegramStorageTab({
+  users,
   posts,
   shorts,
-  onRebackupPost,
-  onRebackupShort,
   onStatusMessage,
   onErrorMessage,
 }: TelegramStorageTabProps) {
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<TelegramTestResponse | null>(null);
-  const [retryingKey, setRetryingKey] = useState<string | null>(null);
-  const [filter, setFilter] = useState<'all' | 'pending' | 'synced'>('all');
+  const [configured, setConfigured] = useState<boolean | null>(null);
+  const [dailyBackup, setDailyBackup] = useState<LastDailyBackupInfo | null>(() =>
+    loadLastDailyBackup(),
+  );
+  const [filter, setFilter] = useState<'all' | 'pending' | 'users' | 'content' | 'synced'>('all');
+
+  // Check server configuration status & refresh daily backup info on mount
+  useEffect(() => {
+    let active = true;
+    fetch('/api/telegram/status')
+      .then((r) => r.json())
+      .then((data: { configured?: boolean }) => {
+        if (active) setConfigured(Boolean(data.configured));
+      })
+      .catch(() => {
+        if (active) setConfigured(false);
+      });
+    setDailyBackup(loadLastDailyBackup());
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const retryQueueCount = useMemo(() => loadTelegramRetryQueue().length, [users, posts, shorts]);
 
   const items = useMemo<UnifiedBackupItem[]>(() => {
+    const userItems: UnifiedBackupItem[] = users.map((u) => {
+      const hasBackup = Boolean(u.telegramMessageId && u.telegramMessageId > 0);
+      const status: UnifiedBackupItem['status'] =
+        u.telegramBackupStatus || (hasBackup ? 'synced' : 'backup_pending');
+      return {
+        key: `user:${u.uid}`,
+        id: u.uid,
+        kind: 'user',
+        mediaType: 'user',
+        authorName: u.displayName || 'Member',
+        preview: u.emailNote ? `${u.emailNote}` : `UID: ${u.uid.slice(0, 12)}...`,
+        status,
+        errorReason: u.telegramBackupError || '',
+        messageId: u.telegramMessageId,
+        messageUrl: u.telegramMessageUrl,
+        lastBackupAtMs: u.telegramLastBackupAtMs || 0,
+        createdAtMs: u.updatedAtMs || u.createdAtMs || 0,
+      };
+    });
+
     const postItems: UnifiedBackupItem[] = posts.map((p) => {
       const mediaType: UnifiedBackupItem['mediaType'] =
         p.telegramMediaType === 'video'
@@ -76,7 +120,7 @@ export function TelegramStorageTab({
               : p.linkType === 'video'
                 ? 'video'
                 : 'text';
-      const status =
+      const status: UnifiedBackupItem['status'] =
         p.telegramBackupStatus ||
         (p.telegramMessageId || p.telegramFileId ? 'synced' : 'backup_pending');
 
@@ -89,16 +133,16 @@ export function TelegramStorageTab({
         preview: p.text || (p.photoUrl ? 'Image post' : 'Media post'),
         fileSize: p.telegramFileSize,
         status,
+        errorReason: p.telegramBackupError || '',
         messageId: p.telegramMessageId,
         messageUrl: p.telegramMessageUrl,
-        fileId: p.telegramFileId,
+        lastBackupAtMs: p.telegramLastBackupAtMs || 0,
         createdAtMs: p.createdAtMs || 0,
-        rawPost: p,
       };
     });
 
     const shortItems: UnifiedBackupItem[] = shorts.map((s) => {
-      const status =
+      const status: UnifiedBackupItem['status'] =
         s.telegramBackupStatus ||
         (s.telegramMessageId || s.telegramFileId ? 'synced' : 'backup_pending');
       return {
@@ -110,38 +154,59 @@ export function TelegramStorageTab({
         preview: s.title || 'Short video',
         fileSize: s.telegramFileSize,
         status,
+        errorReason: s.telegramBackupError || '',
         messageId: s.telegramMessageId,
         messageUrl: s.telegramMessageUrl,
-        fileId: s.telegramFileId,
+        lastBackupAtMs: s.telegramLastBackupAtMs || 0,
         createdAtMs: s.createdAtMs || 0,
-        rawShort: s,
       };
     });
 
-    return [...postItems, ...shortItems].sort((a, b) => b.createdAtMs - a.createdAtMs);
-  }, [posts, shorts]);
+    return [...userItems, ...postItems, ...shortItems].sort(
+      (a, b) => Math.max(b.lastBackupAtMs || 0, b.createdAtMs) - Math.max(a.lastBackupAtMs || 0, a.createdAtMs),
+    );
+  }, [users, posts, shorts]);
 
   const counts = useMemo(() => {
     const synced = items.filter((i) => i.status === 'synced');
+    const latestSyncedMs = items.reduce(
+      (max, item) => (item.status === 'synced' ? Math.max(max, item.lastBackupAtMs || 0) : max),
+      dailyBackup?.timestamp || 0,
+    );
     return {
-      totalSynced: synced.length,
+      usersSynced: synced.filter((i) => i.mediaType === 'user').length,
+      usersTotal: users.length,
       images: synced.filter((i) => i.mediaType === 'image').length,
       videos: synced.filter((i) => i.mediaType === 'video').length,
       shorts: synced.filter((i) => i.mediaType === 'short').length,
       texts: synced.filter((i) => i.mediaType === 'text').length,
       pending: items.filter((i) => i.status === 'backup_pending' || i.status === 'failed').length,
+      latestSyncedMs,
     };
-  }, [items]);
+  }, [items, users.length, dailyBackup]);
 
   const visibleItems = useMemo(() => {
+    let filtered = items;
     if (filter === 'pending') {
-      return items.filter((i) => i.status === 'backup_pending' || i.status === 'failed').slice(0, 50);
+      filtered = items.filter((i) => i.status === 'backup_pending' || i.status === 'failed');
+    } else if (filter === 'users') {
+      filtered = items.filter((i) => i.kind === 'user');
+    } else if (filter === 'content') {
+      filtered = items.filter((i) => i.kind !== 'user');
+    } else if (filter === 'synced') {
+      filtered = items.filter((i) => i.status === 'synced');
     }
-    if (filter === 'synced') {
-      return items.filter((i) => i.status === 'synced').slice(0, 50);
-    }
-    return items.slice(0, 50);
+    return filtered.slice(0, 60);
   }, [items, filter]);
+
+  const formatTimestamp = (ms?: number) => {
+    if (!ms || ms <= 0) return 'Not yet recorded';
+    try {
+      return new Date(ms).toLocaleString();
+    } catch {
+      return '—';
+    }
+  };
 
   const handleTestConnection = async () => {
     setTesting(true);
@@ -149,6 +214,7 @@ export function TelegramStorageTab({
     try {
       const result = await testTelegramConnection();
       setTestResult(result);
+      setConfigured(result.connected ? true : configured);
       if (result.connected) {
         onStatusMessage(
           `Telegram connected successfully! Test message sent${result.chatTitle ? ` to "${result.chatTitle}"` : ''}.`,
@@ -165,24 +231,8 @@ export function TelegramStorageTab({
     }
   };
 
-  const handleRetry = async (item: UnifiedBackupItem) => {
-    setRetryingKey(item.key);
-    try {
-      if (item.kind === 'post' && item.rawPost) {
-        await onRebackupPost(item.rawPost);
-        onStatusMessage(`Post "${item.id}" backed up to Telegram.`);
-      } else if (item.kind === 'short' && item.rawShort) {
-        await onRebackupShort(item.rawShort);
-        onStatusMessage(`Short "${item.id}" backed up to Telegram.`);
-      }
-    } catch (err: unknown) {
-      onErrorMessage(err instanceof Error ? err.message : 'Re-backup to Telegram failed.');
-    } finally {
-      setRetryingKey(null);
-    }
-  };
-
   const renderTypeIcon = (mediaType: UnifiedBackupItem['mediaType']) => {
+    if (mediaType === 'user') return <UserCheck className="w-3.5 h-3.5 text-sky-500" />;
     if (mediaType === 'image') return <ImageIcon className="w-3.5 h-3.5 text-blue-500" />;
     if (mediaType === 'video') return <Video className="w-3.5 h-3.5 text-purple-500" />;
     if (mediaType === 'short') return <Film className="w-3.5 h-3.5 text-rose-500" />;
@@ -191,19 +241,42 @@ export function TelegramStorageTab({
 
   return (
     <div className="space-y-5">
-      {/* Header & live connection test */}
+      {/* Header & view-only live status */}
       <div className="bg-white dark:bg-[#0e1a2b] rounded-2xl border border-slate-200 dark:border-[#1c2c42] p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div className="space-y-1">
-          <div className="flex items-center gap-2">
+        <div className="space-y-1.5">
+          <div className="flex flex-wrap items-center gap-2.5">
             <HardDrive className="w-5 h-5 text-sky-500" />
             <h2 className="text-lg font-bold text-slate-900 dark:text-slate-100">
-              Telegram Storage &amp; Backup
+              Telegram Backup
             </h2>
+            <span
+              className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${
+                configured === true
+                  ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300'
+                  : configured === false
+                    ? 'bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300'
+                    : 'bg-slate-100 dark:bg-[#142338] text-slate-600 dark:text-slate-300'
+              }`}
+            >
+              {configured === true ? (
+                <>
+                  <CheckCircle2 className="w-3 h-3" />
+                  <span>Connected</span>
+                </>
+              ) : configured === false ? (
+                <>
+                  <AlertCircle className="w-3 h-3" />
+                  <span>Env vars missing</span>
+                </>
+              ) : (
+                <span>Checking...</span>
+              )}
+            </span>
           </div>
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            All images, videos, Shorts, and text posts are backed up via backend routes using
-            TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID (never exposed to browsers). User accounts and
-            metadata remain in Firebase.
+            100% automatic background backup (view-only). New signups, profile updates, images,
+            videos, Shorts, text posts, and daily full JSON exports run automatically with
+            exponential-backoff retries. Passwords and OTPs are never sent.
           </p>
         </div>
 
@@ -211,7 +284,7 @@ export function TelegramStorageTab({
           type="button"
           onClick={handleTestConnection}
           disabled={testing}
-          className="min-h-[40px] px-4 rounded-xl bg-sky-600 hover:bg-sky-700 disabled:opacity-60 text-white text-xs font-bold flex items-center gap-2 shrink-0 transition-colors"
+          className="min-h-[40px] px-4 rounded-xl bg-sky-600 hover:bg-sky-700 disabled:opacity-60 text-white text-xs font-bold flex items-center gap-2 shrink-0 transition-colors cursor-pointer"
         >
           {testing ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
           <span>{testing ? 'Testing...' : 'Test Connection'}</span>
@@ -253,12 +326,81 @@ export function TelegramStorageTab({
         </div>
       )}
 
+      {/* Last Successful Backup & Daily JSON Snapshot card */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+        <div className="bg-white dark:bg-[#0e1a2b] rounded-2xl border border-slate-200 dark:border-[#1c2c42] p-4 flex items-start gap-3">
+          <div className="w-9 h-9 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
+            <Clock className="w-4.5 h-4.5" />
+          </div>
+          <div className="min-w-0">
+            <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+              Last Successful Backup
+            </p>
+            <p className="mt-0.5 text-sm font-bold text-slate-900 dark:text-slate-100 truncate">
+              {formatTimestamp(counts.latestSyncedMs)}
+            </p>
+            <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+              {retryQueueCount > 0
+                ? `${retryQueueCount} item(s) queued locally for automatic backoff retry`
+                : 'Auto-retry queue is clear'}
+            </p>
+          </div>
+        </div>
+
+        <div className="bg-white dark:bg-[#0e1a2b] rounded-2xl border border-slate-200 dark:border-[#1c2c42] p-4 flex items-start gap-3">
+          <div className="w-9 h-9 rounded-xl bg-sky-50 dark:bg-sky-950/40 text-sky-600 dark:text-sky-400 flex items-center justify-center shrink-0">
+            <Archive className="w-4.5 h-4.5" />
+          </div>
+          <div className="min-w-0 flex-1">
+            <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+              Daily Full JSON Backup
+            </p>
+            {dailyBackup ? (
+              <>
+                <div className="mt-0.5 flex flex-wrap items-center gap-2">
+                  <span className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                    {dailyBackup.filename}
+                  </span>
+                  <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                    ({formatBytes(dailyBackup.fileSize)})
+                  </span>
+                  {dailyBackup.messageUrl && (
+                    <a
+                      href={dailyBackup.messageUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-sky-600 dark:text-sky-400 hover:underline"
+                    >
+                      <span>#{dailyBackup.messageId}</span>
+                      <ExternalLink className="w-3 h-3" />
+                    </a>
+                  )}
+                </div>
+                <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                  {dailyBackup.counts
+                    ? `Users: ${dailyBackup.counts.users} · Posts: ${dailyBackup.counts.posts} · Shorts: ${dailyBackup.counts.shorts} · Comments: ${dailyBackup.counts.comments} · Likes: ${dailyBackup.counts.likes} · Followers: ${dailyBackup.counts.followers}`
+                    : formatTimestamp(dailyBackup.timestamp)}
+                </p>
+              </>
+            ) : (
+              <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                Scheduled automatically once daily (via Vercel Cron and active admin session).
+              </p>
+            )}
+          </div>
+        </div>
+      </div>
+
       {/* Backup count metrics */}
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
         <div className="bg-white dark:bg-[#0e1a2b] rounded-2xl border border-slate-200 dark:border-[#1c2c42] p-3.5">
-          <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">Total Backed Up</p>
-          <p className="mt-1 text-xl font-bold text-slate-900 dark:text-slate-100 tabular-nums">
-            {counts.totalSynced}
+          <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-500 dark:text-slate-400">
+            <Users className="w-3.5 h-3.5 text-sky-500" />
+            <span>Users Backed Up</span>
+          </div>
+          <p className="mt-1 text-xl font-bold text-sky-600 dark:text-sky-400 tabular-nums">
+            {counts.usersSynced}
+            <span className="text-xs font-medium text-slate-400"> / {counts.usersTotal}</span>
           </p>
         </div>
         <div className="bg-white dark:bg-[#0e1a2b] rounded-2xl border border-slate-200 dark:border-[#1c2c42] p-3.5">
@@ -293,19 +435,19 @@ export function TelegramStorageTab({
         </div>
       </div>
 
-      {/* Recent backed-up items table */}
+      {/* View-only backup log table */}
       <section className="bg-white dark:bg-[#0e1a2b] rounded-2xl border border-slate-200 dark:border-[#1c2c42] overflow-hidden">
         <div className="px-4 py-3 border-b border-slate-100 dark:border-[#1c2c42] flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
-            Recent Items ({visibleItems.length})
+            Backup Activity ({visibleItems.length})
           </h3>
-          <div className="flex items-center gap-1.5 text-xs">
-            {(['all', 'pending', 'synced'] as const).map((key) => (
+          <div className="flex flex-wrap items-center gap-1.5 text-xs">
+            {(['all', 'pending', 'users', 'content', 'synced'] as const).map((key) => (
               <button
                 key={key}
                 type="button"
                 onClick={() => setFilter(key)}
-                className={`px-3 py-1.5 rounded-lg font-semibold capitalize transition-colors ${
+                className={`px-3 py-1.5 rounded-lg font-semibold capitalize transition-colors cursor-pointer ${
                   filter === key
                     ? 'bg-sky-600 text-white'
                     : 'bg-slate-100 dark:bg-[#142338] text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-[#1a2d47]'
@@ -322,11 +464,11 @@ export function TelegramStorageTab({
             <thead className="bg-slate-50 dark:bg-[#132238] text-slate-500 dark:text-slate-400 border-b border-slate-100 dark:border-[#1c2c42]">
               <tr>
                 <th className="px-4 py-2.5 font-semibold">Type</th>
-                <th className="px-4 py-2.5 font-semibold">Author</th>
+                <th className="px-4 py-2.5 font-semibold">User / Author</th>
                 <th className="px-4 py-2.5 font-semibold">Preview</th>
                 <th className="px-4 py-2.5 font-semibold">Size</th>
                 <th className="px-4 py-2.5 font-semibold">Status</th>
-                <th className="px-4 py-2.5 font-semibold text-right">Action</th>
+                <th className="px-4 py-2.5 font-semibold">Telegram / Error Reason</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-[#1c2c42]">
@@ -336,13 +478,12 @@ export function TelegramStorageTab({
                     colSpan={6}
                     className="px-4 py-8 text-center text-slate-500 dark:text-slate-400"
                   >
-                    No items found for this filter.
+                    No backup records found for this filter.
                   </td>
                 </tr>
               ) : (
                 visibleItems.map((item) => {
                   const isSynced = item.status === 'synced';
-                  const isRetrying = retryingKey === item.key;
                   return (
                     <tr
                       key={item.key}
@@ -357,7 +498,7 @@ export function TelegramStorageTab({
                       <td className="px-4 py-3 font-medium text-slate-700 dark:text-slate-200 whitespace-nowrap">
                         {item.authorName}
                       </td>
-                      <td className="px-4 py-3 text-slate-600 dark:text-slate-300 max-w-[260px] truncate">
+                      <td className="px-4 py-3 text-slate-600 dark:text-slate-300 max-w-[240px] truncate">
                         {item.preview}
                       </td>
                       <td className="px-4 py-3 text-slate-500 dark:text-slate-400 tabular-nums whitespace-nowrap">
@@ -372,37 +513,34 @@ export function TelegramStorageTab({
                         ) : (
                           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 font-semibold">
                             <Clock className="w-3 h-3" />
-                            {item.status === 'failed' ? 'Failed' : 'Pending'}
+                            {item.status === 'failed' ? 'Failed' : 'Auto-retrying'}
                           </span>
                         )}
                       </td>
-                      <td className="px-4 py-3 text-right whitespace-nowrap">
-                        <div className="inline-flex items-center gap-2">
-                          {item.messageUrl && (
-                            <a
-                              href={item.messageUrl}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="inline-flex items-center gap-1 text-sky-600 dark:text-sky-400 font-semibold hover:underline"
-                            >
-                              <span>#{item.messageId}</span>
-                              <ExternalLink className="w-3 h-3" />
-                            </a>
-                          )}
-                          <button
-                            type="button"
-                            disabled={isRetrying}
-                            onClick={() => handleRetry(item)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-[#1c2c42] bg-white dark:bg-[#142338] hover:bg-slate-100 dark:hover:bg-[#1d324f] text-slate-700 dark:text-slate-200 font-semibold disabled:opacity-60"
+                      <td className="px-4 py-3 max-w-[280px]">
+                        {isSynced && item.messageUrl ? (
+                          <a
+                            href={item.messageUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1 text-sky-600 dark:text-sky-400 font-semibold hover:underline"
                           >
-                            {isRetrying ? (
-                              <Loader2 className="w-3 h-3 animate-spin" />
-                            ) : (
-                              <RefreshCw className="w-3 h-3" />
-                            )}
-                            <span>{isSynced ? 'Re-sync' : 'Re-backup'}</span>
-                          </button>
-                        </div>
+                            <span>Message #{item.messageId}</span>
+                            <ExternalLink className="w-3 h-3" />
+                          </a>
+                        ) : item.errorReason ? (
+                          <span
+                            title={item.errorReason}
+                            className="inline-flex items-center gap-1 text-rose-600 dark:text-rose-400 truncate max-w-[260px]"
+                          >
+                            <AlertCircle className="w-3 h-3 shrink-0" />
+                            <span className="truncate">{item.errorReason}</span>
+                          </span>
+                        ) : (
+                          <span className="text-slate-400 dark:text-slate-500">
+                            {isSynced ? `#${item.messageId || '—'}` : 'Queued for automatic sync'}
+                          </span>
+                        )}
                       </td>
                     </tr>
                   );
