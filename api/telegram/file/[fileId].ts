@@ -2,9 +2,15 @@ import { Readable } from 'stream';
 import type { IncomingMessage, ServerResponse } from 'http';
 import {
   fetchTelegramFileStream,
+  formatTelegramErrorResponse,
+  getTelegramConfig,
   isValidTelegramFileId,
+  MISSING_TELEGRAM_ENV_ERROR,
   TELEGRAM_CACHE_SECONDS,
 } from '../../../lib/telegramServer';
+
+export const runtime = 'nodejs';
+export const maxDuration = 60;
 
 type ApiRequest = IncomingMessage & {
   method?: string;
@@ -20,6 +26,12 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
   if (req.method !== 'GET' && req.method !== 'HEAD') {
     res.setHeader('Allow', 'GET, HEAD');
     res.status(405).json({ error: 'Method not allowed.' });
+    return;
+  }
+
+  if (!getTelegramConfig()) {
+    console.error('[api/telegram/file]', MISSING_TELEGRAM_ENV_ERROR);
+    res.status(503).json({ error: MISSING_TELEGRAM_ENV_ERROR });
     return;
   }
 
@@ -70,7 +82,8 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     });
     nodeStream.pipe(res);
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : 'Unable to stream Telegram file.';
-    res.status(msg.includes('not configured') ? 503 : 502).json({ error: msg });
+    const { status, body } = formatTelegramErrorResponse(err, 'Unable to stream Telegram file.');
+    console.error('[api/telegram/file] Error:', JSON.stringify({ status, body }));
+    res.status(status).json(body);
   }
 }

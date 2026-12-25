@@ -7,14 +7,17 @@ import {
   backupTextToTelegram,
   backupUserToTelegram,
   fetchTelegramFileStream,
+  formatTelegramErrorResponse,
   getTelegramConfig,
   isValidTelegramFileId,
+  MISSING_TELEGRAM_ENV_ERROR,
   sendDailyBackupDocument,
   TELEGRAM_CACHE_SECONDS,
   TELEGRAM_MAX_FILE_BYTES,
   type TelegramMediaType,
   testTelegramConnection,
   uploadBufferToTelegram,
+  uploadUrlToTelegram,
   verifyCronSecret,
   verifyFirebaseAdminIdToken,
 } from './lib/telegramServer.ts';
@@ -42,9 +45,22 @@ async function startServer() {
   });
 
   // Upload image / video / short / document to private Telegram channel
+  // Supports BOTH:
+  //   1) JSON URL-relay ({ fileUrl, mediaType, filename, mimeType, ... }) for large files (> 4 MB)
+  //   2) Direct multipart/form-data upload for smaller files (<= 4 MB)
   app.post(
     '/api/telegram/upload',
     (req: Request, res: Response, next) => {
+      if (!getTelegramConfig()) {
+        console.error('[server:/api/telegram/upload]', MISSING_TELEGRAM_ENV_ERROR);
+        res.status(503).json({ ok: false, error: MISSING_TELEGRAM_ENV_ERROR });
+        return;
+      }
+      const ct = String(req.headers['content-type'] || '').toLowerCase();
+      if (ct.includes('application/json')) {
+        next();
+        return;
+      }
       upload.fields([
         { name: 'file', maxCount: 1 },
         { name: 'thumbnail', maxCount: 1 },
@@ -52,45 +68,81 @@ async function startServer() {
         if (err) {
           if (err instanceof multer.MulterError && err.code === 'LIMIT_FILE_SIZE') {
             res.status(413).json({
+              ok: false,
               error: 'File exceeds the maximum allowed size of 50 MB.',
             });
             return;
           }
-          res.status(400).json({
-            error: err instanceof Error ? err.message : 'Invalid upload payload.',
-          });
+          const msg = err instanceof Error ? err.message : 'Invalid upload payload.';
+          console.error('[server:/api/telegram/upload:multer] Error:', msg);
+          res.status(400).json({ ok: false, error: msg });
           return;
         }
         next();
       });
     },
     async (req: Request, res: Response) => {
+      const ct = String(req.headers['content-type'] || '').toLowerCase();
+      const resolveType = (rawType: unknown, mime: string): Exclude<TelegramMediaType, 'text'> => {
+        const lower = String(rawType || '').toLowerCase();
+        if (lower === 'image' || lower === 'video' || lower === 'short' || lower === 'document') {
+          return lower;
+        }
+        if (mime.startsWith('image/')) return 'image';
+        if (mime.startsWith('video/')) return 'video';
+        return 'document';
+      };
+
+      // Mode 1: Large-file URL relay (Firebase Storage download URL)
+      if (ct.includes('application/json')) {
+        try {
+          const body = req.body || {};
+          const fileUrl = String(body.fileUrl || '').trim();
+          if (!fileUrl) {
+            res.status(400).json({ ok: false, error: 'fileUrl is required for URL relay upload.' });
+            return;
+          }
+          const mimeType = String(body.mimeType || 'application/octet-stream');
+          const durationNum = Number(body.duration || 0);
+          const fileSizeNum = Number(body.fileSize || 0);
+
+          const result = await uploadUrlToTelegram({
+            fileUrl,
+            filename: String(body.filename || 'upload.bin'),
+            mimeType,
+            mediaType: resolveType(body.mediaType, mimeType),
+            username: String(body.username || 'Member'),
+            postId: String(body.postId || 'pending'),
+            fileSize: Number.isFinite(fileSizeNum) && fileSizeNum > 0 ? fileSizeNum : undefined,
+            durationSeconds:
+              Number.isFinite(durationNum) && durationNum > 0 ? durationNum : undefined,
+          });
+          res.status(200).json({ ok: true, ...result });
+        } catch (err: unknown) {
+          const { status, body } = formatTelegramErrorResponse(err, 'Telegram URL upload failed.');
+          console.error('[server:/api/telegram/upload:url] Error:', JSON.stringify({ status, body }));
+          res.status(status).json(body);
+        }
+        return;
+      }
+
+      // Mode 2: Direct multipart FormData upload
       try {
         const files = req.files as Record<string, Express.Multer.File[]> | undefined;
         const mainFile = files?.file?.[0];
         const thumbFile = files?.thumbnail?.[0];
 
         if (!mainFile) {
-          res.status(400).json({ error: 'No media file provided.' });
+          res.status(400).json({ ok: false, error: 'No media file provided.' });
           return;
         }
-
-        const rawType = String(req.body?.mediaType || '').toLowerCase();
-        const mediaType: Exclude<TelegramMediaType, 'text'> =
-          rawType === 'image' || rawType === 'video' || rawType === 'short' || rawType === 'document'
-            ? rawType
-            : mainFile.mimetype.startsWith('image/')
-              ? 'image'
-              : mainFile.mimetype.startsWith('video/')
-                ? 'video'
-                : 'document';
 
         const durationNum = Number(req.body?.duration || 0);
         const result = await uploadBufferToTelegram({
           buffer: mainFile.buffer,
           filename: mainFile.originalname || 'upload.bin',
           mimeType: mainFile.mimetype || 'application/octet-stream',
-          mediaType,
+          mediaType: resolveType(req.body?.mediaType, mainFile.mimetype || ''),
           username: String(req.body?.username || 'Member'),
           postId: String(req.body?.postId || 'pending'),
           durationSeconds: Number.isFinite(durationNum) && durationNum > 0 ? durationNum : undefined,
@@ -100,15 +152,20 @@ async function startServer() {
 
         res.status(200).json({ ok: true, ...result });
       } catch (err: unknown) {
-        const msg = err instanceof Error ? err.message : 'Telegram upload failed.';
-        const status = msg.includes('not configured') ? 503 : 500;
-        res.status(status).json({ ok: false, error: msg });
+        const { status, body } = formatTelegramErrorResponse(err, 'Telegram upload failed.');
+        console.error('[server:/api/telegram/upload:buffer] Error:', JSON.stringify({ status, body }));
+        res.status(status).json(body);
       }
     },
   );
 
   // Backup text post message to private Telegram channel
   app.post('/api/telegram/backup', async (req: Request, res: Response) => {
+    if (!getTelegramConfig()) {
+      console.error('[server:/api/telegram/backup]', MISSING_TELEGRAM_ENV_ERROR);
+      res.status(503).json({ ok: false, error: MISSING_TELEGRAM_ENV_ERROR });
+      return;
+    }
     try {
       const { text, username, postId, date } = req.body || {};
       if (!text || typeof text !== 'string' || !text.trim()) {
@@ -125,14 +182,19 @@ async function startServer() {
 
       res.status(200).json({ ok: true, ...result });
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Telegram text backup failed.';
-      const status = msg.includes('not configured') ? 503 : 500;
-      res.status(status).json({ ok: false, error: msg });
+      const { status, body } = formatTelegramErrorResponse(err, 'Telegram text backup failed.');
+      console.error('[server:/api/telegram/backup] Error:', JSON.stringify({ status, body }));
+      res.status(status).json(body);
     }
   });
 
   // Auto-backup new user signup or profile update (never forwards passwords/OTPs)
   app.post('/api/telegram/backup-user', async (req: Request, res: Response) => {
+    if (!getTelegramConfig()) {
+      console.error('[server:/api/telegram/backup-user]', MISSING_TELEGRAM_ENV_ERROR);
+      res.status(503).json({ ok: false, error: MISSING_TELEGRAM_ENV_ERROR });
+      return;
+    }
     try {
       const body = req.body || {};
       if (!body.uid || typeof body.uid !== 'string') {
@@ -157,8 +219,9 @@ async function startServer() {
 
       res.status(200).json({ ok: true, ...result });
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Telegram user backup failed.';
-      res.status(msg.includes('not configured') ? 503 : 500).json({ ok: false, error: msg });
+      const { status, body } = formatTelegramErrorResponse(err, 'Telegram user backup failed.');
+      console.error('[server:/api/telegram/backup-user] Error:', JSON.stringify({ status, body }));
+      res.status(status).json(body);
     }
   });
 
@@ -196,8 +259,9 @@ async function startServer() {
         });
         res.status(200).json({ ok: true, ...result });
       } catch (err: unknown) {
-        const msg = err instanceof Error ? err.message : 'Scheduled backup failed.';
-        res.status(msg.includes('not configured') ? 503 : 500).json({ ok: false, error: msg });
+        const { status, body } = formatTelegramErrorResponse(err, 'Scheduled backup failed.');
+        console.error('[server:/api/telegram/daily-backup:GET] Error:', JSON.stringify({ status, body }));
+        res.status(status).json(body);
       }
       return;
     }
@@ -226,15 +290,26 @@ async function startServer() {
       });
       res.status(200).json({ ok: true, ...result });
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Daily JSON backup failed.';
-      res.status(msg.includes('not configured') ? 503 : 500).json({ ok: false, error: msg });
+      const { status, body: errBody } = formatTelegramErrorResponse(err, 'Daily JSON backup failed.');
+      console.error('[server:/api/telegram/daily-backup:POST] Error:', JSON.stringify({ status, body: errBody }));
+      res.status(status).json(errBody);
     }
   });
 
-  // Admin test message endpoint
-  app.post('/api/telegram/test', async (_req: Request, res: Response) => {
+  // Admin health check endpoint (GET or POST): calls getMe + sendMessage ("✅ Telegram backup connected")
+  app.all('/api/telegram/test', async (req: Request, res: Response) => {
+    if (req.method !== 'GET' && req.method !== 'POST') {
+      res.setHeader('Allow', 'GET, POST');
+      res.status(405).json({ connected: false, error: 'Method not allowed.' });
+      return;
+    }
     const result = await testTelegramConnection();
-    res.status(result.connected ? 200 : 503).json(result);
+    const status = result.connected
+      ? 200
+      : result.step === 'env'
+        ? 503
+        : result.telegramStatus || 502;
+    res.status(status).json(result);
   });
 
   // Proxy/stream media from Telegram with HTTP Range support & 1-hour cache headers
@@ -285,9 +360,9 @@ async function startServer() {
       });
       nodeStream.pipe(res);
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Unable to stream Telegram file.';
-      const status = msg.includes('not configured') ? 503 : 502;
-      res.status(status).json({ error: msg });
+      const { status, body } = formatTelegramErrorResponse(err, 'Unable to stream Telegram file.');
+      console.error('[server:/api/telegram/file] Error:', JSON.stringify({ status, body }));
+      res.status(status).json(body);
     }
   });
 

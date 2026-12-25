@@ -4,7 +4,11 @@
  * All requests go strictly through backend /api/telegram/* routes — no bot token ever touches the browser.
  */
 
+import { getDownloadURL, ref as storageRef, uploadBytesResumable } from 'firebase/storage';
+import { auth, storage } from './firebase';
+
 export const TELEGRAM_MAX_FILE_BYTES = 50 * 1024 * 1024; // 50 MB max
+export const TELEGRAM_DIRECT_UPLOAD_LIMIT_BYTES = 4 * 1024 * 1024; // 4 MB (safely under Vercel 4.5 MB limit)
 
 export type TelegramMediaType = 'image' | 'video' | 'short' | 'document' | 'text';
 export type TelegramBackupStatus = 'synced' | 'backup_pending' | 'failed' | 'none';
@@ -37,6 +41,11 @@ export interface TelegramTestResponse {
   messageId: number;
   messageUrl: string;
   chatTitle?: string;
+  botUsername?: string;
+  botId?: number;
+  telegramStatus?: number;
+  telegramErrorCode?: number;
+  step?: 'env' | 'getMe' | 'sendMessage';
   error?: string;
 }
 
@@ -201,7 +210,89 @@ export async function extractVideoMetadata(file: File): Promise<{
 }
 
 /**
+ * Upload a large file (> 4 MB) to Firebase Storage first, then pass its download URL
+ * to /api/telegram/upload as a tiny JSON body so the browser never hits Vercel's ~4.5 MB limit.
+ */
+async function uploadViaFirebaseStorageRelay(params: {
+  file: File;
+  mediaType: Exclude<TelegramMediaType, 'text'>;
+  username: string;
+  postId: string;
+  duration?: number;
+  onProgress?: (pct: number) => void;
+}): Promise<TelegramUploadResponse> {
+  const uid = auth.currentUser?.uid || 'anon';
+  const safeName = (params.file.name || 'media.bin').replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 80);
+  const path = `telegram_relay/${uid}/${Date.now()}_${safeName}`;
+  const ref = storageRef(storage, path);
+
+  const downloadUrl = await new Promise<string>((resolve, reject) => {
+    const task = uploadBytesResumable(ref, params.file, {
+      contentType: params.file.type || 'application/octet-stream',
+    });
+    task.on(
+      'state_changed',
+      (snap) => {
+        if (snap.totalBytes > 0 && params.onProgress) {
+          const pct = Math.min(85, Math.round((snap.bytesTransferred / snap.totalBytes) * 85));
+          params.onProgress(pct);
+        }
+      },
+      (err) => {
+        reject(
+          new Error(
+            `Firebase Storage staging upload failed: ${err?.message || 'Check Firebase Storage rules/configuration.'}`,
+          ),
+        );
+      },
+      async () => {
+        try {
+          const url = await getDownloadURL(task.snapshot.ref);
+          resolve(url);
+        } catch (err: unknown) {
+          reject(
+            new Error(
+              err instanceof Error ? err.message : 'Unable to obtain Firebase Storage download URL.',
+            ),
+          );
+        }
+      },
+    );
+  });
+
+  params.onProgress?.(90);
+
+  const res = await fetch('/api/telegram/upload', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      fileUrl: downloadUrl,
+      filename: safeName,
+      mimeType: params.file.type || 'application/octet-stream',
+      mediaType: params.mediaType,
+      username: params.username || 'Member',
+      postId: params.postId || 'pending',
+      fileSize: params.file.size,
+      duration: params.duration && params.duration > 0 ? Math.round(params.duration) : undefined,
+    }),
+  });
+
+  const json = (await res.json().catch(() => ({}))) as Partial<TelegramUploadResponse> & {
+    description?: string;
+    telegramErrorCode?: number;
+  };
+  if (!res.ok || !json.ok || !json.fileId) {
+    const detail = json.description || json.error || `Telegram upload failed (HTTP ${res.status}).`;
+    throw new Error(detail);
+  }
+  params.onProgress?.(100);
+  return json as TelegramUploadResponse;
+}
+
+/**
  * Upload media to /api/telegram/upload with real progress tracking (0-100%).
+ * Files > 4 MB automatically stage in Firebase Storage first and forward by URL
+ * so Vercel's ~4.5 MB request body limit is never exceeded.
  */
 export async function uploadMediaToTelegram(params: {
   file: File;
@@ -217,6 +308,11 @@ export async function uploadMediaToTelegram(params: {
     throw new Error(sizeError);
   }
 
+  // Always use Firebase Storage URL relay for large files (> 4 MB) to avoid Vercel 4.5 MB limit
+  if (params.file.size > TELEGRAM_DIRECT_UPLOAD_LIMIT_BYTES) {
+    return uploadViaFirebaseStorageRelay(params);
+  }
+
   const formData = new FormData();
   formData.append('file', params.file, params.file.name);
   formData.append('mediaType', params.mediaType);
@@ -229,40 +325,48 @@ export async function uploadMediaToTelegram(params: {
     formData.append('thumbnail', params.thumbnailFile, params.thumbnailFile.name);
   }
 
-  return new Promise((resolve, reject) => {
-    const xhr = new XMLHttpRequest();
-    xhr.open('POST', '/api/telegram/upload', true);
+  try {
+    return await new Promise<TelegramUploadResponse>((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST', '/api/telegram/upload', true);
 
-    xhr.upload.onprogress = (e) => {
-      if (e.lengthComputable && params.onProgress) {
-        const pct = Math.min(99, Math.round((e.loaded / Math.max(e.total, 1)) * 100));
-        params.onProgress(pct);
-      }
-    };
+      xhr.upload.onprogress = (e) => {
+        if (e.lengthComputable && params.onProgress) {
+          const pct = Math.min(99, Math.round((e.loaded / Math.max(e.total, 1)) * 100));
+          params.onProgress(pct);
+        }
+      };
 
-    xhr.onload = () => {
-      let json: Partial<TelegramUploadResponse> = {};
-      try {
-        json = JSON.parse(xhr.responseText || '{}');
-      } catch {
-        // leave empty
-      }
-      if (xhr.status >= 200 && xhr.status < 300 && json.ok && json.fileId) {
-        params.onProgress?.(100);
-        resolve(json as TelegramUploadResponse);
-      } else {
-        reject(
-          new Error(
-            json.error || `Telegram upload failed (HTTP ${xhr.status}).`,
-          ),
-        );
-      }
-    };
+      xhr.onload = () => {
+        let json: Partial<TelegramUploadResponse> & { description?: string } = {};
+        try {
+          json = JSON.parse(xhr.responseText || '{}');
+        } catch {
+          // leave empty
+        }
+        if (xhr.status >= 200 && xhr.status < 300 && json.ok && json.fileId) {
+          params.onProgress?.(100);
+          resolve(json as TelegramUploadResponse);
+        } else {
+          const err = new Error(
+            json.description || json.error || `Telegram upload failed (HTTP ${xhr.status}).`,
+          ) as Error & { httpStatus?: number };
+          err.httpStatus = xhr.status;
+          reject(err);
+        }
+      };
 
-    xhr.onerror = () => reject(new Error('Network error while uploading media to Telegram.'));
-    xhr.onabort = () => reject(new Error('Upload was cancelled.'));
-    xhr.send(formData);
-  });
+      xhr.onerror = () => reject(new Error('Network error while uploading media to Telegram.'));
+      xhr.onabort = () => reject(new Error('Upload was cancelled.'));
+      xhr.send(formData);
+    });
+  } catch (err: unknown) {
+    const httpStatus = (err as { httpStatus?: number })?.httpStatus;
+    if (httpStatus === 413) {
+      return uploadViaFirebaseStorageRelay(params);
+    }
+    throw err;
+  }
 }
 
 /**
@@ -279,15 +383,17 @@ export async function backupTextPostToTelegram(params: {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(params),
   });
-  const data = (await res.json().catch(() => ({}))) as TelegramBackupResponse;
+  const data = (await res.json().catch(() => ({}))) as TelegramBackupResponse & {
+    description?: string;
+  };
   if (!res.ok || !data.ok) {
-    throw new Error(data.error || `Telegram backup failed (HTTP ${res.status}).`);
+    throw new Error(data.description || data.error || `Telegram backup failed (HTTP ${res.status}).`);
   }
   return data;
 }
 
 /**
- * Verify Telegram Bot Token & Channel Chat ID from Admin Panel.
+ * Verify Telegram Bot Token (getMe) & Channel Chat ID (sendMessage) from Admin Panel.
  */
 export async function testTelegramConnection(): Promise<TelegramTestResponse> {
   const res = await fetch('/api/telegram/test', { method: 'POST' });
@@ -297,6 +403,11 @@ export async function testTelegramConnection(): Promise<TelegramTestResponse> {
     messageId: Number(data.messageId || 0),
     messageUrl: String(data.messageUrl || ''),
     chatTitle: data.chatTitle,
+    botUsername: data.botUsername,
+    botId: data.botId,
+    telegramStatus: data.telegramStatus,
+    telegramErrorCode: data.telegramErrorCode,
+    step: data.step,
     error: data.error,
   };
 }

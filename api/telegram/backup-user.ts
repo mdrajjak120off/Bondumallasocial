@@ -1,5 +1,13 @@
 import type { IncomingMessage, ServerResponse } from 'http';
-import { backupUserToTelegram } from '../../lib/telegramServer';
+import {
+  backupUserToTelegram,
+  formatTelegramErrorResponse,
+  getTelegramConfig,
+  MISSING_TELEGRAM_ENV_ERROR,
+} from '../../lib/telegramServer';
+
+export const runtime = 'nodejs';
+export const maxDuration = 60;
 
 type ApiRequest = IncomingMessage & {
   method?: string;
@@ -35,6 +43,12 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     return;
   }
 
+  if (!getTelegramConfig()) {
+    console.error('[api/telegram/backup-user]', MISSING_TELEGRAM_ENV_ERROR);
+    res.status(503).json({ ok: false, error: MISSING_TELEGRAM_ENV_ERROR });
+    return;
+  }
+
   try {
     const body = req.body || {};
     if (!body.uid || typeof body.uid !== 'string') {
@@ -58,7 +72,8 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
 
     res.status(200).json({ ok: true, ...result });
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : 'Telegram user backup failed.';
-    res.status(msg.includes('not configured') ? 503 : 500).json({ ok: false, error: msg });
+    const { status, body } = formatTelegramErrorResponse(err, 'Telegram user backup failed.');
+    console.error('[api/telegram/backup-user] Error:', JSON.stringify({ status, body }));
+    res.status(status).json(body);
   }
 }

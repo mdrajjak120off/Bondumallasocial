@@ -6,6 +6,8 @@
 
 export const TELEGRAM_MAX_FILE_BYTES = 50 * 1024 * 1024; // 50 MB Telegram Bot API upload limit
 export const TELEGRAM_CACHE_SECONDS = 3600; // 1 hour minimum cache header
+export const MISSING_TELEGRAM_ENV_ERROR =
+  'Missing TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID in environment variables';
 
 export type TelegramMediaType = 'image' | 'video' | 'short' | 'document' | 'text';
 
@@ -33,6 +35,54 @@ export interface TelegramBackupResult {
   date: string;
 }
 
+export interface TelegramTestResult {
+  connected: boolean;
+  messageId: number;
+  messageUrl: string;
+  chatTitle?: string;
+  botUsername?: string;
+  botId?: number;
+  error?: string;
+  telegramStatus?: number;
+  telegramErrorCode?: number;
+  step?: 'env' | 'getMe' | 'sendMessage';
+}
+
+export interface TelegramApiResponse<T = unknown> {
+  ok?: boolean;
+  error_code?: number;
+  description?: string;
+  parameters?: Record<string, unknown>;
+  result?: T;
+}
+
+export class TelegramApiError extends Error {
+  httpStatus: number;
+  telegramStatus?: number;
+  telegramErrorCode?: number;
+  telegramBody?: string;
+  endpoint?: string;
+
+  constructor(
+    message: string,
+    opts: {
+      httpStatus?: number;
+      telegramStatus?: number;
+      telegramErrorCode?: number;
+      telegramBody?: string;
+      endpoint?: string;
+    } = {},
+  ) {
+    super(message);
+    this.name = 'TelegramApiError';
+    this.httpStatus = opts.httpStatus ?? 500;
+    this.telegramStatus = opts.telegramStatus;
+    this.telegramErrorCode = opts.telegramErrorCode;
+    this.telegramBody = opts.telegramBody;
+    this.endpoint = opts.endpoint;
+  }
+}
+
 const SAFE_FILE_ID_REGEX = /^[A-Za-z0-9_-]{8,256}$/;
 
 interface CachedFilePath {
@@ -45,11 +95,163 @@ const filePathCache = new Map<string, CachedFilePath>();
 const FILE_PATH_CACHE_TTL_MS = 30 * 60 * 1000;
 const FILE_PATH_CACHE_MAX = 500;
 
+function cleanEnvValue(raw?: string): string {
+  if (!raw) return '';
+  let val = raw.replace(/\r/g, '').trim();
+  if (
+    (val.startsWith('"') && val.endsWith('"')) ||
+    (val.startsWith("'") && val.endsWith("'"))
+  ) {
+    val = val.slice(1, -1).trim();
+  }
+  return val;
+}
+
+/**
+ * Read and sanitize TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID from server env vars.
+ * Trims whitespace/newlines while preserving chat ID format verbatim (e.g. -100...).
+ */
 export function getTelegramConfig(): TelegramConfig | null {
-  const botToken = (process.env.TELEGRAM_BOT_TOKEN || '').trim();
-  const chatId = (process.env.TELEGRAM_CHAT_ID || '').trim();
+  const botToken = cleanEnvValue(process.env.TELEGRAM_BOT_TOKEN);
+  const chatId = cleanEnvValue(process.env.TELEGRAM_CHAT_ID);
   if (!botToken || !chatId) return null;
   return { botToken, chatId };
+}
+
+/**
+ * Throw a clear 503 error when TELEGRAM_BOT_TOKEN or TELEGRAM_CHAT_ID is missing.
+ */
+export function requireTelegramConfig(): TelegramConfig {
+  const botToken = cleanEnvValue(process.env.TELEGRAM_BOT_TOKEN);
+  const chatId = cleanEnvValue(process.env.TELEGRAM_CHAT_ID);
+  if (!botToken || !chatId) {
+    const missing: string[] = [];
+    if (!botToken) missing.push('TELEGRAM_BOT_TOKEN');
+    if (!chatId) missing.push('TELEGRAM_CHAT_ID');
+    console.error('[Telegram] Missing environment variables:', missing.join(', '));
+    throw new TelegramApiError(MISSING_TELEGRAM_ENV_ERROR, { httpStatus: 503 });
+  }
+  return { botToken, chatId };
+}
+
+/**
+ * Mask any occurrence of the bot token before logging to stdout/stderr.
+ */
+function redactToken(text: string, botToken: string): string {
+  if (!botToken || !text) return text;
+  return text.split(botToken).join('[REDACTED_TOKEN]');
+}
+
+/**
+ * Call the Telegram Bot API with full error logging (HTTP status + full response body).
+ * Preserves the exact Telegram "description" field for frontend diagnostics.
+ */
+async function callTelegramApi<T = Record<string, unknown>>(
+  config: TelegramConfig,
+  endpoint: string,
+  init: RequestInit,
+  contextLabel?: string,
+): Promise<{ status: number; data: TelegramApiResponse<T>; rawText: string }> {
+  const url = `${getTelegramApiBase(config.botToken)}/${endpoint}`;
+  let response: Response;
+  try {
+    response = await fetch(url, init);
+  } catch (err: unknown) {
+    const rawMsg = err instanceof Error ? err.message : String(err);
+    const safeMsg = redactToken(rawMsg, config.botToken);
+    console.error(`[Telegram:${endpoint}] Network error (${contextLabel || 'request'}):`, safeMsg);
+    throw new TelegramApiError(`Telegram network error on ${endpoint}: ${safeMsg}`, {
+      httpStatus: 502,
+      endpoint,
+    });
+  }
+
+  const rawText = await response.text();
+  const safeRawText = redactToken(rawText, config.botToken);
+
+  let data: TelegramApiResponse<T> = {};
+  try {
+    data = JSON.parse(rawText) as TelegramApiResponse<T>;
+  } catch {
+    // Non-JSON response body from Telegram or proxy
+  }
+
+  if (!response.ok || !data.ok) {
+    const errorCode = typeof data.error_code === 'number' ? data.error_code : response.status;
+    const description =
+      (typeof data.description === 'string' && data.description.trim()) ||
+      safeRawText.slice(0, 400) ||
+      `Telegram ${endpoint} failed (HTTP ${response.status}).`;
+
+    console.error(
+      `[Telegram:${endpoint}] FAILED`,
+      JSON.stringify({
+        context: contextLabel || endpoint,
+        httpStatus: response.status,
+        errorCode,
+        description,
+        chatIdPrefix: config.chatId.slice(0, 6),
+        body: safeRawText.slice(0, 1200),
+      }),
+    );
+
+    const mappedStatus =
+      response.status === 400 ||
+      response.status === 401 ||
+      response.status === 403 ||
+      response.status === 404 ||
+      response.status === 413 ||
+      response.status === 429
+        ? response.status
+        : 502;
+
+    throw new TelegramApiError(description, {
+      httpStatus: mappedStatus,
+      telegramStatus: response.status,
+      telegramErrorCode: errorCode,
+      telegramBody: safeRawText.slice(0, 1200),
+      endpoint,
+    });
+  }
+
+  return { status: response.status, data, rawText: safeRawText };
+}
+
+/**
+ * Format any caught error into a safe HTTP status + JSON body containing the real Telegram error.
+ */
+export function formatTelegramErrorResponse(
+  err: unknown,
+  fallbackMessage = 'Telegram request failed.',
+): { status: number; body: Record<string, unknown> } {
+  if (err instanceof TelegramApiError) {
+    return {
+      status: err.httpStatus,
+      body: {
+        ok: false,
+        error: err.message,
+        description: err.message,
+        telegramStatus: err.telegramStatus,
+        telegramErrorCode: err.telegramErrorCode,
+        endpoint: err.endpoint,
+      },
+    };
+  }
+  const msg = err instanceof Error ? err.message : fallbackMessage;
+  const status =
+    msg.includes('Missing TELEGRAM_BOT_TOKEN') || msg.includes('not configured')
+      ? 503
+      : msg.includes('exceeds')
+        ? 413
+        : 500;
+  return {
+    status,
+    body: {
+      ok: false,
+      error: msg,
+      description: msg,
+    },
+  };
 }
 
 export function isValidTelegramFileId(fileId: string): boolean {
@@ -114,7 +316,103 @@ export function detectMimeType(filePath: string, fallback = 'application/octet-s
 }
 
 /**
+ * SSRF protection: only allow forwarding HTTPS URLs hosted on Firebase Storage.
+ */
+export function isAllowedRelayUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'https:') return false;
+    if (parsed.username || parsed.password) return false;
+    const host = parsed.hostname.toLowerCase();
+    return (
+      host === 'firebasestorage.googleapis.com' ||
+      host.endsWith('.firebasestorage.app') ||
+      host === 'storage.googleapis.com'
+    );
+  } catch {
+    return false;
+  }
+}
+
+interface TelegramMediaMessageResult {
+  message_id?: number;
+  photo?: Array<{ file_id: string; file_unique_id: string; file_size?: number }>;
+  video?: { file_id: string; file_unique_id: string; file_size?: number; mime_type?: string };
+  document?: { file_id: string; file_unique_id: string; file_size?: number; mime_type?: string };
+}
+
+function extractMediaUploadResult(params: {
+  msg: TelegramMediaMessageResult;
+  endpoint: 'sendPhoto' | 'sendVideo' | 'sendDocument';
+  mediaType: Exclude<TelegramMediaType, 'text'>;
+  fallbackSize: number;
+  fallbackMime: string;
+  chatId: string;
+  caption: string;
+}): TelegramUploadResult {
+  const { msg, endpoint } = params;
+  const messageId = Number(msg.message_id || 0);
+
+  let fileId = '';
+  let fileUniqueId = '';
+  let fileSize = params.fallbackSize;
+  let mimeType = params.fallbackMime || 'application/octet-stream';
+
+  if (endpoint === 'sendPhoto' && Array.isArray(msg.photo) && msg.photo.length > 0) {
+    const largest = msg.photo[msg.photo.length - 1];
+    fileId = largest.file_id;
+    fileUniqueId = largest.file_unique_id;
+    fileSize = Number(largest.file_size || params.fallbackSize);
+    mimeType = 'image/jpeg';
+  } else if (endpoint === 'sendVideo' && msg.video) {
+    fileId = msg.video.file_id;
+    fileUniqueId = msg.video.file_unique_id;
+    fileSize = Number(msg.video.file_size || params.fallbackSize);
+    mimeType = msg.video.mime_type || params.fallbackMime || 'video/mp4';
+  } else if (msg.document) {
+    fileId = msg.document.file_id;
+    fileUniqueId = msg.document.file_unique_id;
+    fileSize = Number(msg.document.file_size || params.fallbackSize);
+    mimeType = msg.document.mime_type || params.fallbackMime || 'application/octet-stream';
+  }
+
+  if (!fileId) {
+    throw new TelegramApiError('Telegram accepted the upload but did not return a file_id.', {
+      httpStatus: 502,
+      endpoint,
+    });
+  }
+
+  return {
+    fileId,
+    fileUniqueId,
+    messageId,
+    fileSize,
+    mimeType,
+    mediaType: params.mediaType,
+    messageUrl: buildTelegramMessageUrl(params.chatId, messageId),
+    proxyUrl: `/api/telegram/file/${encodeURIComponent(fileId)}`,
+    caption: params.caption,
+  };
+}
+
+function resolveTelegramMediaEndpoint(
+  mediaType: Exclude<TelegramMediaType, 'text'>,
+  mimeType: string,
+): { endpoint: 'sendPhoto' | 'sendVideo' | 'sendDocument'; fileField: 'photo' | 'video' | 'document' } {
+  const mime = (mimeType || '').toLowerCase();
+  if (mediaType === 'image' && mime.startsWith('image/')) {
+    return { endpoint: 'sendPhoto', fileField: 'photo' };
+  }
+  if ((mediaType === 'video' || mediaType === 'short') && mime.startsWith('video/')) {
+    return { endpoint: 'sendVideo', fileField: 'video' };
+  }
+  return { endpoint: 'sendDocument', fileField: 'document' };
+}
+
+/**
  * Upload an image, video, short, or document buffer to the configured Telegram channel.
+ * Uses native Node FormData + Blob with filename & MIME type (never sets Content-Type manually).
  */
 export async function uploadBufferToTelegram(params: {
   buffer: Buffer;
@@ -127,46 +425,38 @@ export async function uploadBufferToTelegram(params: {
   thumbnailBuffer?: Buffer;
   thumbnailName?: string;
 }): Promise<TelegramUploadResult> {
-  const config = getTelegramConfig();
-  if (!config) {
-    throw new Error('Telegram server credentials (TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID) are not configured.');
-  }
+  const config = requireTelegramConfig();
 
-  if (params.buffer.length === 0) {
-    throw new Error('Uploaded file is empty.');
+  if (!params.buffer || params.buffer.length === 0) {
+    throw new TelegramApiError('Uploaded file is empty.', { httpStatus: 400 });
   }
   if (params.buffer.length > TELEGRAM_MAX_FILE_BYTES) {
-    throw new Error('File exceeds maximum allowed size of 50 MB.');
+    throw new TelegramApiError('File exceeds maximum allowed size of 50 MB.', { httpStatus: 413 });
   }
 
-  const safeFilename = sanitizeField(params.filename || 'upload.bin', 120).replace(
-    /[^a-zA-Z0-9._-]/g,
-    '_',
-  );
+  const safeFilename =
+    sanitizeField(params.filename || 'upload.bin', 120).replace(/[^a-zA-Z0-9._-]/g, '_') ||
+    'upload.bin';
+  const resolvedMime = params.mimeType || detectMimeType(safeFilename, 'application/octet-stream');
   const caption = buildTelegramCaption({
     username: params.username,
     mediaType: params.mediaType,
     postId: params.postId,
   });
 
+  const { endpoint, fileField } = resolveTelegramMediaEndpoint(params.mediaType, resolvedMime);
+
   const formData = new FormData();
   formData.append('chat_id', config.chatId);
   formData.append('caption', caption);
 
-  let endpoint = 'sendDocument';
-  let fileField = 'document';
-
-  if (params.mediaType === 'image' && params.mimeType.startsWith('image/')) {
-    endpoint = 'sendPhoto';
-    fileField = 'photo';
-  } else if (
-    (params.mediaType === 'video' || params.mediaType === 'short') &&
-    params.mimeType.startsWith('video/')
-  ) {
-    endpoint = 'sendVideo';
-    fileField = 'video';
+  if (endpoint === 'sendVideo') {
     formData.append('supports_streaming', 'true');
-    if (params.durationSeconds && Number.isFinite(params.durationSeconds) && params.durationSeconds > 0) {
+    if (
+      params.durationSeconds &&
+      Number.isFinite(params.durationSeconds) &&
+      params.durationSeconds > 0
+    ) {
       formData.append('duration', String(Math.round(params.durationSeconds)));
     }
     if (params.thumbnailBuffer && params.thumbnailBuffer.length > 0) {
@@ -175,72 +465,161 @@ export async function uploadBufferToTelegram(params: {
     }
   }
 
-  const blob = new Blob([new Uint8Array(params.buffer)], {
-    type: params.mimeType || 'application/octet-stream',
-  });
-  formData.append(fileField, blob, safeFilename);
+  const fileBlob = new Blob([new Uint8Array(params.buffer)], { type: resolvedMime });
+  formData.append(fileField, fileBlob, safeFilename);
 
-  const response = await fetch(`${getTelegramApiBase(config.botToken)}/${endpoint}`, {
-    method: 'POST',
-    body: formData,
-  });
+  // IMPORTANT: Do NOT set Content-Type header manually — fetch sets multipart boundary automatically.
+  const { data } = await callTelegramApi<TelegramMediaMessageResult>(
+    config,
+    endpoint,
+    {
+      method: 'POST',
+      body: formData,
+    },
+    `buffer:${params.mediaType}:${safeFilename}:${params.buffer.length}B`,
+  );
 
-  const data = (await response.json().catch(() => ({}))) as {
-    ok?: boolean;
-    description?: string;
-    result?: {
-      message_id?: number;
-      photo?: Array<{ file_id: string; file_unique_id: string; file_size?: number }>;
-      video?: { file_id: string; file_unique_id: string; file_size?: number; mime_type?: string };
-      document?: { file_id: string; file_unique_id: string; file_size?: number; mime_type?: string };
-    };
-  };
-
-  if (!response.ok || !data.ok || !data.result) {
-    throw new Error(data.description || `Telegram ${endpoint} failed (HTTP ${response.status}).`);
+  if (!data.result) {
+    throw new TelegramApiError(`Telegram ${endpoint} succeeded without a result payload.`, {
+      httpStatus: 502,
+      endpoint,
+    });
   }
 
-  const msg = data.result;
-  const messageId = Number(msg.message_id || 0);
-
-  let fileId = '';
-  let fileUniqueId = '';
-  let fileSize = params.buffer.length;
-  let mimeType = params.mimeType || 'application/octet-stream';
-
-  if (endpoint === 'sendPhoto' && Array.isArray(msg.photo) && msg.photo.length > 0) {
-    const largest = msg.photo[msg.photo.length - 1];
-    fileId = largest.file_id;
-    fileUniqueId = largest.file_unique_id;
-    fileSize = Number(largest.file_size || params.buffer.length);
-    mimeType = 'image/jpeg';
-  } else if (endpoint === 'sendVideo' && msg.video) {
-    fileId = msg.video.file_id;
-    fileUniqueId = msg.video.file_unique_id;
-    fileSize = Number(msg.video.file_size || params.buffer.length);
-    mimeType = msg.video.mime_type || params.mimeType || 'video/mp4';
-  } else if (msg.document) {
-    fileId = msg.document.file_id;
-    fileUniqueId = msg.document.file_unique_id;
-    fileSize = Number(msg.document.file_size || params.buffer.length);
-    mimeType = msg.document.mime_type || params.mimeType || 'application/octet-stream';
-  }
-
-  if (!fileId) {
-    throw new Error('Telegram accepted the upload but did not return a file_id.');
-  }
-
-  return {
-    fileId,
-    fileUniqueId,
-    messageId,
-    fileSize,
-    mimeType,
+  return extractMediaUploadResult({
+    msg: data.result,
+    endpoint,
     mediaType: params.mediaType,
-    messageUrl: buildTelegramMessageUrl(config.chatId, messageId),
-    proxyUrl: `/api/telegram/file/${encodeURIComponent(fileId)}`,
+    fallbackSize: params.buffer.length,
+    fallbackMime: resolvedMime,
+    chatId: config.chatId,
     caption,
+  });
+}
+
+/**
+ * Forward a large file already uploaded to Firebase Storage to Telegram via its download URL.
+ * Bypasses Vercel's ~4.5 MB request body limit. Falls back to server-side download + FormData
+ * if Telegram rejects fetching the remote URL directly.
+ */
+export async function uploadUrlToTelegram(params: {
+  fileUrl: string;
+  filename: string;
+  mimeType: string;
+  mediaType: Exclude<TelegramMediaType, 'text'>;
+  username: string;
+  postId: string;
+  fileSize?: number;
+  durationSeconds?: number;
+}): Promise<TelegramUploadResult> {
+  const config = requireTelegramConfig();
+
+  const fileUrl = String(params.fileUrl || '').trim();
+  if (!isAllowedRelayUrl(fileUrl)) {
+    throw new TelegramApiError(
+      'Invalid relay URL. Only HTTPS Firebase Storage URLs are permitted.',
+      { httpStatus: 400 },
+    );
+  }
+
+  const safeFilename =
+    sanitizeField(params.filename || 'upload.bin', 120).replace(/[^a-zA-Z0-9._-]/g, '_') ||
+    'upload.bin';
+  const resolvedMime = params.mimeType || detectMimeType(safeFilename, 'application/octet-stream');
+  const caption = buildTelegramCaption({
+    username: params.username,
+    mediaType: params.mediaType,
+    postId: params.postId,
+  });
+  const { endpoint, fileField } = resolveTelegramMediaEndpoint(params.mediaType, resolvedMime);
+
+  // Attempt 1: Pass Firebase Storage download URL straight to Telegram (zero server RAM overhead)
+  const payload: Record<string, unknown> = {
+    chat_id: config.chatId,
+    caption,
+    [fileField]: fileUrl,
   };
+  if (endpoint === 'sendVideo') {
+    payload.supports_streaming = true;
+    if (
+      params.durationSeconds &&
+      Number.isFinite(params.durationSeconds) &&
+      params.durationSeconds > 0
+    ) {
+      payload.duration = Math.round(params.durationSeconds);
+    }
+  }
+
+  try {
+    const { data } = await callTelegramApi<TelegramMediaMessageResult>(
+      config,
+      endpoint,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      },
+      `url:${params.mediaType}:${safeFilename}`,
+    );
+
+    if (data.result) {
+      return extractMediaUploadResult({
+        msg: data.result,
+        endpoint,
+        mediaType: params.mediaType,
+        fallbackSize: Number(params.fileSize || 0),
+        fallbackMime: resolvedMime,
+        chatId: config.chatId,
+        caption,
+      });
+    }
+  } catch (urlErr: unknown) {
+    // Only fall back to server-side download if Telegram couldn't fetch the URL directly
+    const msg = urlErr instanceof Error ? urlErr.message : '';
+    const isUrlFetchError =
+      /failed to get HTTP URL|wrong file identifier|WEBPAGE_|IMAGE_PROCESS_FAILED|bad request/i.test(
+        msg,
+      );
+    if (!isUrlFetchError) {
+      throw urlErr;
+    }
+    console.warn(`[Telegram:${endpoint}] Direct URL send failed ("${msg}"), downloading server-side to forward...`);
+  }
+
+  // Attempt 2: Download from Firebase Storage server-side (strictly capped at 50 MB) and upload via FormData
+  const fileRes = await fetch(fileUrl);
+  if (!fileRes.ok) {
+    throw new TelegramApiError(
+      `Failed to download file from Firebase Storage (HTTP ${fileRes.status}).`,
+      { httpStatus: 502, endpoint },
+    );
+  }
+  const contentLen = Number(fileRes.headers.get('content-length') || 0);
+  if (contentLen > TELEGRAM_MAX_FILE_BYTES) {
+    throw new TelegramApiError('File exceeds maximum allowed size of 50 MB.', {
+      httpStatus: 413,
+      endpoint,
+    });
+  }
+
+  const arrayBuf = await fileRes.arrayBuffer();
+  const buffer = Buffer.from(arrayBuf);
+  if (buffer.length > TELEGRAM_MAX_FILE_BYTES) {
+    throw new TelegramApiError('File exceeds maximum allowed size of 50 MB.', {
+      httpStatus: 413,
+      endpoint,
+    });
+  }
+
+  return uploadBufferToTelegram({
+    buffer,
+    filename: safeFilename,
+    mimeType: fileRes.headers.get('content-type') || resolvedMime,
+    mediaType: params.mediaType,
+    username: params.username,
+    postId: params.postId,
+    durationSeconds: params.durationSeconds,
+  });
 }
 
 /**
@@ -252,10 +631,7 @@ export async function backupTextToTelegram(params: {
   postId: string;
   date?: string;
 }): Promise<TelegramBackupResult> {
-  const config = getTelegramConfig();
-  if (!config) {
-    throw new Error('Telegram server credentials (TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID) are not configured.');
-  }
+  const config = requireTelegramConfig();
 
   const safeUser = sanitizeField(params.username || 'Member', 80);
   const safePostId = sanitizeField(params.postId || 'pending', 128);
@@ -263,30 +639,32 @@ export async function backupTextToTelegram(params: {
   const safeBody = String(params.text || '').trim().slice(0, 3500);
 
   if (!safeBody) {
-    throw new Error('Post text cannot be empty for backup.');
+    throw new TelegramApiError('Post text cannot be empty for backup.', { httpStatus: 400 });
   }
 
   const header = `User: ${safeUser} | Type: text | PostID: ${safePostId} | Date: ${dateStr}`;
   const messageText = `${header}\n\n${safeBody}`.slice(0, 4090);
 
-  const response = await fetch(`${getTelegramApiBase(config.botToken)}/sendMessage`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      chat_id: config.chatId,
-      text: messageText,
-      disable_web_page_preview: false,
-    }),
-  });
+  const { data } = await callTelegramApi<{ message_id?: number }>(
+    config,
+    'sendMessage',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        chat_id: config.chatId,
+        text: messageText,
+        disable_web_page_preview: false,
+      }),
+    },
+    `text:${safePostId}`,
+  );
 
-  const data = (await response.json().catch(() => ({}))) as {
-    ok?: boolean;
-    description?: string;
-    result?: { message_id?: number };
-  };
-
-  if (!response.ok || !data.ok || !data.result?.message_id) {
-    throw new Error(data.description || `Telegram sendMessage failed (HTTP ${response.status}).`);
+  if (!data.result?.message_id) {
+    throw new TelegramApiError('Telegram sendMessage did not return a message_id.', {
+      httpStatus: 502,
+      endpoint: 'sendMessage',
+    });
   }
 
   const messageId = Number(data.result.message_id);
@@ -299,64 +677,88 @@ export async function backupTextToTelegram(params: {
 }
 
 /**
- * Send a test message to verify bot token + channel permissions from Admin Panel.
+ * Verify bot token via getMe AND channel write permission via sendMessage ("✅ Telegram backup connected").
  */
-export async function testTelegramConnection(): Promise<{
-  connected: boolean;
-  messageId: number;
-  messageUrl: string;
-  chatTitle?: string;
-  error?: string;
-}> {
-  const config = getTelegramConfig();
-  if (!config) {
-    return {
-      connected: false,
-      messageId: 0,
-      messageUrl: '',
-      error: 'Missing TELEGRAM_BOT_TOKEN or TELEGRAM_CHAT_ID environment variables on the server.',
-    };
-  }
-
+export async function testTelegramConnection(): Promise<TelegramTestResult> {
+  let config: TelegramConfig;
   try {
-    const text = `Bondhumela Telegram Storage Test | Status: OK | Date: ${new Date().toISOString()}`;
-    const response = await fetch(`${getTelegramApiBase(config.botToken)}/sendMessage`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        chat_id: config.chatId,
-        text,
-      }),
-    });
-
-    const data = (await response.json().catch(() => ({}))) as {
-      ok?: boolean;
-      description?: string;
-      result?: { message_id?: number; chat?: { title?: string } };
-    };
-
-    if (!response.ok || !data.ok || !data.result?.message_id) {
-      return {
-        connected: false,
-        messageId: 0,
-        messageUrl: '',
-        error: data.description || `Telegram API error (HTTP ${response.status}).`,
-      };
-    }
-
-    const messageId = Number(data.result.message_id);
-    return {
-      connected: true,
-      messageId,
-      messageUrl: buildTelegramMessageUrl(config.chatId, messageId),
-      chatTitle: data.result.chat?.title || '',
-    };
+    config = requireTelegramConfig();
   } catch (err: unknown) {
     return {
       connected: false,
       messageId: 0,
       messageUrl: '',
-      error: err instanceof Error ? err.message : 'Unable to reach Telegram API.',
+      step: 'env',
+      error: err instanceof Error ? err.message : MISSING_TELEGRAM_ENV_ERROR,
+    };
+  }
+
+  let botUsername = '';
+  let botId = 0;
+
+  // Step 1: Verify bot token via getMe
+  try {
+    const { data } = await callTelegramApi<{ id?: number; username?: string }>(
+      config,
+      'getMe',
+      { method: 'GET' },
+      'health-check:getMe',
+    );
+    botUsername = data.result?.username || '';
+    botId = Number(data.result?.id || 0);
+  } catch (err: unknown) {
+    const tgErr = err instanceof TelegramApiError ? err : null;
+    return {
+      connected: false,
+      messageId: 0,
+      messageUrl: '',
+      step: 'getMe',
+      telegramStatus: tgErr?.telegramStatus,
+      telegramErrorCode: tgErr?.telegramErrorCode,
+      error: err instanceof Error ? err.message : 'Telegram getMe failed.',
+    };
+  }
+
+  // Step 2: Send confirmation message to configured channel
+  try {
+    const { data } = await callTelegramApi<{
+      message_id?: number;
+      chat?: { title?: string; username?: string };
+    }>(
+      config,
+      'sendMessage',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          chat_id: config.chatId,
+          text: `✅ Telegram backup connected\nBot: @${botUsername || 'bot'}\nTime: ${new Date().toISOString()}`,
+        }),
+      },
+      'health-check:sendMessage',
+    );
+
+    const messageId = Number(data.result?.message_id || 0);
+    return {
+      connected: true,
+      messageId,
+      messageUrl: buildTelegramMessageUrl(config.chatId, messageId),
+      chatTitle: data.result?.chat?.title || data.result?.chat?.username || '',
+      botUsername,
+      botId,
+    };
+  } catch (err: unknown) {
+    const tgErr = err instanceof TelegramApiError ? err : null;
+    return {
+      connected: false,
+      messageId: 0,
+      messageUrl: '',
+      botUsername,
+      botId,
+      step: 'sendMessage',
+      telegramStatus: tgErr?.telegramStatus,
+      telegramErrorCode: tgErr?.telegramErrorCode,
+      error: err instanceof Error ? err.message : 'Telegram sendMessage failed.',
     };
   }
 }
@@ -366,12 +768,9 @@ export async function testTelegramConnection(): Promise<{
  */
 export async function resolveTelegramFilePath(fileId: string, forceRefresh = false): Promise<string> {
   if (!isValidTelegramFileId(fileId)) {
-    throw new Error('Invalid Telegram file_id.');
+    throw new TelegramApiError('Invalid Telegram file_id.', { httpStatus: 400 });
   }
-  const config = getTelegramConfig();
-  if (!config) {
-    throw new Error('Telegram server credentials are not configured.');
-  }
+  const config = requireTelegramConfig();
 
   if (!forceRefresh) {
     const cached = filePathCache.get(fileId);
@@ -380,21 +779,23 @@ export async function resolveTelegramFilePath(fileId: string, forceRefresh = fal
     }
   }
 
-  const url = `${getTelegramApiBase(config.botToken)}/getFile?file_id=${encodeURIComponent(fileId)}`;
-  const response = await fetch(url);
-  const data = (await response.json().catch(() => ({}))) as {
-    ok?: boolean;
-    description?: string;
-    result?: { file_path?: string };
-  };
+  const { data } = await callTelegramApi<{ file_path?: string }>(
+    config,
+    `getFile?file_id=${encodeURIComponent(fileId)}`,
+    { method: 'GET' },
+    `getFile:${fileId.slice(0, 12)}`,
+  );
 
-  if (!response.ok || !data.ok || !data.result?.file_path) {
-    throw new Error(data.description || `Telegram getFile failed (HTTP ${response.status}).`);
+  if (!data.result?.file_path) {
+    throw new TelegramApiError('Telegram getFile did not return a file_path.', {
+      httpStatus: 502,
+      endpoint: 'getFile',
+    });
   }
 
   const filePath = data.result.file_path.replace(/^\/+/, '');
   if (filePath.includes('..')) {
-    throw new Error('Invalid file path returned by Telegram.');
+    throw new TelegramApiError('Invalid file path returned by Telegram.', { httpStatus: 502 });
   }
 
   if (filePathCache.size >= FILE_PATH_CACHE_MAX) {
@@ -416,10 +817,7 @@ export async function fetchTelegramFileStream(
   contentType: string;
   filePath: string;
 }> {
-  const config = getTelegramConfig();
-  if (!config) {
-    throw new Error('Telegram server credentials are not configured.');
-  }
+  const config = requireTelegramConfig();
 
   let filePath = await resolveTelegramFilePath(fileId);
   const headers: Record<string, string> = {};
@@ -448,7 +846,8 @@ export async function fetchTelegramFileStream(
 /* User Account Auto-Backup & Daily Full JSON Backup Helpers                  */
 /* -------------------------------------------------------------------------- */
 
-const SENSITIVE_KEY_PATTERN = /^(password|passwordhash|otp|otpcode|secret|token|idtoken|accesstoken|refreshtoken|credential|pin|cvv)$/i;
+const SENSITIVE_KEY_PATTERN =
+  /^(password|passwordhash|otp|otpcode|secret|token|idtoken|accesstoken|refreshtoken|credential|pin|cvv)$/i;
 
 /**
  * Recursively strip any sensitive credential keys before sending data to Telegram.
@@ -489,14 +888,11 @@ export interface UserBackupPayload {
  * NEVER accepts or forwards passwords, OTPs, or tokens.
  */
 export async function backupUserToTelegram(payload: UserBackupPayload): Promise<TelegramBackupResult> {
-  const config = getTelegramConfig();
-  if (!config) {
-    throw new Error('Telegram server credentials (TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID) are not configured.');
-  }
+  const config = requireTelegramConfig();
 
   const uid = sanitizeField(payload.uid, 128);
   if (!uid) {
-    throw new Error('User ID (uid) is required.');
+    throw new TelegramApiError('User ID (uid) is required.', { httpStatus: 400 });
   }
 
   const name = sanitizeField(payload.name || 'Member', 80);
@@ -527,7 +923,7 @@ export async function backupUserToTelegram(payload: UserBackupPayload): Promise<
   const formattedText = lines.join('\n').slice(0, 1020);
   const fullMessageText = lines.join('\n').slice(0, 4090);
 
-  // Try sendPhoto if a valid remote URL or data:image is supplied
+  // Try sendPhoto if a valid remote URL, Telegram file_id, or data:image is supplied
   const rawPhoto = String(payload.photoUrl || '').trim();
   let photoBuffer: Buffer | null = null;
   let remotePhotoUrl = '';
@@ -545,21 +941,22 @@ export async function backupUserToTelegram(payload: UserBackupPayload): Promise<
     const existingFileId = rawPhoto.split('/').pop() || '';
     if (isValidTelegramFileId(existingFileId)) {
       try {
-        const sendRes = await fetch(`${getTelegramApiBase(config.botToken)}/sendPhoto`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            chat_id: config.chatId,
-            photo: existingFileId,
-            caption: formattedText,
-          }),
-        });
-        const sendData = (await sendRes.json().catch(() => ({}))) as {
-          ok?: boolean;
-          result?: { message_id?: number };
-        };
-        if (sendRes.ok && sendData.ok && sendData.result?.message_id) {
-          const messageId = Number(sendData.result.message_id);
+        const { data } = await callTelegramApi<{ message_id?: number }>(
+          config,
+          'sendPhoto',
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              chat_id: config.chatId,
+              photo: existingFileId,
+              caption: formattedText,
+            }),
+          },
+          `user-photo-id:${uid}`,
+        );
+        if (data.result?.message_id) {
+          const messageId = Number(data.result.message_id);
           return {
             messageId,
             messageUrl: buildTelegramMessageUrl(config.chatId, messageId),
@@ -585,16 +982,14 @@ export async function backupUserToTelegram(payload: UserBackupPayload): Promise<
         new Blob([new Uint8Array(photoBuffer)], { type: 'image/jpeg' }),
         `profile_${uid}.jpg`,
       );
-      const sendRes = await fetch(`${getTelegramApiBase(config.botToken)}/sendPhoto`, {
-        method: 'POST',
-        body: formData,
-      });
-      const sendData = (await sendRes.json().catch(() => ({}))) as {
-        ok?: boolean;
-        result?: { message_id?: number };
-      };
-      if (sendRes.ok && sendData.ok && sendData.result?.message_id) {
-        const messageId = Number(sendData.result.message_id);
+      const { data } = await callTelegramApi<{ message_id?: number }>(
+        config,
+        'sendPhoto',
+        { method: 'POST', body: formData },
+        `user-photo-buf:${uid}`,
+      );
+      if (data.result?.message_id) {
+        const messageId = Number(data.result.message_id);
         return {
           messageId,
           messageUrl: buildTelegramMessageUrl(config.chatId, messageId),
@@ -607,21 +1002,22 @@ export async function backupUserToTelegram(payload: UserBackupPayload): Promise<
     }
   } else if (remotePhotoUrl) {
     try {
-      const sendRes = await fetch(`${getTelegramApiBase(config.botToken)}/sendPhoto`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          chat_id: config.chatId,
-          photo: remotePhotoUrl,
-          caption: formattedText,
-        }),
-      });
-      const sendData = (await sendRes.json().catch(() => ({}))) as {
-        ok?: boolean;
-        result?: { message_id?: number };
-      };
-      if (sendRes.ok && sendData.ok && sendData.result?.message_id) {
-        const messageId = Number(sendData.result.message_id);
+      const { data } = await callTelegramApi<{ message_id?: number }>(
+        config,
+        'sendPhoto',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            chat_id: config.chatId,
+            photo: remotePhotoUrl,
+            caption: formattedText,
+          }),
+        },
+        `user-photo-url:${uid}`,
+      );
+      if (data.result?.message_id) {
+        const messageId = Number(data.result.message_id);
         return {
           messageId,
           messageUrl: buildTelegramMessageUrl(config.chatId, messageId),
@@ -635,23 +1031,25 @@ export async function backupUserToTelegram(payload: UserBackupPayload): Promise<
   }
 
   // Fallback / text-only user backup message
-  const response = await fetch(`${getTelegramApiBase(config.botToken)}/sendMessage`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      chat_id: config.chatId,
-      text: fullMessageText,
-    }),
-  });
+  const { data } = await callTelegramApi<{ message_id?: number }>(
+    config,
+    'sendMessage',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        chat_id: config.chatId,
+        text: fullMessageText,
+      }),
+    },
+    `user-msg:${uid}`,
+  );
 
-  const data = (await response.json().catch(() => ({}))) as {
-    ok?: boolean;
-    description?: string;
-    result?: { message_id?: number };
-  };
-
-  if (!response.ok || !data.ok || !data.result?.message_id) {
-    throw new Error(data.description || `Telegram user backup failed (HTTP ${response.status}).`);
+  if (!data.result?.message_id) {
+    throw new TelegramApiError('Telegram sendMessage did not return a message_id.', {
+      httpStatus: 502,
+      endpoint: 'sendMessage',
+    });
   }
 
   const messageId = Number(data.result.message_id);
@@ -667,7 +1065,7 @@ export async function backupUserToTelegram(payload: UserBackupPayload): Promise<
  * Constant-time check for CRON_SECRET header verification.
  */
 export async function verifyCronSecret(provided: string | undefined): Promise<boolean> {
-  const expected = (process.env.CRON_SECRET || '').trim();
+  const expected = cleanEnvValue(process.env.CRON_SECRET);
   if (!expected || !provided) return false;
   const clean = provided.replace(/^Bearer\s+/i, '').trim();
   if (!clean) return false;
@@ -724,10 +1122,7 @@ export async function sendDailyBackupDocument(params: {
   dateKey?: string;
   trigger?: string;
 }): Promise<TelegramBackupResult & { filename: string; fileSize: number }> {
-  const config = getTelegramConfig();
-  if (!config) {
-    throw new Error('Telegram server credentials (TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID) are not configured.');
-  }
+  const config = requireTelegramConfig();
 
   const now = new Date();
   const dateKey =
@@ -745,7 +1140,10 @@ export async function sendDailyBackupDocument(params: {
 
   const jsonBuffer = Buffer.from(JSON.stringify(sanitized, null, 2), 'utf8');
   if (jsonBuffer.length > TELEGRAM_MAX_FILE_BYTES) {
-    throw new Error('Daily backup JSON exceeds Telegram 50 MB document limit.');
+    throw new TelegramApiError('Daily backup JSON exceeds Telegram 50 MB document limit.', {
+      httpStatus: 413,
+      endpoint: 'sendDocument',
+    });
   }
 
   const arrCount = (key: string) =>
@@ -769,19 +1167,18 @@ export async function sendDailyBackupDocument(params: {
     filename,
   );
 
-  const response = await fetch(`${getTelegramApiBase(config.botToken)}/sendDocument`, {
-    method: 'POST',
-    body: formData,
-  });
+  const { data } = await callTelegramApi<{ message_id?: number }>(
+    config,
+    'sendDocument',
+    { method: 'POST', body: formData },
+    `daily-backup:${filename}:${jsonBuffer.length}B`,
+  );
 
-  const data = (await response.json().catch(() => ({}))) as {
-    ok?: boolean;
-    description?: string;
-    result?: { message_id?: number };
-  };
-
-  if (!response.ok || !data.ok || !data.result?.message_id) {
-    throw new Error(data.description || `Telegram sendDocument failed (HTTP ${response.status}).`);
+  if (!data.result?.message_id) {
+    throw new TelegramApiError('Telegram sendDocument did not return a message_id.', {
+      httpStatus: 502,
+      endpoint: 'sendDocument',
+    });
   }
 
   const messageId = Number(data.result.message_id);

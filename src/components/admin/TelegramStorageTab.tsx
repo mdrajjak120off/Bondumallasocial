@@ -308,8 +308,8 @@ export function TelegramStorageTab({
             )}
             <span>
               {testResult.connected
-                ? `Connected! Test message #${testResult.messageId} delivered${testResult.chatTitle ? ` to "${testResult.chatTitle}"` : ''}.`
-                : testResult.error || 'Connection failed. Check server environment variables.'}
+                ? `Connected${testResult.botUsername ? ` as @${testResult.botUsername}` : ''}! Test message #${testResult.messageId} delivered${testResult.chatTitle ? ` to "${testResult.chatTitle}"` : ''}.`
+                : `${testResult.step ? `[${testResult.step}] ` : ''}${testResult.telegramErrorCode ? `Error ${testResult.telegramErrorCode}: ` : ''}${testResult.error || 'Connection failed. Check server environment variables.'}`}
             </span>
           </div>
           {testResult.messageUrl && (
