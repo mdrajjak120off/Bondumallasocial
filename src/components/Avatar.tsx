@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Check, Loader2, Shield, ShieldCheck, Star, UserPlus } from 'lucide-react';
 import { useLanguage } from '../lib/i18n';
+import { resolveTelegramMediaUrl } from '../lib/telegramMedia';
 import { getBadgeTypeLabel, UserProfile, VerifiedBadgeType } from '../types/social';
 
 export const ONLINE_WINDOW_MS = 3 * 60 * 1000;
@@ -535,11 +536,15 @@ export function UserAvatar({
   const initials = getInitials(name, language === 'bn' ? 'ব' : 'BM');
   const palette = pickPalette(name || 'bondhumela');
   const guardRing = pictureGuard ? 'ring-2 ring-blue-500 ring-offset-1 ring-offset-white dark:ring-offset-[#0e1a2b]' : '';
+  const resolvedAvatar = resolveTelegramMediaUrl(photoUrl, undefined, {
+    id: name,
+    kind: 'avatar',
+  });
 
   const avatarEl =
-    photoUrl && !failed ? (
+    resolvedAvatar.url && !failed ? (
       <img
-        src={photoUrl}
+        src={resolvedAvatar.url}
         alt={name}
         referrerPolicy="no-referrer"
         draggable={pictureGuard ? false : undefined}

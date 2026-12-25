@@ -54,6 +54,76 @@ export function getTelegramFileUrl(fileId: string): string {
   return `/api/telegram/file/${encodeURIComponent(fileId)}`;
 }
 
+const TELEGRAM_FILE_ID_PATTERN = /^[A-Za-z0-9_-]{8,256}$/;
+const TELEGRAM_PROXY_PATH_PATTERN = /^\/api\/telegram\/file\/([A-Za-z0-9_-]{8,256})(?:\?.*)?$/;
+const LEGACY_TELEGRAM_FILE_URL_PATTERN = /^https?:\/\/api\.telegram\.org\/file\//i;
+
+export function isValidClientTelegramFileId(fileId?: string): boolean {
+  if (!fileId) return false;
+  return TELEGRAM_FILE_ID_PATTERN.test(fileId.trim());
+}
+
+export function isLegacyTelegramFileUrl(rawUrl?: string): boolean {
+  if (!rawUrl) return false;
+  return LEGACY_TELEGRAM_FILE_URL_PATTERN.test(rawUrl.trim());
+}
+
+const warnedLegacyIds = new Set<string>();
+
+/**
+ * Always prefer the backend proxy URL (/api/telegram/file/{file_id}) when a valid file_id exists.
+ * Never serve expired raw https://api.telegram.org/file/bot... URLs directly to browsers;
+ * warn once per item and return an empty URL with isLegacyExpired=true so UI renders a graceful fallback.
+ */
+export function resolveTelegramMediaUrl(
+  rawUrl?: string,
+  fileId?: string,
+  context?: { id?: string; kind?: string },
+): { url: string; isLegacyExpired: boolean; isTelegramProxy: boolean } {
+  const cleanFileId = (fileId || '').trim();
+  if (cleanFileId && isValidClientTelegramFileId(cleanFileId)) {
+    return {
+      url: getTelegramFileUrl(cleanFileId),
+      isLegacyExpired: false,
+      isTelegramProxy: true,
+    };
+  }
+
+  const trimmed = (rawUrl || '').trim();
+  if (!trimmed) {
+    return { url: '', isLegacyExpired: false, isTelegramProxy: false };
+  }
+
+  const proxyMatch = trimmed.match(TELEGRAM_PROXY_PATH_PATTERN);
+  if (proxyMatch) {
+    return {
+      url: getTelegramFileUrl(proxyMatch[1]),
+      isLegacyExpired: false,
+      isTelegramProxy: true,
+    };
+  }
+
+  if (isLegacyTelegramFileUrl(trimmed)) {
+    const warnKey = `${context?.kind || 'media'}:${context?.id || trimmed.slice(0, 64)}`;
+    if (!warnedLegacyIds.has(warnKey)) {
+      warnedLegacyIds.add(warnKey);
+      console.warn(
+        '[TelegramMedia] Legacy expired Telegram URL stored without file_id; re-upload recommended.',
+        { id: context?.id || 'unknown', kind: context?.kind || 'media' },
+      );
+    }
+    return { url: '', isLegacyExpired: true, isTelegramProxy: false };
+  }
+
+  return { url: trimmed, isLegacyExpired: false, isTelegramProxy: false };
+}
+
+export function appendMediaRetryParam(url: string, retryNonce: number): string {
+  if (!url || retryNonce <= 0) return url;
+  const sep = url.includes('?') ? '&' : '?';
+  return `${url}${sep}retry=${retryNonce}`;
+}
+
 export function validateTelegramFileSize(file: File): string | null {
   if (file.size === 0) return 'Selected file is empty.';
   if (file.size > TELEGRAM_MAX_FILE_BYTES) {

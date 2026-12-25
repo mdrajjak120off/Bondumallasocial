@@ -10,6 +10,7 @@ import {
   Pause,
   Play,
   Plus,
+  RotateCcw,
   Share2,
   ShieldAlert,
   Trash2,
@@ -26,7 +27,9 @@ import {
   toSafeHttpUrl,
 } from '../lib/bangla';
 import {
+  appendMediaRetryParam,
   extractVideoMetadata,
+  resolveTelegramMediaUrl,
   TELEGRAM_MAX_FILE_BYTES,
   TelegramBackupStatus,
   uploadMediaToTelegram,
@@ -113,15 +116,27 @@ function ShortPlayerCard({
   const [playing, setPlaying] = useState(false);
   const [muted, setMuted] = useState(true);
   const [videoError, setVideoError] = useState(false);
+  const [retryNonce, setRetryNonce] = useState(0);
 
   useEffect(() => {
     onViewShort?.(short);
   }, [short.id]);
 
   const ytId = short.sourceType === 'youtube' ? extractYouTubeId(short.videoUrl) : '';
-  const safeSrc = toSafeHttpUrl(short.videoUrl);
+  const resolvedVideo = resolveTelegramMediaUrl(short.videoUrl, short.telegramFileId, {
+    id: short.id,
+    kind: 'short',
+  });
+  const baseSafeSrc = resolvedVideo.url ? toSafeHttpUrl(resolvedVideo.url) : '';
+  const safeSrc = appendMediaRetryParam(baseSafeSrc, retryNonce);
+  const posterPhoto = authorProfile?.photoUrl || short.authorPhoto || '';
   const viewCount = Number(short.viewCount || 0);
   const titleSegments = parseMentionSegments(short.title);
+
+  useEffect(() => {
+    setVideoError(false);
+    setRetryNonce(0);
+  }, [short.id, baseSafeSrc]);
 
   const togglePlay = () => {
     const vid = videoRef.current;
@@ -154,10 +169,39 @@ function ShortPlayerCard({
           allowFullScreen
         />
       ) : videoError || !safeSrc ? (
-        <div className="w-full h-full flex flex-col items-center justify-center p-6 text-center text-white/80 space-y-2">
-          <Film className="w-10 h-10 text-blue-400" />
-          <p className="text-sm font-semibold">{t('shortLoadFail')}</p>
-          <p className="text-xs text-white/60">{t('shortLoadFailHint')}</p>
+        <div className="w-full h-full relative flex flex-col items-center justify-center p-6 text-center text-white/90 space-y-3 overflow-hidden">
+          {posterPhoto && (
+            <img
+              src={posterPhoto}
+              alt=""
+              aria-hidden="true"
+              className="absolute inset-0 w-full h-full object-cover opacity-20 blur-md scale-110 pointer-events-none"
+            />
+          )}
+          <div className="relative z-10 flex flex-col items-center space-y-2.5">
+            <Film className="w-10 h-10 text-blue-400" />
+            <p className="text-sm font-semibold">{t('shortLoadFail')}</p>
+            <p className="text-xs text-white/70 max-w-[240px]">
+              {resolvedVideo.isLegacyExpired
+                ? isBn
+                  ? 'পুরোনো ভিডিও লিংকটির মেয়াদ শেষ হয়েছে। অনুগ্রহ করে পুনরায় আপলোড করুন।'
+                  : 'This legacy video link expired. Please re-upload it to restore playback.'
+                : t('shortLoadFailHint')}
+            </p>
+            {!resolvedVideo.isLegacyExpired && baseSafeSrc && (
+              <button
+                type="button"
+                onClick={() => {
+                  setVideoError(false);
+                  setRetryNonce((n) => n + 1);
+                }}
+                className="mt-1 inline-flex items-center gap-1.5 min-h-[38px] px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold transition-colors cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>{isBn ? 'আবার চেষ্টা করুন' : 'Retry'}</span>
+              </button>
+            )}
+          </div>
         </div>
       ) : (
         <div
@@ -165,6 +209,7 @@ function ShortPlayerCard({
           className="w-full h-full relative cursor-pointer select-none"
         >
           <video
+            key={`${short.id}_${retryNonce}`}
             ref={videoRef}
             src={safeSrc}
             playsInline
@@ -173,7 +218,17 @@ function ShortPlayerCard({
             preload="metadata"
             onPlay={() => setPlaying(true)}
             onPause={() => setPlaying(false)}
-            onError={() => setVideoError(true)}
+            onError={(e) => {
+              const mediaErr = e.currentTarget.error;
+              console.error('[ShortsReelCard] Video playback failed', {
+                shortId: short.id,
+                fileId: short.telegramFileId || '',
+                src: safeSrc,
+                mediaErrorCode: mediaErr?.code ?? null,
+                mediaErrorMessage: mediaErr?.message || 'Unable to load video stream',
+              });
+              setVideoError(true);
+            }}
             className="w-full h-full object-cover"
           />
 
@@ -495,15 +550,27 @@ export function FeedShortCard({
   const [playing, setPlaying] = useState(false);
   const [muted, setMuted] = useState(true);
   const [videoError, setVideoError] = useState(false);
+  const [retryNonce, setRetryNonce] = useState(0);
 
   useEffect(() => {
     onViewShort?.(short);
   }, [short.id]);
 
   const ytId = short.sourceType === 'youtube' ? extractYouTubeId(short.videoUrl) : '';
-  const safeSrc = toSafeHttpUrl(short.videoUrl);
+  const resolvedVideo = resolveTelegramMediaUrl(short.videoUrl, short.telegramFileId, {
+    id: short.id,
+    kind: 'short',
+  });
+  const baseSafeSrc = resolvedVideo.url ? toSafeHttpUrl(resolvedVideo.url) : '';
+  const safeSrc = appendMediaRetryParam(baseSafeSrc, retryNonce);
+  const posterPhoto = authorProfile?.photoUrl || short.authorPhoto || '';
   const viewCount = Number(short.viewCount || 0);
   const titleSegments = parseMentionSegments(short.title);
+
+  useEffect(() => {
+    setVideoError(false);
+    setRetryNonce(0);
+  }, [short.id, baseSafeSrc]);
 
   const togglePlay = () => {
     const vid = videoRef.current;
@@ -614,13 +681,44 @@ export function FeedShortCard({
             allowFullScreen
           />
         ) : videoError || !safeSrc ? (
-          <div className="w-full h-full flex flex-col items-center justify-center p-6 text-center text-white/80 space-y-2">
-            <Film className="w-9 h-9 text-blue-400" />
-            <p className="text-sm font-semibold">{t('shortLoadFail')}</p>
+          <div className="w-full h-full relative flex flex-col items-center justify-center p-5 text-center text-white/90 space-y-2.5 overflow-hidden">
+            {posterPhoto && (
+              <img
+                src={posterPhoto}
+                alt=""
+                aria-hidden="true"
+                className="absolute inset-0 w-full h-full object-cover opacity-20 blur-md scale-110 pointer-events-none"
+              />
+            )}
+            <div className="relative z-10 flex flex-col items-center space-y-2">
+              <Film className="w-9 h-9 text-blue-400" />
+              <p className="text-sm font-semibold">{t('shortLoadFail')}</p>
+              <p className="text-xs text-white/70 max-w-[220px]">
+                {resolvedVideo.isLegacyExpired
+                  ? isBn
+                    ? 'পুরোনো ভিডিও লিংকটির মেয়াদ শেষ হয়েছে। অনুগ্রহ করে পুনরায় আপলোড করুন।'
+                    : 'This legacy video link expired. Please re-upload it.'
+                  : t('shortLoadFailHint')}
+              </p>
+              {!resolvedVideo.isLegacyExpired && baseSafeSrc && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setVideoError(false);
+                    setRetryNonce((n) => n + 1);
+                  }}
+                  className="mt-1 inline-flex items-center gap-1.5 min-h-[36px] px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold transition-colors cursor-pointer"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>{isBn ? 'আবার চেষ্টা করুন' : 'Retry'}</span>
+                </button>
+              )}
+            </div>
           </div>
         ) : (
           <div onClick={togglePlay} className="w-full h-full relative cursor-pointer select-none">
             <video
+              key={`${short.id}_${retryNonce}`}
               ref={videoRef}
               src={safeSrc}
               playsInline
@@ -629,7 +727,17 @@ export function FeedShortCard({
               preload="metadata"
               onPlay={() => setPlaying(true)}
               onPause={() => setPlaying(false)}
-              onError={() => setVideoError(true)}
+              onError={(e) => {
+                const mediaErr = e.currentTarget.error;
+                console.error('[ShortFeedCard] Video playback failed', {
+                  shortId: short.id,
+                  fileId: short.telegramFileId || '',
+                  src: safeSrc,
+                  mediaErrorCode: mediaErr?.code ?? null,
+                  mediaErrorMessage: mediaErr?.message || 'Unable to load video stream',
+                });
+                setVideoError(true);
+              }}
               className="w-full h-full object-cover"
             />
             {!playing && (

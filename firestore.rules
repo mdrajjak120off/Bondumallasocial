@@ -1315,14 +1315,12 @@ service cloud.firestore {
 
     // 3. Posts, Reactions, Comments
     match /posts/{postId} {
-      allow get: if isSignedIn() && isValidId(postId) && (
+      allow get: if isValidId(postId) && (
         resource == null || resource.data.visibility == 'public' ||
-        resource.data.authorId == request.auth.uid || isAdmin()
+        (isSignedIn() && (resource.data.authorId == request.auth.uid || isAdmin()))
       );
-      allow list: if isSignedIn() && (
-        resource.data.visibility == 'public' ||
-        resource.data.authorId == request.auth.uid || isAdmin()
-      );
+      allow list: if resource.data.visibility == 'public' ||
+        (isSignedIn() && (resource.data.authorId == request.auth.uid || isAdmin()));
       allow create: if isSignedIn() && isValidId(postId) && isValidPost(incoming())
         && (incoming().createdAt == request.time || isAdmin())
         && incoming().updatedAt == request.time
@@ -1733,10 +1731,12 @@ service cloud.firestore {
 
     // 11. Shorts Videos, Likes, Comments
     match /shorts/{shortId} {
-      allow get: if isSignedIn() && isValidId(shortId) && (
-        resource == null || resource.data.sourceType in ['upload', 'youtube', 'direct']
+      allow get: if isValidId(shortId) && (
+        resource == null || resource.data.sourceType in ['upload', 'youtube', 'direct'] ||
+        (isSignedIn() && (resource.data.authorId == request.auth.uid || isAdmin()))
       );
-      allow list: if isSignedIn() && (resource.data.sourceType in ['upload', 'youtube', 'direct'] || isAdmin());
+      allow list: if resource.data.sourceType in ['upload', 'youtube', 'direct'] ||
+        (isSignedIn() && isAdmin());
       allow create: if isSignedIn() && isValidId(shortId)
         && isCallerNotBlocked()
         && isValidShortVideo(incoming())

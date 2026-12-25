@@ -7,6 +7,7 @@ import {
   CornerDownRight,
   ExternalLink,
   Eye,
+  Film,
   Flag,
   Globe,
   Handshake,
@@ -15,6 +16,7 @@ import {
   MoreHorizontal,
   Pencil,
   Repeat2,
+  RotateCcw,
   Share2,
   ShieldAlert,
   Sparkles,
@@ -40,6 +42,7 @@ import {
   toSafeHttpUrl,
 } from '../lib/bangla';
 import { useLanguage } from '../lib/i18n';
+import { appendMediaRetryParam, resolveTelegramMediaUrl } from '../lib/telegramMedia';
 import { FollowButton, isUserActive, UserAvatar, UserBadges } from './Avatar';
 import { NetworkAdEventPayload, NetworkAdSlot } from './NetworkAdSlot';
 import { YandexFeedAd } from './YandexAds';
@@ -166,16 +169,23 @@ export function PostCard({
   const [editCommentText, setEditCommentText] = useState('');
   const [imgFailed, setImgFailed] = useState(false);
   const [sharedImgFailed, setSharedImgFailed] = useState(false);
+  const [videoFailed, setVideoFailed] = useState(false);
+  const [videoRetryNonce, setVideoRetryNonce] = useState(0);
   const [showModeratedComments, setShowModeratedComments] = useState(false);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
     setImgFailed(false);
-  }, [post.photoUrl]);
+  }, [post.photoUrl, post.telegramFileId]);
 
   useEffect(() => {
     setSharedImgFailed(false);
   }, [post.sharedPost?.originalPhotoUrl]);
+
+  useEffect(() => {
+    setVideoFailed(false);
+    setVideoRetryNonce(0);
+  }, [post.id, post.linkUrl, post.telegramFileId]);
 
   const resolvedAuthor = authorProfile || usersMap?.[post.authorId];
   const authorName = resolvedAuthor?.displayName || post.authorName;
@@ -291,8 +301,32 @@ export function PostCard({
   }, {});
 
   const currentReactMeta = myReaction ? REACTION_CONFIG[myReaction] : null;
-  const linkMeta = post.linkUrl ? detectLinkInfo(post.linkUrl) : null;
-  const safeExternalUrl = linkMeta?.safeUrl || (post.linkUrl ? toSafeHttpUrl(post.linkUrl) : '');
+  const resolvedPhoto = resolveTelegramMediaUrl(
+    post.photoUrl,
+    post.telegramMediaType === 'video' ? undefined : post.telegramFileId,
+    { id: post.id, kind: 'post_image' },
+  );
+  const resolvedSharedPhoto = resolveTelegramMediaUrl(post.sharedPost?.originalPhotoUrl, undefined, {
+    id: post.id,
+    kind: 'shared_post_image',
+  });
+  const isTelegramVideoPost =
+    post.telegramMediaType === 'video' || post.telegramMediaType === 'short';
+  const resolvedVideo = resolveTelegramMediaUrl(
+    post.linkUrl,
+    isTelegramVideoPost ? post.telegramFileId : undefined,
+    { id: post.id, kind: 'post_video' },
+  );
+  const rawLinkCandidate = resolvedVideo.url || (isTelegramVideoPost ? '' : post.linkUrl || '');
+  const linkMeta = rawLinkCandidate ? detectLinkInfo(rawLinkCandidate) : null;
+  const baseExternalUrl =
+    linkMeta?.safeUrl || (rawLinkCandidate ? toSafeHttpUrl(rawLinkCandidate) : '');
+  const safeExternalUrl =
+    linkMeta?.linkType === 'video' || isTelegramVideoPost
+      ? appendMediaRetryParam(baseExternalUrl, videoRetryNonce)
+      : baseExternalUrl;
+  const shouldRenderVideo =
+    linkMeta?.linkType === 'video' || (isTelegramVideoPost && (Boolean(safeExternalUrl) || resolvedVideo.isLegacyExpired));
   const shareCount = Number(post.shareCount || 0);
   const viewCount = Number(post.viewCount || 0);
   const isMonetizedCreator = resolvedAuthor?.monetizationStatus === 'approved';
@@ -608,20 +642,37 @@ export function PostCard({
       )}
 
       {/* Optional Photo */}
-      {post.photoUrl && !imgFailed && (
+      {resolvedPhoto.url && !imgFailed ? (
         <div className="rounded-xl overflow-hidden bg-slate-100 dark:bg-slate-800 border border-slate-200/60 dark:border-slate-700">
           <img
-            src={post.photoUrl}
+            src={resolvedPhoto.url}
             alt={isBn ? `${authorName}-এর পোস্টের ছবি` : `${authorName}'s post photo`}
             referrerPolicy="no-referrer"
-            onError={() => setImgFailed(true)}
+            onError={() => {
+              console.error('[PostCard] Image failed to load', {
+                postId: post.id,
+                fileId: post.telegramFileId || '',
+                src: resolvedPhoto.url,
+              });
+              setImgFailed(true);
+            }}
             className="w-full max-h-[420px] object-cover"
           />
         </div>
-      )}
+      ) : (resolvedPhoto.isLegacyExpired || (resolvedPhoto.url && imgFailed)) ? (
+        <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800/70 py-8 px-4 text-center text-xs text-slate-500 dark:text-slate-400">
+          {resolvedPhoto.isLegacyExpired
+            ? isBn
+              ? 'পুরোনো ছবির লিংকটির মেয়াদ শেষ হয়েছে।'
+              : 'This legacy photo link expired and is unavailable.'
+            : isBn
+              ? 'ছবিটি লোড করা যায়নি।'
+              : 'Image could not be loaded.'}
+        </div>
+      ) : null}
 
       {/* Optional Link / YouTube / Direct Video Embed */}
-      {safeExternalUrl && (
+      {(safeExternalUrl || shouldRenderVideo) && (
         linkMeta?.linkType === 'youtube' && linkMeta.youtubeId ? (
           <div className="rounded-xl overflow-hidden border border-slate-200 dark:border-slate-700 bg-black aspect-video">
             <iframe
@@ -632,16 +683,56 @@ export function PostCard({
               allowFullScreen
             />
           </div>
-        ) : linkMeta?.linkType === 'video' ? (
-          <div className="rounded-xl overflow-hidden border border-slate-200 dark:border-slate-700 bg-black">
-            <video
-              src={safeExternalUrl}
-              controls
-              playsInline
-              preload="metadata"
-              className="w-full max-h-[420px]"
-            />
-          </div>
+        ) : shouldRenderVideo ? (
+          videoFailed || !safeExternalUrl ? (
+            <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-950 text-white/90 py-10 px-4 flex flex-col items-center justify-center text-center space-y-2.5">
+              <Film className="w-8 h-8 text-blue-400" />
+              <p className="text-sm font-semibold">
+                {resolvedVideo.isLegacyExpired
+                  ? isBn
+                    ? 'পুরোনো ভিডিও লিংকটির মেয়াদ শেষ হয়েছে।'
+                    : 'This legacy video link expired.'
+                  : isBn
+                    ? 'ভিডিও লোড করা যায়নি।'
+                    : 'Unable to load video.'}
+              </p>
+              {!resolvedVideo.isLegacyExpired && baseExternalUrl && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setVideoFailed(false);
+                    setVideoRetryNonce((n) => n + 1);
+                  }}
+                  className="inline-flex items-center gap-1.5 min-h-[36px] px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold transition-colors cursor-pointer"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>{isBn ? 'আবার চেষ্টা করুন' : 'Retry'}</span>
+                </button>
+              )}
+            </div>
+          ) : (
+            <div className="rounded-xl overflow-hidden border border-slate-200 dark:border-slate-700 bg-black">
+              <video
+                key={`${post.id}_${videoRetryNonce}`}
+                src={safeExternalUrl}
+                controls
+                playsInline
+                preload="metadata"
+                onError={(e) => {
+                  const mediaErr = e.currentTarget.error;
+                  console.error('[PostCard] Video playback failed', {
+                    postId: post.id,
+                    fileId: post.telegramFileId || '',
+                    src: safeExternalUrl,
+                    mediaErrorCode: mediaErr?.code ?? null,
+                    mediaErrorMessage: mediaErr?.message || 'Unable to load video stream',
+                  });
+                  setVideoFailed(true);
+                }}
+                className="w-full max-h-[420px]"
+              />
+            </div>
+          )
         ) : (
           <a
             href={safeExternalUrl}
@@ -679,10 +770,10 @@ export function PostCard({
               {post.sharedPost.originalContent}
             </p>
           )}
-          {post.sharedPost.originalPhotoUrl && !sharedImgFailed && (
+          {resolvedSharedPhoto.url && !sharedImgFailed && (
             <div className="rounded-lg overflow-hidden border border-slate-200/70 dark:border-[#1c2c42] bg-slate-100 dark:bg-[#142338]">
               <img
-                src={post.sharedPost.originalPhotoUrl}
+                src={resolvedSharedPhoto.url}
                 alt={isBn ? `${post.sharedPost.originalAuthor}-এর মূল পোস্টের ছবি` : `${post.sharedPost.originalAuthor}'s original post photo`}
                 referrerPolicy="no-referrer"
                 onError={() => setSharedImgFailed(true)}

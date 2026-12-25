@@ -226,7 +226,7 @@ export function mapAuthErrorBangla(code: string): string {
 export function toSafeHttpUrl(raw: string): string {
   const trimmed = raw.trim();
   if (!trimmed) return '';
-  if (/^\/api\/telegram\/file\/[A-Za-z0-9_-]{8,256}$/.test(trimmed)) {
+  if (/^\/api\/telegram\/file\/[A-Za-z0-9_-]{8,256}(?:\?retry=\d+)?$/.test(trimmed)) {
     return trimmed;
   }
   const withProto = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
@@ -274,6 +274,9 @@ export function detectLinkInfo(rawUrl: string): {
   const safeUrl = toSafeHttpUrl(rawUrl);
   if (!safeUrl) {
     return { safeUrl: '', linkType: '', domain: '', youtubeId: '' };
+  }
+  if (/^\/api\/telegram\/file\/[A-Za-z0-9_-]{8,256}(?:\?retry=\d+)?$/.test(safeUrl)) {
+    return { safeUrl, linkType: 'video', domain: 'telegram-storage', youtubeId: '' };
   }
   try {
     const u = new URL(safeUrl);

@@ -90,9 +90,9 @@ interface CachedFilePath {
   expiresAt: number;
 }
 
-// In-memory cache of Telegram file_id -> temporary file_path (30 min TTL)
+// In-memory cache of Telegram file_id -> temporary file_path (50 min TTL, below Telegram ~1 hr expiry)
 const filePathCache = new Map<string, CachedFilePath>();
-const FILE_PATH_CACHE_TTL_MS = 30 * 60 * 1000;
+const FILE_PATH_CACHE_TTL_MS = 50 * 60 * 1000;
 const FILE_PATH_CACHE_MAX = 500;
 
 function cleanEnvValue(raw?: string): string {
@@ -827,17 +827,22 @@ export async function fetchTelegramFileStream(
 
   let response = await fetch(`${getTelegramFileBase(config.botToken)}/${filePath}`, { headers });
 
-  // Retry once with refreshed file_path if cached link expired
-  if (response.status === 404) {
+  // Retry once with refreshed file_path if cached link expired (400/403/404)
+  if (response.status === 404 || response.status === 403 || response.status === 400) {
     filePath = await resolveTelegramFilePath(fileId, true);
     response = await fetch(`${getTelegramFileBase(config.botToken)}/${filePath}`, { headers });
   }
 
-  const headerType = response.headers.get('content-type') || '';
-  const contentType =
-    headerType && headerType !== 'application/octet-stream'
-      ? headerType
-      : detectMimeType(filePath, 'application/octet-stream');
+  const headerType = (response.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+  const isGeneric = !headerType || headerType === 'application/octet-stream' || headerType === 'binary/octet-stream';
+  let contentType = isGeneric ? detectMimeType(filePath, 'application/octet-stream') : headerType;
+
+  // Fallback by Telegram file path prefix when extension is absent
+  if (contentType === 'application/octet-stream') {
+    const lowerPath = filePath.toLowerCase();
+    if (lowerPath.startsWith('videos/') || lowerPath.includes('video')) contentType = 'video/mp4';
+    else if (lowerPath.startsWith('photos/') || lowerPath.includes('photo')) contentType = 'image/jpeg';
+  }
 
   return { response, contentType, filePath };
 }

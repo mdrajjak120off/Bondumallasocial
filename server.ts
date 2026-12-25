@@ -312,8 +312,15 @@ async function startServer() {
     res.status(status).json(result);
   });
 
-  // Proxy/stream media from Telegram with HTTP Range support & 1-hour cache headers
-  app.get('/api/telegram/file/:fileId', async (req: Request, res: Response) => {
+  // Proxy/stream media from Telegram publicly for EVERY viewer (Uploader, other users, logged-out public post viewers).
+  // Supports HTTP Range requests (206 Partial Content) for smooth HTML5 video/shorts playback & 50-min cached getFile links.
+  app.all('/api/telegram/file/:fileId', async (req: Request, res: Response) => {
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      res.setHeader('Allow', 'GET, HEAD');
+      res.status(405).json({ error: 'Method not allowed.' });
+      return;
+    }
+
     const fileId = String(req.params.fileId || '').trim();
     if (!isValidTelegramFileId(fileId)) {
       res.status(400).json({ error: 'Invalid Telegram file_id.' });
@@ -325,6 +332,11 @@ async function startServer() {
       const { response, contentType } = await fetchTelegramFileStream(fileId, rangeHeader);
 
       if (!response.ok && response.status !== 206) {
+        console.error('[server:/api/telegram/file] Upstream error:', {
+          fileId: fileId.slice(0, 16),
+          status: response.status,
+          range: rangeHeader || 'none',
+        });
         res.status(response.status === 404 ? 404 : 502).json({
           error: `Unable to fetch file from Telegram (HTTP ${response.status}).`,
         });
@@ -334,6 +346,8 @@ async function startServer() {
       res.status(response.status);
       res.setHeader('Content-Type', contentType);
       res.setHeader('Accept-Ranges', 'bytes');
+      res.setHeader('Access-Control-Allow-Origin', '*');
+      res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
       res.setHeader(
         'Cache-Control',
         `public, max-age=${TELEGRAM_CACHE_SECONDS}, s-maxage=${TELEGRAM_CACHE_SECONDS}, stale-while-revalidate=86400`,
@@ -345,12 +359,14 @@ async function startServer() {
       const contentRange = response.headers.get('content-range');
       if (contentRange) res.setHeader('Content-Range', contentRange);
 
-      if (!response.body) {
+      if (req.method === 'HEAD' || !response.body) {
         res.end();
         return;
       }
 
-      const nodeStream = Readable.fromWeb(response.body as import('stream/web').ReadableStream<Uint8Array>);
+      const nodeStream = Readable.fromWeb(
+        response.body as import('stream/web').ReadableStream<Uint8Array>,
+      );
       nodeStream.on('error', () => {
         if (!res.headersSent) {
           res.status(502).end();
@@ -361,7 +377,7 @@ async function startServer() {
       nodeStream.pipe(res);
     } catch (err: unknown) {
       const { status, body } = formatTelegramErrorResponse(err, 'Unable to stream Telegram file.');
-      console.error('[server:/api/telegram/file] Error:', JSON.stringify({ status, body }));
+      console.error('[server:/api/telegram/file] Error:', JSON.stringify({ fileId: fileId.slice(0, 16), status, body }));
       res.status(status).json(body);
     }
   });

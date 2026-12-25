@@ -5,6 +5,7 @@ import {
   Gamepad2,
   Play,
   Radio,
+  RotateCcw,
   Search,
   Sparkles,
   Tv,
@@ -15,6 +16,7 @@ import {
 import { Post, ShortVideo, UserProfile } from '../types/social';
 import { useLanguage } from '../lib/i18n';
 import { extractYouTubeId, toSafeHttpUrl } from '../lib/bangla';
+import { appendMediaRetryParam, resolveTelegramMediaUrl } from '../lib/telegramMedia';
 import { UserAvatar, UserBadges } from './Avatar';
 
 interface WatchVideoViewProps {
@@ -55,6 +57,8 @@ export function WatchVideoView({
   });
   const [muted, setMuted] = useState(true);
   const [quality, setQuality] = useState<'auto' | 'hd' | 'data_saver'>('auto');
+  const [failedVideos, setFailedVideos] = useState<Record<string, boolean>>({});
+  const [retryNonces, setRetryNonces] = useState<Record<string, number>>({});
 
   const toggleAutoplay = () => {
     setAutoplay((prev) => {
@@ -74,7 +78,11 @@ export function WatchVideoView({
       return (
         p.linkType === 'youtube' ||
         p.linkType === 'video' ||
-        (p.linkUrl && /\.(mp4|webm|mov)(\?|$)/i.test(p.linkUrl))
+        p.telegramMediaType === 'video' ||
+        p.telegramMediaType === 'short' ||
+        (p.linkUrl &&
+          (/\.(mp4|webm|mov)(\?|$)/i.test(p.linkUrl) ||
+            /^\/api\/telegram\/file\//.test(p.linkUrl.trim())))
       );
     });
   }, [posts]);
@@ -298,8 +306,18 @@ export function WatchVideoView({
             filteredVideos.map((post) => {
               const author = usersMap[post.authorId];
               const isSaved = savedPostIds.includes(post.id);
-              const safeUrl = toSafeHttpUrl(post.linkUrl || '');
-              const ytId = post.linkType === 'youtube' ? extractYouTubeId(safeUrl) : '';
+              const resolvedVideo = resolveTelegramMediaUrl(
+                post.linkUrl,
+                post.telegramMediaType === 'video' || post.telegramMediaType === 'short'
+                  ? post.telegramFileId
+                  : undefined,
+                { id: post.id, kind: 'watch_video' },
+              );
+              const baseSafeUrl = resolvedVideo.url ? toSafeHttpUrl(resolvedVideo.url) : '';
+              const retryNonce = retryNonces[post.id] || 0;
+              const safeUrl = appendMediaRetryParam(baseSafeUrl, retryNonce);
+              const isVideoFailed = Boolean(failedVideos[post.id]);
+              const ytId = post.linkType === 'youtube' ? extractYouTubeId(baseSafeUrl) : '';
               const ytEmbed = ytId ? `https://www.youtube.com/embed/${ytId}` : '';
               return (
                 <article
@@ -358,16 +376,54 @@ export function WatchVideoView({
                         allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
                         allowFullScreen
                       />
-                    ) : safeUrl ? (
+                    ) : isVideoFailed || !safeUrl ? (
+                      <div className="w-full h-full flex flex-col items-center justify-center p-4 text-center text-white/90 space-y-2.5">
+                        <Film className="w-8 h-8 text-blue-400" />
+                        <p className="text-xs sm:text-sm font-semibold">
+                          {resolvedVideo.isLegacyExpired
+                            ? isBn
+                              ? 'পুরোনো ভিডিও লিংকটির মেয়াদ শেষ হয়েছে।'
+                              : 'This legacy video link expired.'
+                            : isBn
+                              ? 'ভিডিও লোড করা যায়নি।'
+                              : 'Unable to load video.'}
+                        </p>
+                        {!resolvedVideo.isLegacyExpired && baseSafeUrl && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setFailedVideos((prev) => ({ ...prev, [post.id]: false }));
+                              setRetryNonces((prev) => ({ ...prev, [post.id]: (prev[post.id] || 0) + 1 }));
+                            }}
+                            className="inline-flex items-center gap-1.5 min-h-[34px] px-3.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold transition-colors cursor-pointer"
+                          >
+                            <RotateCcw className="w-3.5 h-3.5" />
+                            <span>{isBn ? 'আবার চেষ্টা করুন' : 'Retry'}</span>
+                          </button>
+                        )}
+                      </div>
+                    ) : (
                       <video
+                        key={`${post.id}_${retryNonce}`}
                         src={safeUrl}
                         controls
                         muted={muted}
                         autoPlay={false}
                         preload={quality === 'data_saver' ? 'none' : 'metadata'}
+                        onError={(e) => {
+                          const mediaErr = e.currentTarget.error;
+                          console.error('[WatchVideoView] Video playback failed', {
+                            postId: post.id,
+                            fileId: post.telegramFileId || '',
+                            src: safeUrl,
+                            mediaErrorCode: mediaErr?.code ?? null,
+                            mediaErrorMessage: mediaErr?.message || 'Unable to load video stream',
+                          });
+                          setFailedVideos((prev) => ({ ...prev, [post.id]: true }));
+                        }}
                         className="w-full h-full object-contain"
                       />
-                    ) : null}
+                    )}
                   </div>
 
                   <div className="px-3.5 py-2.5 flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">

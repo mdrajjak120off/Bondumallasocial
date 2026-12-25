@@ -48,6 +48,11 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     const { response, contentType } = await fetchTelegramFileStream(fileId, rangeHeader);
 
     if (!response.ok && response.status !== 206) {
+      console.error('[api/telegram/file] Upstream error:', {
+        fileId: fileId.slice(0, 16),
+        status: response.status,
+        range: rangeHeader || 'none',
+      });
       res.status(response.status === 404 ? 404 : 502).json({
         error: `Unable to fetch file from Telegram (HTTP ${response.status}).`,
       });
@@ -57,6 +62,8 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     res.statusCode = response.status;
     res.setHeader('Content-Type', contentType);
     res.setHeader('Accept-Ranges', 'bytes');
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
     res.setHeader(
       'Cache-Control',
       `public, max-age=${TELEGRAM_CACHE_SECONDS}, s-maxage=${TELEGRAM_CACHE_SECONDS}, stale-while-revalidate=86400`,
